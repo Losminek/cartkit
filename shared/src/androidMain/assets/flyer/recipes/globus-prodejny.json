@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "chain": "globus",
+  "param": "house",
+  "stores": [
+    {
+      "id": "4005",
+      "name": "Praha-Čakovice",
+      "city": "Praha 9"
+    },
+    {
+      "id": "4002",
+      "name": "Praha-Černý Most",
+      "city": "Praha 9"
+    },
+    {
+      "id": "4026",
+      "name": "Praha-Štěrboholy",
+      "city": "Praha-Štěrboholy"
+    },
+    {
+      "id": "4003",
+      "name": "Praha-Zličín",
+      "city": "Praha 5"
+    },
+    {
+      "id": "4001",
+      "name": "Brno",
+      "city": "Brno Ivanovice"
+    },
+    {
+      "id": "4009",
+      "name": "České Budějovice",
+      "city": "České Budějovice"
+    },
+    {
+      "id": "4010",
+      "name": "Chomutov",
+      "city": "Chomutov"
+    },
+    {
+      "id": "4011",
+      "name": "Chotíkov u Plzně",
+      "city": "Chotíkov u Plzně"
+    },
+    {
+      "id": "4019",
+      "name": "Havířov",
+      "city": "Havířov – Prostřední Suchá"
+    },
+    {
+      "id": "4014",
+      "name": "Jenišov u Karlových Varů",
+      "city": "Jenišov u Karlových Varů"
+    },
+    {
+      "id": "4006",
+      "name": "Liberec",
+      "city": "Liberec - Růžodol"
+    },
+    {
+      "id": "4008",
+      "name": "Olomouc",
+      "city": "Olomouc"
+    },
+    {
+      "id": "4012",
+      "name": "Opava",
+      "city": "Opava"
+    },
+    {
+      "id": "4007",
+      "name": "Ostrava",
+      "city": "Ostrava – Plesná"
+    },
+    {
+      "id": "4004",
+      "name": "Pardubice",
+      "city": "Pardubice"
+    },
+    {
+      "id": "4015",
+      "name": "Trmice u Ústí nad Labem",
+      "city": "Trmice"
+    },
+    {
+      "id": "4301",
+      "name": "Globus Fresh - Brno centrum",
+      "city": "Brno"
+    },
+    {
+      "id": "4304",
+      "name": "Globus Fresh Pardubice Dubina",
+      "city": "Pardubice"
+    },
+    {
+      "id": "4353",
+      "name": "Globus Fresh Praha-Řepy",
+      "city": "Praha 17 - Řepy"
+    },
+    {
+      "id": "4303",
+      "name": "Globus Fresh Praha-Stodůlky",
+      "city": "Praha 13 - Stodůlky"
+    },
+    {
+      "id": "4326",
+      "name": "Globus Fresh Strašnice",
+      "city": "Praha 10"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CartKit, varianta A „Karta“: vrstva pro tematické ikony (Android 13+), systém použije jen alfu.
+     Mezera v obrysu karty nahrazuje výřez kolem odznaku, fajfka je díra v disku (evenOdd). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M58.6,44H33a6,6 0 0,0 -6,6V68a6,6 0 0,0 6,6H69a6,6 0 0,0 6,-6V56.6"
+        android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="4"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M33,50.5H45" android:fillColor="#00000000" android:strokeColor="#FF000000"
+        android:strokeWidth="3" android:strokeLineCap="round" />
+    <path android:pathData="M33,56h3v12h-3z M38.5,56h3v12h-3z M44,56h6v12h-6z M52.5,56h3v12h-3z M58,56h6v12h-6z M66.5,56h3v12h-3z"
+        android:fillColor="#FF000000" />
+    <path android:pathData="M64,42a9,9 0,1 0,18 0a9,9 0,1 0,-18 0Z M66.54,42.4 L71.88,47.74 L79.46,39.04 L77.04,36.94 L71.72,43.06 L68.8,40.14Z"
+        android:fillColor="#FF000000" android:fillType="evenOdd" />
+</vector>

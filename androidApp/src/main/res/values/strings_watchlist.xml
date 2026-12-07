@@ -1,0 +1,42 @@
+<resources>
+    <string name="section_watch_terms">Hlídané výrazy</string>
+    <string name="watch_notice_public">Nové akce v hlídání</string>
+    <plurals name="watch_notice_count">
+        <item quantity="one">Nové akce v hlídání: %1$d</item>
+        <item quantity="few">Nové akce v hlídání: %1$d</item>
+        <item quantity="many">Nové akce v hlídání: %1$d</item>
+        <item quantity="other">Nové akce v hlídání: %1$d</item>
+    </plurals>
+    <string name="watch_title">Hlídání akcí</string>
+    <string name="watch_new_term">Přidat výraz</string>
+    <string name="watch_term">Hlídaný výraz</string>
+    <string name="watch_all">Všechny vybrané řetězce</string>
+    <string name="watch_filter">Řetězce · prázdný výběr zahrne všechny hlídané</string>
+    <string name="watch_unavailable">U tohoto řetězce hlídání nefunguje</string>
+    <string name="watch_page">strana %1$d</string>
+    <string name="watch_from">od %1$s</string>
+    <string name="watch_until">do %1$s</string>
+    <string name="watch_new">Nové</string>
+    <string name="watch_add">Přidat do seznamu</string>
+    <string name="watch_background">Kontrolovat na pozadí</string>
+    <string name="watch_metered">I na měřené síti (mobilní data)</string>
+    <string name="watch_metered_usage">Při první kontrole tří řetězců se stáhlo přibližně 8 MB. Objem závisí na počtu a velikosti letáků.</string>
+    <string name="watch_first">První kontrola je naplánovaná na 8–12 h od zapnutí.</string>
+    <string name="watch_first_waiting">První kontrola čeká na provedení systémem.</string>
+    <string name="watch_last">Poslední kontrola: %1$s</string>
+    <string name="watch_no_notifications">Notifikace jsou vypnuté</string>
+    <string name="watch_diag">Diagnostika hlídání</string>
+    <string name="watch_delete">Smazat výraz „%1$s“?</string>
+    <string name="watch_prompt">Pravidelně kontrolovat akce na pozadí (jen na neměřené síti, např. Wi-Fi)?</string>
+    <string name="watch_enable">Zapnout</string>
+    <string name="watch_only_open">Jen při otevření</string>
+    <string name="watch_failed">Změnu se nepodařilo uložit. Zkontrolujte duplicitu, počet a aktuální verzi výrazu.</string>
+    <string name="watch_copy_diag">Kopírovat diagnostiku</string>
+    <string name="watch_none_selected">V Letácích není vybraný žádný řetězec</string>
+    <string name="watch_none_available">Hlídání zatím nemá dostupný řetězec</string>
+    <string name="watch_no_source">%1$s nemá zdroj shod.</string>
+    <string name="watch_not_selected">%1$s není vybraný v Nastavení letáků.</string>
+    <string name="watch_choose_branch">V Nastavení letáků vyberte prodejnu pro %1$s.</string>
+    <string name="watch_source_unavailable">Zdroj shod pro %1$s není dostupný.</string>
+    <string name="watch_no_diagnostics">Zatím bez záznamů</string>
+</resources>

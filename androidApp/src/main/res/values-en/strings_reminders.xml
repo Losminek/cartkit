@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="section_reminders">Reminders</string>
+    <string name="reminder_channel">Shopping reminder</string>
+    <string name="reminder_open_list">Open list</string>
+    <string name="reminder_show_card">Show card</string>
+    <string name="reminder_notifications_off">Notifications are off</string>
+    <string name="reminder_settings_link">Open settings</string>
+    <string name="reminder_no_stores">Add a card or list first</string>
+    <string name="reminder_add">Add reminder</string>
+    <string name="reminder_rule">Weekly reminder</string>
+    <string name="reminder_error">Could not load or save the change. Check the current rule and try again.</string>
+    <string name="reminder_delete_question">Delete reminder?</string>
+    <string name="reminder_time">Reminder time</string>
+    <string name="reminder_clock">Use clock face</string>
+    <string name="reminder_keyboard">Use keyboard</string>
+    <string name="reminder_use_time">Use time</string>
+    <plurals name="reminder_remaining">
+        <item quantity="one">%d item to buy</item>
+        <item quantity="other">%d items to buy</item>
+    </plurals>
+    <string name="reminder_manage">Manage reminders</string>
+    <string name="reminder_edit_for">Edit reminder for %1$s</string>
+    <string name="reminder_delete_for">Delete reminder for %1$s</string>
+    <string name="nearby_enable">Suggest a nearby store</string>
+    <string name="nearby_banner">You are near %1$s</string>
+    <string name="nearby_close">Dismiss</string>
+    <string name="nearby_save_here">Save this location</string>
+    <string name="nearby_enter">Enter coordinates</string>
+    <string name="nearby_remove">Remove location</string>
+    <string name="nearby_remove_question">Remove the saved location for %1$s?</string>
+    <string name="nearby_permission">This feature needs precise location. Allow it in app settings or enter coordinates manually.</string>
+    <string name="nearby_no_fix">Could not determine your location. Try again or enter coordinates.</string>
+    <string name="nearby_inaccurate">Location accuracy is %1$d m. Saving requires 150 m or better. Try again.</string>
+    <string name="nearby_error">Could not read or save the location settings.</string>
+    <string name="nearby_saved">Store location saved.</string>
+    <string name="nearby_removed">Store location removed.</string>
+    <string name="nearby_locating">Getting location…</string>
+    <string name="nearby_other_store">%1$s · additional entry %2$d</string>
+    <string name="nearby_store_location">Store location</string>
+    <string name="nearby_coordinates">%1$.5f  %2$.5f</string>
+    <string name="nearby_lat_lon">Latitude and longitude</string>
+    <string name="nearby_example">For example 50.08750, 14.42130</string>
+</resources>

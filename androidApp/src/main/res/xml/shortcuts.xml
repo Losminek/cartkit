@@ -1,0 +1,12 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_list" android:icon="@drawable/ic_lists"
+        android:shortcutShortLabel="@string/m6_new_list_short" android:shortcutLongLabel="@string/m6_new_list">
+        <intent android:action="cz.cartkit.app.action.NEW_LIST" android:targetPackage="cz.cartkit.app"
+            android:targetClass="cz.cartkit.app.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="add_card" android:icon="@drawable/ic_cards"
+        android:shortcutShortLabel="@string/m6_add_short" android:shortcutLongLabel="@string/m6_add_long">
+        <intent android:action="cz.cartkit.app.action.ADD_CARD" android:targetPackage="cz.cartkit.app"
+            android:targetClass="cz.cartkit.app.MainActivity" />
+    </shortcut>
+</shortcuts>

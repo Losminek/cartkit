@@ -1,0 +1,7 @@
+<resources>
+    <string name="licenses_title">Licence open source</string>
+    <string name="licenses_back">Zpět</string>
+    <string name="licenses_type">Licence: %1$s</string>
+    <string name="licenses_read_error">Licence se nepodařilo načíst.</string>
+    <string name="licenses_too_large">Soubor licence překračuje limit 256 KiB.</string>
+</resources>

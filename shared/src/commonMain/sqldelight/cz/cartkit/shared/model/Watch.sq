@@ -1,0 +1,205 @@
+import kotlin.Boolean;
+import kotlin.uuid.Uuid;
+
+CREATE TABLE watchTerm (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, rev INTEGER NOT NULL,
+    text TEXT NOT NULL, chains TEXT NOT NULL, enabled INTEGER AS Boolean NOT NULL,
+    CHECK (length(text) BETWEEN 1 AND 60)
+);
+CREATE TABLE watchTermState (
+    termId TEXT AS Uuid NOT NULL PRIMARY KEY REFERENCES watchTerm(id),
+    baselineRev INTEGER NOT NULL, baselineUpdatedAt INTEGER NOT NULL
+);
+CREATE TABLE watchChain (
+    chainId TEXT NOT NULL PRIMARY KEY, lastBackgroundContactAt INTEGER
+);
+CREATE TABLE watchFlyer (
+    chainId TEXT NOT NULL, branchId TEXT NOT NULL, flyerId TEXT NOT NULL,
+    validTo TEXT NOT NULL, status TEXT NOT NULL, requests INTEGER NOT NULL, indexedAt INTEGER,
+    PRIMARY KEY (chainId, branchId, flyerId)
+);
+CREATE TABLE watchHit (
+    termId TEXT AS Uuid NOT NULL REFERENCES watchTerm(id),
+    chainId TEXT NOT NULL, branchId TEXT NOT NULL, flyerId TEXT NOT NULL, hitKey TEXT NOT NULL,
+    source TEXT NOT NULL, page INTEGER, label TEXT NOT NULL, price REAL, originalPrice REAL,
+    x REAL, y REAL, w REAL, h REAL, validFrom TEXT NOT NULL, validTo TEXT NOT NULL,
+    firstSeenAt INTEGER NOT NULL, baseline INTEGER AS Boolean NOT NULL, notifiedAt INTEGER, seenAt INTEGER,
+    cacheCurrent INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (termId, chainId, branchId, flyerId, hitKey)
+);
+CREATE TABLE watchBudget (
+    chainId TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL,
+    PRIMARY KEY (chainId, day)
+);
+
+CREATE TABLE watchCatalog (
+    chainId TEXT NOT NULL, branchId TEXT NOT NULL, day TEXT NOT NULL,
+    PRIMARY KEY (chainId, branchId)
+);
+
+CREATE TABLE watchProgress (
+    chainId TEXT NOT NULL, branchId TEXT NOT NULL, flyerId TEXT NOT NULL, phase TEXT NOT NULL,
+    requestUrl TEXT NOT NULL, part INTEGER NOT NULL, status INTEGER NOT NULL, body BLOB NOT NULL, location TEXT,
+    PRIMARY KEY (chainId, branchId, flyerId, phase, requestUrl, part),
+    FOREIGN KEY (chainId, branchId, flyerId) REFERENCES flyerCache(chainId, branchId, sourceId) ON DELETE CASCADE
+);
+
+-- Keep read/notification history until matching finishes. Invalidate in the publication transaction.
+CREATE TRIGGER watchItemsPublished AFTER INSERT ON flyerItemCache BEGIN
+    UPDATE watchHit SET cacheCurrent = 0 WHERE chainId = new.chainId AND branchId = new.branchId
+        AND flyerId = new.sourceId;
+END;
+CREATE TRIGGER watchPagesRemoved AFTER DELETE ON flyerPageCache BEGIN
+    UPDATE watchHit SET cacheCurrent = 0 WHERE chainId = old.chainId AND branchId = old.branchId
+        AND flyerId = old.sourceId AND source = 'PAGE_TEXT' AND page = old.pageNumber;
+END;
+
+-- The derived completion flag refers to the current cached publication.
+CREATE TRIGGER watchForgetRemovedFlyer AFTER DELETE ON flyerCache BEGIN
+    UPDATE watchHit SET cacheCurrent = 0 WHERE chainId = old.chainId AND branchId = old.branchId AND flyerId = old.sourceId;
+    DELETE FROM watchFlyer WHERE chainId = old.chainId AND branchId = old.branchId
+        AND flyerId = old.sourceId AND status = 'DONE';
+END;
+CREATE TRIGGER watchForgetChangedToken AFTER UPDATE OF token ON flyerCache
+WHEN old.token IS NOT new.token BEGIN
+    UPDATE watchHit SET cacheCurrent = 0 WHERE chainId = new.chainId AND branchId = new.branchId AND flyerId = new.sourceId;
+    DELETE FROM watchFlyer WHERE chainId = new.chainId AND branchId = new.branchId
+        AND flyerId = new.sourceId;
+    UPDATE flyerPageCache SET pageText = NULL
+        WHERE chainId = new.chainId AND branchId = new.branchId AND sourceId = new.sourceId;
+    UPDATE flyerCache SET renewPages = 1, pagesAt = NULL
+        WHERE chainId = new.chainId AND branchId = new.branchId AND sourceId = new.sourceId;
+    DELETE FROM watchProgress WHERE chainId = new.chainId AND branchId = new.branchId AND flyerId = new.sourceId;
+END;
+
+matchPages:
+SELECT pageNumber, pageText FROM flyerPageCache
+WHERE chainId = ? AND branchId = ? AND sourceId = ? AND pageText IS NOT NULL ORDER BY pageNumber;
+
+allTerms:
+SELECT * FROM watchTerm ORDER BY createdAt, id;
+
+activeTerms:
+SELECT * FROM watchTerm WHERE deletedAt IS NULL ORDER BY createdAt, id;
+
+enabledFilters:
+SELECT DISTINCT chains FROM watchTerm WHERE deletedAt IS NULL AND enabled = 1;
+
+readTerm:
+SELECT * FROM watchTerm WHERE id = ?;
+
+insertTerm:
+INSERT INTO watchTerm VALUES ?;
+
+updateTerm:
+UPDATE watchTerm SET text = :text, chains = :chains, enabled = :enabled, updatedAt = :stamp,
+    deletedAt = :deletedAt, rev = rev + 1 WHERE id = :id AND rev = :rev;
+
+scrubTermText:
+UPDATE watchTerm SET text = :placeholder WHERE deletedAt IS NOT NULL AND text != :placeholder;
+
+removeTermVersion:
+DELETE FROM watchTerm WHERE id = ? AND rev = ?;
+
+clearTerms:
+DELETE FROM watchTerm;
+
+clearStates:
+DELETE FROM watchTermState;
+
+clearHits:
+DELETE FROM watchHit;
+
+termState:
+SELECT * FROM watchTermState WHERE termId = ?;
+
+setBaseline:
+INSERT OR REPLACE INTO watchTermState VALUES ?;
+
+removeState:
+DELETE FROM watchTermState WHERE termId = ?;
+
+removeHits:
+DELETE FROM watchHit WHERE termId = ?;
+
+insertHit:
+INSERT OR REPLACE INTO watchHit VALUES ?;
+
+removePageHit:
+DELETE FROM watchHit WHERE termId = ? AND chainId = ? AND branchId = ? AND flyerId = ? AND hitKey = ?;
+
+flyerHits:
+SELECT * FROM watchHit WHERE termId = ? AND chainId = ? AND branchId = ? AND flyerId = ?;
+
+hits:
+SELECT * FROM watchHit WHERE cacheCurrent = 1 AND EXISTS (SELECT 1 FROM flyerCache f WHERE f.chainId = watchHit.chainId AND f.branchId = watchHit.branchId
+    AND f.sourceId = watchHit.flyerId AND f.validFrom = watchHit.validFrom AND f.validTo = watchHit.validTo
+    AND f.listed = 1 AND ((watchHit.source = 'PAGE_TEXT' AND f.renewPages = 0
+    AND EXISTS (SELECT 1 FROM flyerPageCache p WHERE p.chainId = f.chainId AND p.branchId = f.branchId
+        AND p.sourceId = f.sourceId AND p.pageNumber = watchHit.page AND p.pageText IS NOT NULL))
+    OR (watchHit.source = 'ITEM' AND EXISTS (SELECT 1 FROM flyerItemCache i WHERE i.chainId = f.chainId
+        AND i.branchId = f.branchId AND i.sourceId = f.sourceId AND i.token IS f.token)))) ORDER BY firstSeenAt DESC, termId, chainId, branchId, flyerId, hitKey;
+
+markSeen:
+UPDATE watchHit SET seenAt = :stamp, notifiedAt = coalesce(notifiedAt, :stamp) WHERE termId = :term AND chainId = :chain AND branchId = :branch
+    AND flyerId = :flyer AND hitKey = :key AND seenAt IS NULL;
+
+markNotified:
+UPDATE watchHit SET notifiedAt = :stamp WHERE termId = :term AND chainId = :chain AND branchId = :branch
+    AND flyerId = :flyer AND hitKey = :key AND firstSeenAt = :firstSeen AND baseline = 0
+    AND notifiedAt IS NULL AND cacheCurrent = 1 AND EXISTS (SELECT 1 FROM flyerCache f WHERE f.chainId = watchHit.chainId AND f.branchId = watchHit.branchId
+    AND f.sourceId = watchHit.flyerId AND f.validFrom = watchHit.validFrom AND f.validTo = watchHit.validTo
+    AND f.listed = 1 AND ((watchHit.source = 'PAGE_TEXT' AND f.renewPages = 0
+    AND EXISTS (SELECT 1 FROM flyerPageCache p WHERE p.chainId = f.chainId AND p.branchId = f.branchId
+        AND p.sourceId = f.sourceId AND p.pageNumber = watchHit.page AND p.pageText IS NOT NULL))
+    OR (watchHit.source = 'ITEM' AND EXISTS (SELECT 1 FROM flyerItemCache i WHERE i.chainId = f.chainId
+        AND i.branchId = f.branchId AND i.sourceId = f.sourceId AND i.token IS f.token))));
+
+expireHits:
+DELETE FROM watchHit WHERE validTo < ?;
+
+expireFlyers:
+DELETE FROM watchFlyer WHERE validTo < ?;
+
+expireBudgets:
+DELETE FROM watchBudget WHERE day < ?;
+
+flyerState:
+SELECT * FROM watchFlyer WHERE chainId = ? AND branchId = ? AND flyerId = ?;
+
+setFlyerState:
+INSERT OR REPLACE INTO watchFlyer VALUES ?;
+
+budgetUsed:
+SELECT requests FROM watchBudget WHERE chainId = ? AND day = ?;
+
+setBudget:
+INSERT OR REPLACE INTO watchBudget VALUES ?;
+
+setContact:
+INSERT OR REPLACE INTO watchChain VALUES ?;
+
+allContacts:
+SELECT * FROM watchChain ORDER BY chainId;
+
+savedProgress:
+SELECT * FROM watchProgress WHERE chainId = ? AND branchId = ? AND flyerId = ? AND phase = ? AND requestUrl = ? ORDER BY part;
+
+setProgress:
+INSERT OR REPLACE INTO watchProgress VALUES ?;
+
+forgetProgress:
+DELETE FROM watchProgress WHERE chainId = ? AND branchId = ? AND flyerId = ? AND phase = ?;
+
+catalogDay:
+SELECT day FROM watchCatalog WHERE chainId = ? AND branchId = ?;
+
+setCatalogDay:
+INSERT OR REPLACE INTO watchCatalog VALUES (?, ?, ?);
+
+allBudgets:
+SELECT * FROM watchBudget ORDER BY chainId, day;
+
+allFlyerStates:
+SELECT * FROM watchFlyer ORDER BY chainId, branchId, flyerId;

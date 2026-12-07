@@ -1,0 +1,156 @@
+# Release gate, APK SHA-256 6ffb9baa2a11ed0f2c961b1878cf01ed4877ca0175d09891fd2ac71d17ca7839
+# Component (resolved Maven coordinate or embedded payload) TAB evidence TAB license document
+# A dash records a runtime input without surviving code or identifiable resources.
+# Regeneration and scope: docs/distribuce.md
+androidx.activity:activity-compose:1.10.1	META-INF/androidx.activity_activity-compose.version	AndroidX-Apache-2.0.txt
+androidx.activity:activity-ktx:1.10.1	META-INF/androidx.activity_activity-ktx.version	AndroidX-Apache-2.0.txt
+androidx.activity:activity:1.10.1	META-INF/androidx.activity_activity.version	AndroidX-Apache-2.0.txt
+androidx.annotation:annotation-experimental:1.4.1	META-INF/androidx.annotation_annotation-experimental.version	AndroidX-Apache-2.0.txt
+androidx.annotation:annotation-jvm:1.10.0	META-INF/androidx/annotation/annotation/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.appcompat:appcompat-resources:1.1.0	META-INF/androidx.appcompat_appcompat-resources.version	AndroidX-Apache-2.0.txt
+androidx.appcompat:appcompat:1.1.0	META-INF/androidx.appcompat_appcompat.version	AndroidX-Apache-2.0.txt
+androidx.arch.core:core-common:2.2.0	R8 androidx.arch.core.internal.FastSafeIterableMap	AndroidX-Apache-2.0.txt
+androidx.arch.core:core-runtime:2.2.0	META-INF/androidx.arch.core_core-runtime.version	AndroidX-Apache-2.0.txt
+androidx.autofill:autofill:1.0.0	META-INF/androidx.autofill_autofill.version	AndroidX-Apache-2.0.txt
+androidx.browser:browser:1.10.0	META-INF/androidx.browser_browser.version	AndroidX-Apache-2.0.txt
+androidx.camera.featurecombinationquery:featurecombinationquery:1.7.0	META-INF/androidx.camera.featurecombinationquery_featurecombinationquery.version	CameraX-Apache-2.0.txt
+androidx.camera.viewfinder:viewfinder-core:1.5.1	META-INF/androidx.camera.viewfinder_viewfinder-core.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-camera2-pipe:1.7.0	META-INF/androidx.camera_camera-camera2-pipe.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-camera2:1.7.0	META-INF/androidx.camera_camera-camera2.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-common:1.7.0	META-INF/androidx.camera_camera-common.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-core:1.7.0	META-INF/androidx.camera_camera-core.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-lifecycle:1.7.0	META-INF/androidx.camera_camera-lifecycle.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-video:1.7.0	META-INF/androidx.camera_camera-video.version	CameraX-Apache-2.0.txt
+androidx.camera:camera-view:1.7.0	META-INF/androidx.camera_camera-view.version	CameraX-Apache-2.0.txt
+androidx.collection:collection-jvm:1.6.0	META-INF/androidx/collection/collection/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.collection:collection-ktx:1.6.0	META-INF/androidx/collection/collection-ktx/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.compose.animation:animation-android:1.13.1	META-INF/androidx.compose.animation_animation.version	AndroidX-Apache-2.0.txt
+androidx.compose.animation:animation-core-android:1.13.1	META-INF/androidx.compose.animation_animation-core.version	AndroidX-Apache-2.0.txt
+androidx.compose.foundation:foundation-android:1.13.1	META-INF/androidx.compose.foundation_foundation.version	AndroidX-Apache-2.0.txt
+androidx.compose.foundation:foundation-layout-android:1.13.1	META-INF/androidx.compose.foundation_foundation-layout.version	AndroidX-Apache-2.0.txt
+androidx.compose.material3:material3-android:1.5.0	META-INF/androidx.compose.material3_material3.version	AndroidX-Apache-2.0.txt
+androidx.compose.material3:material3-ripple-android:1.5.0	META-INF/androidx.compose.material3_material3-ripple.version	AndroidX-Apache-2.0.txt
+androidx.compose.material:material-ripple-android:1.13.1	META-INF/androidx.compose.material_material-ripple.version	AndroidX-Apache-2.0.txt
+androidx.compose.runtime:runtime-android:1.13.1	META-INF/androidx.compose.runtime_runtime.version	AndroidX-Apache-2.0.txt
+androidx.compose.runtime:runtime-annotation-android:1.13.1	META-INF/androidx.compose.runtime_runtime-annotation.version	AndroidX-Apache-2.0.txt
+androidx.compose.runtime:runtime-retain-android:1.13.1	META-INF/androidx.compose.runtime_runtime-retain.version	AndroidX-Apache-2.0.txt
+androidx.compose.runtime:runtime-saveable-android:1.13.1	META-INF/androidx.compose.runtime_runtime-saveable.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-android:1.13.1	META-INF/androidx.compose.ui_ui.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-geometry-android:1.13.1	META-INF/androidx.compose.ui_ui-geometry.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-graphics-android:1.13.1	META-INF/androidx.compose.ui_ui-graphics.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-text-android:1.13.1	META-INF/androidx.compose.ui_ui-text.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-unit-android:1.13.1	META-INF/androidx.compose.ui_ui-unit.version	AndroidX-Apache-2.0.txt
+androidx.compose.ui:ui-util-android:1.13.1	META-INF/androidx.compose.ui_ui-util.version	AndroidX-Apache-2.0.txt
+androidx.concurrent:concurrent-futures-ktx:1.1.0	R8 androidx.concurrent.futures.ListenableFutureKt	AndroidX-Apache-2.0.txt
+androidx.concurrent:concurrent-futures:1.1.0	R8 androidx.concurrent.futures.AbstractResolvableFuture	AndroidX-Apache-2.0.txt
+androidx.core:core-backported-fixes:1.0.0	META-INF/androidx.core_core-backported-fixes.version	AndroidX-Apache-2.0.txt
+androidx.core:core-ktx:1.19.0	META-INF/androidx.core_core-ktx.version	AndroidX-Apache-2.0.txt
+androidx.core:core-remoteviews:1.1.0	META-INF/androidx.core_core-remoteviews.version	AndroidX-Apache-2.0.txt
+androidx.core:core-viewtree:1.0.0	META-INF/androidx.core_core-viewtree.version	AndroidX-Apache-2.0.txt
+androidx.core:core:1.19.0	META-INF/androidx.core_core.version	AndroidX-Apache-2.0.txt
+androidx.cursoradapter:cursoradapter:1.0.0	META-INF/androidx.cursoradapter_cursoradapter.version	AndroidX-Apache-2.0.txt
+androidx.customview:customview-poolingcontainer:1.0.0	META-INF/androidx.customview_customview-poolingcontainer.version	AndroidX-Apache-2.0.txt
+androidx.customview:customview:1.0.0	META-INF/androidx.customview_customview.version	AndroidX-Apache-2.0.txt
+androidx.datastore:datastore-android:1.1.7	META-INF/androidx.datastore_datastore.version	AndroidX-Apache-2.0.txt
+androidx.datastore:datastore-core-android:1.1.7	META-INF/androidx.datastore_datastore-core.version	AndroidX-Apache-2.0.txt
+androidx.datastore:datastore-core-okio-jvm:1.1.7	-	-
+androidx.datastore:datastore-preferences-android:1.1.7	META-INF/androidx.datastore_datastore-preferences.version	AndroidX-Apache-2.0.txt
+androidx.datastore:datastore-preferences-core-android:1.1.7	META-INF/androidx.datastore_datastore-preferences-core.version	AndroidX-Apache-2.0.txt
+androidx.datastore:datastore-preferences-external-protobuf:1.1.7	R8 androidx.datastore.preferences.protobuf.AbstractMessageLite	Protobuf-BSD-3-Clause.txt
+androidx.datastore:datastore-preferences-proto:1.1.7	R8 androidx.datastore.preferences.PreferencesMapCompat$Companion	AndroidX-Apache-2.0.txt
+androidx.drawerlayout:drawerlayout:1.0.0	META-INF/androidx.drawerlayout_drawerlayout.version	AndroidX-Apache-2.0.txt
+androidx.emoji2:emoji2:1.7.0	META-INF/androidx.emoji2_emoji2.version	AndroidX-Apache-2.0.txt
+androidx.exifinterface:exifinterface:1.4.2	META-INF/androidx.exifinterface_exifinterface.version	AndroidX-Apache-2.0.txt
+androidx.fragment:fragment:1.1.0	META-INF/androidx.fragment_fragment.version	AndroidX-Apache-2.0.txt
+androidx.glance:glance-appwidget-external-protobuf:1.2.0	META-INF/androidx/glance/glance-appwidget-external-protobuf/LICENSE.txt	Protobuf-BSD-3-Clause.txt
+androidx.glance:glance-appwidget-proto:1.2.0	META-INF/androidx/glance/glance-appwidget-proto/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.glance:glance-appwidget:1.2.0	META-INF/androidx.glance_glance-appwidget.version	AndroidX-Apache-2.0.txt
+androidx.glance:glance:1.2.0	META-INF/androidx.glance_glance.version	AndroidX-Apache-2.0.txt
+androidx.graphics:graphics-path:1.1.0	META-INF/androidx.graphics_graphics-path.version	AndroidX-Apache-2.0.txt
+androidx.graphics:graphics-shapes-android:1.0.1	META-INF/androidx.graphics_graphics-shapes.version	AndroidX-Apache-2.0.txt
+androidx.interpolator:interpolator:1.0.0	META-INF/androidx.interpolator_interpolator.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-common-java8:2.10.0	META-INF/androidx/lifecycle/lifecycle-common-java8/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-common-jvm:2.10.0	META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-livedata-core-ktx:2.10.0	META-INF/androidx.lifecycle_lifecycle-livedata-core-ktx.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-livedata-core:2.10.0	META-INF/androidx.lifecycle_lifecycle-livedata-core.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-livedata:2.10.0	META-INF/androidx.lifecycle_lifecycle-livedata.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-process:2.10.0	META-INF/androidx.lifecycle_lifecycle-process.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-runtime-android:2.10.0	META-INF/androidx.lifecycle_lifecycle-runtime.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-runtime-compose-android:2.10.0	META-INF/androidx.lifecycle_lifecycle-runtime-compose.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-runtime-ktx-android:2.10.0	META-INF/androidx.lifecycle_lifecycle-runtime-ktx.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-service:2.10.0	META-INF/androidx.lifecycle_lifecycle-service.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-viewmodel-android:2.10.0	META-INF/androidx.lifecycle_lifecycle-viewmodel.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0	META-INF/androidx.lifecycle_lifecycle-viewmodel-ktx.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.10.0	META-INF/androidx.lifecycle_lifecycle-viewmodel-savedstate.version	AndroidX-Apache-2.0.txt
+androidx.lifecycle:lifecycle-viewmodel:2.10.0	-	-
+androidx.loader:loader:1.0.0	META-INF/androidx.loader_loader.version	AndroidX-Apache-2.0.txt
+androidx.media3:media3-common:1.9.0	-	-
+androidx.media3:media3-container:1.9.0	-	-
+androidx.media3:media3-muxer:1.9.0	-	-
+androidx.navigationevent:navigationevent-android:1.1.0	META-INF/androidx.navigationevent_navigationevent.version	AndroidX-Apache-2.0.txt
+androidx.profileinstaller:profileinstaller:1.4.0	META-INF/androidx.profileinstaller_profileinstaller.version	AndroidX-Apache-2.0.txt
+androidx.room:room-common-jvm:2.7.0	META-INF/androidx/room/room-common/LICENSE.txt	AndroidX-Apache-2.0.txt
+androidx.room:room-runtime-android:2.7.0	META-INF/androidx.room_room-runtime.version	AndroidX-Apache-2.0.txt
+androidx.savedstate:savedstate-android:1.5.0	META-INF/androidx.savedstate_savedstate.version	AndroidX-Apache-2.0.txt
+androidx.savedstate:savedstate-compose-android:1.5.0	META-INF/androidx.savedstate_savedstate-compose.version	AndroidX-Apache-2.0.txt
+androidx.savedstate:savedstate-ktx:1.5.0	META-INF/androidx.savedstate_savedstate-ktx.version	AndroidX-Apache-2.0.txt
+androidx.sqlite:sqlite-android:2.7.1	META-INF/androidx.sqlite_sqlite.version	AndroidX-Apache-2.0.txt
+androidx.sqlite:sqlite-framework-android:2.7.1	META-INF/androidx.sqlite_sqlite-framework.version	AndroidX-Apache-2.0.txt
+androidx.startup:startup-runtime:1.2.0	META-INF/androidx.startup_startup-runtime.version	AndroidX-Apache-2.0.txt
+androidx.tracing:tracing-android:1.3.0	META-INF/androidx.tracing_tracing.version	AndroidX-Apache-2.0.txt
+androidx.tracing:tracing-ktx:1.3.0	META-INF/androidx.tracing_tracing-ktx.version	AndroidX-Apache-2.0.txt
+androidx.vectordrawable:vectordrawable-animated:1.1.0	META-INF/androidx.vectordrawable_vectordrawable-animated.version	AndroidX-Apache-2.0.txt
+androidx.vectordrawable:vectordrawable:1.1.0	META-INF/androidx.vectordrawable_vectordrawable.version	AndroidX-Apache-2.0.txt
+androidx.versionedparcelable:versionedparcelable:1.1.1	META-INF/androidx.versionedparcelable_versionedparcelable.version	AndroidX-Apache-2.0.txt
+androidx.viewpager:viewpager:1.0.0	META-INF/androidx.viewpager_viewpager.version	AndroidX-Apache-2.0.txt
+androidx.window:window-core-android:1.5.0	META-INF/androidx.window_window-core.version	AndroidX-Apache-2.0.txt
+androidx.window:window:1.5.0	META-INF/androidx.window_window.version	AndroidX-Apache-2.0.txt
+androidx.work:work-runtime-ktx:2.12.0	META-INF/androidx.work_work-runtime-ktx.version	AndroidX-Apache-2.0.txt
+androidx.work:work-runtime:2.12.0	META-INF/androidx.work_work-runtime.version	AndroidX-Apache-2.0.txt
+app.cash.sqldelight:android-driver:2.4.1	R8 app.cash.sqldelight.driver.android.AndroidCursor	SQLDelight-Apache-2.0.txt
+app.cash.sqldelight:runtime-jvm:2.4.1	R8 app.cash.sqldelight.BaseTransacterImpl	SQLDelight-Apache-2.0.txt
+com.google.auto.value:auto-value-annotations:1.6.3	-	-
+com.google.code.findbugs:jsr305:3.0.2	-	-
+com.google.dagger:dagger:2.59	META-INF/com.google.dagger_dagger.version	Dagger-Apache-2.0.txt
+com.google.errorprone:error_prone_annotations:2.28.0	-	-
+com.google.guava:failureaccess:1.0.2	-	-
+com.google.guava:guava:33.3.1-android	R8 com.google.common.util.concurrent.ListenableFuture	Guava-Apache-2.0.txt
+com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava	-	-
+com.google.j2objc:j2objc-annotations:3.0.0	-	-
+com.google.zxing:core:3.5.4	R8 com.google.zxing.BarcodeFormat	ZXing-Apache-2.0.txt
+com.squareup.okhttp3:okhttp-android:5.3.2	META-INF/native-image/okhttp/okhttp/native-image.properties	OkHttp-Apache-2.0.txt
+com.squareup.okio:okio-jvm:3.16.4	R8 okio.-Base64	Okio-Apache-2.0.txt
+cz.adaptech.tesseract4android:tesseract4android:4.9.0	lib/arm64-v8a/libjpeg.so	Tesseract4Android-Apache-2.0.txt
+io.github.zxing-cpp:android:3.2.1	lib/arm64-v8a/libzxingcpp_android.so	ZXing-Apache-2.0.txt
+jakarta.inject:jakarta.inject-api:2.0.1	META-INF/NOTICE.md	Jakarta Inject-Apache-2.0.txt
+javax.inject:javax.inject:1	R8 javax.inject.Provider	Javax Inject-Apache-2.0.txt
+org.bouncycastle:bcprov-jdk18on:1.83	org/bouncycastle/pqc/crypto/picnic/lowmcL1.bin.properties	Bouncy Castle-MIT.txt
+org.checkerframework:checker-qual:3.43.0	-	-
+org.jetbrains.kotlin:kotlin-android-extensions-runtime:1.9.22	-	-
+org.jetbrains.kotlin:kotlin-parcelize-runtime:1.9.22	-	-
+org.jetbrains.kotlin:kotlin-stdlib:2.4.21	kotlin/annotation/annotation.kotlin_builtins	Kotlin-Apache-2.0.txt
+org.jetbrains.kotlinx:atomicfu-jvm:0.28.0	R8 kotlinx.atomicfu.AtomicBoolean	AtomicFU-Apache-2.0.txt
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2	META-INF/kotlinx_coroutines_android.version	Kotlin-Apache-2.0.txt
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2	DebugProbesKt.bin	Kotlin-Apache-2.0.txt
+org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.9.0	R8 kotlinx.serialization.DeserializationStrategy	Kotlin-Apache-2.0.txt
+org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0	R8 kotlinx.serialization.json.ClassDiscriminatorMode	Kotlin-Apache-2.0.txt
+org.jetbrains:annotations:23.0.0	-	-
+org.jspecify:jspecify:1.0.0	-	-
+# Embedded payloads and native projects. The same nine libraries occur in each of the three APK ABIs.
+libandroidx.graphics.path.so	lib/arm64-v8a/libandroidx.graphics.path.so	AndroidX-Apache-2.0.txt
+libdatastore_shared_counter.so	lib/arm64-v8a/libdatastore_shared_counter.so	AndroidX-Apache-2.0.txt
+libimage_processing_util_jni.so	lib/arm64-v8a/libimage_processing_util_jni.so	CameraX-Apache-2.0.txt
+libsurface_util_jni.so	lib/arm64-v8a/libsurface_util_jni.so	CameraX-Apache-2.0.txt
+libzxingcpp_android.so	lib/arm64-v8a/libzxingcpp_android.so	ZXing-Apache-2.0.txt
+libjpeg	lib/arm64-v8a/libjpeg.so	libjpeg-IJG.txt
+Leptonica	lib/arm64-v8a/libleptonica.so	Leptonica-BSD-2-Clause.txt
+libpng	lib/arm64-v8a/libpngx.so	libpng-libpng-2.0.txt
+Tesseract	lib/arm64-v8a/libtesseract.so	Tesseract-Apache-2.0.txt
+libc++	lib/arm64-v8a/libtesseract.so std::__ndk1	libc++-Apache-2.0 WITH LLVM-exception.txt
+libc++abi	lib/arm64-v8a/libtesseract.so llvm-project/libcxxabi/src/cxa_personality.cpp	libc++abi-Apache-2.0 WITH LLVM-exception.txt
+libyuv	lib/arm64-v8a/libimage_processing_util_jni.so (CameraX camera-core)	libyuv-BSD-3-Clause.txt
+Manrope	res/-z.ttf	Manrope-OFL.txt
+JetBrains Mono	res/zy.ttf	JetBrainsMono-OFL.txt
+tessdata_fast Czech	assets/tessdata/ces.traineddata	tessdata_fast-Apache-2.0.txt
+tessdata_fast English	assets/tessdata/eng.traineddata	tessdata_fast-Apache-2.0.txt
+Public Suffix List	assets/PublicSuffixDatabase.list	Public Suffix List-MPL-2.0.txt

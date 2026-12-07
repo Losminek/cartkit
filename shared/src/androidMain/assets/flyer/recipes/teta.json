@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "chain": "teta",
+  "params": {
+    "listing": "https://be.tetadrogerie.cz/api/v2/shop/cms-plugin/page-by-slug/letak"
+  },
+  "vars": [
+    "editor",
+    "leaflet",
+    "pages",
+    "page"
+  ],
+  "list": [
+    {
+      "op": "get",
+      "url": "{listing}",
+      "format": "json"
+    },
+    {
+      "op": "parse",
+      "path": "doc.content",
+      "as": "editor"
+    },
+    {
+      "op": "find",
+      "path": "editor",
+      "field": "type",
+      "equals": "leaflet",
+      "as": "leaflet"
+    },
+    {
+      "op": "dates",
+      "value": "{leaflet.data.validity}"
+    },
+    {
+      "op": "emit",
+      "id": "{leaflet.data.link|base}",
+      "name": "{leaflet.data.name}",
+      "detail": "{leaflet.data.link}",
+      "region": "CZ",
+      "from": "{dayFrom}",
+      "to": "{dayTo}"
+    }
+  ],
+  "pages": [
+    {
+      "op": "get",
+      "url": "{detail}",
+      "format": "text"
+    },
+    {
+      "op": "capture",
+      "after": "const contentData = ",
+      "pattern": "json",
+      "as": "pages"
+    },
+    {
+      "op": "each",
+      "path": "pages",
+      "as": "page"
+    },
+    {
+      "op": "emit",
+      "number": "{page.pageNo}",
+      "images": {
+        "533": "{page.content.lowRes}",
+        "1065": "{page.content.hiRes}"
+      }
+    }
+  ],
+  "items": []
+}

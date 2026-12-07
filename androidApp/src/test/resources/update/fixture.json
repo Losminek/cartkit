@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "versionName": "1.2.4",
+  "versionCode": 10204,
+  "minSdk": 29,
+  "certSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pageUrl": "https://www.daniel.losak.cz/cartkit",
+  "notes": {"cs": "Oprava zobrazení karet.", "en": "Fixes the card display."}
+}

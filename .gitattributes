@@ -1,0 +1,3 @@
+shared/src/androidMain/assets/flyer/recipes/** -text
+shared/src/commonTest/resources/flyer/** -text
+research/fixtures/** -text

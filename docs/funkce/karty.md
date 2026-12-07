@@ -1,0 +1,69 @@
+# Funkce: karty obchodů
+
+**Milník:** M1. **Stav:** specifikace 2026-12-04.
+
+## 1. Co uživatel dělá
+
+- Přidá kartu: vybere obchod ze seznamu známých řetězců (barva a název, napojení na leták) nebo
+  zadá vlastní obchod. Kód naskenuje kamerou, vybere z fotky v galerii nebo napíše ručně
+  (číslo a formát).
+- Otevře kartu → kód přes celou šířku na bílém pozadí, **plný jas** (`screenBrightness = 1f` jen
+  po dobu zobrazení), pod kódem číslo čitelné pro ruční zadání. 1D kódy volitelně na šířku.
+- Pod kódem jsou **letáky obchodu** (náhledy aktuálních a příštích), pak „Seznamy pro tento obchod“.
+- Seznam karet je řazený podle oblíbených, posledního použití nebo ručně a jde v něm vyhledávat.
+
+## 2. Podporované formáty
+
+Všechny formáty, které umí Catima (kvůli importu): EAN-13, EAN-8, UPC-A, UPC-E, Code128, Code39,
+Code93, ITF, Codabar, QR, Aztec, PDF417, DataMatrix. Generuje se lokálně (ZXing core).
+MAXICODE, RSS_14 a RSS_EXPANDED zachovají hodnotu pro migraci. Detail u nich ukazuje číslo
+a dostupné fotky. Formát NONE je karta pouze s číslem.
+
+Převod variant při skenu vychází z textu, který má přečíst pokladní čtečka.
+
+| Varianta čtečky | Formát karty | Důvod |
+|---|---|---|
+| CODE_39_STD, CODE_39_EXT | CODE_39 | ZXing core zapíše základní znaky přímo a pro rozšířené ASCII umí vytvořit páry Code 39. Nevratné páry jsou v §3. |
+| ISBN | EAN_13 | Knižní symbol nese 13 číslic ISBN včetně kontrolní číslice EAN-13. |
+| ITF_14 | ITF | Čtrnáct číslic GTIN tvoří sedm dvojic ITF. Rámeček na obalu obsah čísla nemění. |
+| QR_CODE_MODEL_2 | QR_CODE | Generátor QR vytváří model 2 a umí do něj zapsat přečtený text. |
+| AZTEC_CODE | AZTEC | Jde o běžný datový symbol Aztec, který generátor používá pro text. |
+| COMPACT_PDF_417 | PDF_417 | Kompaktní a plný symbol mají odlišné okraje řádků. Datová část používá stejné kódování PDF417. |
+| DATA_BAR, DATA_BAR_OMNI | RSS_14 | Ukládá se původní formát pro migraci. Detail zobrazí číslo a dostupnou fotku. |
+| DATA_BAR_EXP | RSS_EXPANDED | Rozšířený DataBar má v modelu vlastní formát. Detail rovněž zobrazí číslo a dostupnou fotku. |
+
+U Code 32 a PZN už čtečka číslo převedla. Zpětný zápis vráceného textu jako Code 39 by
+nezachoval význam původních pruhů. Pro DATA_BAR_STK, DATA_BAR_STK_OMNI, DATA_BAR_LTD,
+DATA_BAR_EXP_STK, MicroPDF417, Aztec Rune, QR model 1,
+Micro QR, rMQR, dodatky EAN-2/5, Telepen a DX Film Edge aplikace nemá odpovídající writer.
+U těchto variant i u neznámého typu nabídne přečtené číslo a možnost připojit fotku.
+`MAXI_CODE` je přímo formát `MAXICODE` v datovém modelu a zachová se pro migraci.
+
+## 3. Omezení a upozornění
+
+- Dynamické kódy (Lidl Pay, Kaufland Pay, jednorázové QR) nejde okopírovat. Aplikace na to při
+  ručním přidání upozorní textem u známých řetězců. Statický zákaznický kód (např. Lidl Plus ID)
+  funkční být může, ověří fyzický test u pokladny ([testování](../testovani.md)).
+- Laserové čtečky displej nepřečtou → číslo pod kódem.
+- **Vzhled dlaždice (D20):** u známého řetězce primárně logo stažené z webu obchodu (podmínky
+  v [bezpečnostním modelu](../bezpecnost.md) §4). Záloha je barva řetězce + iniciála. Uživatel může u karty zvolit
+  „Logo / Barva / Fotka karty / Vlastní obrázek“. Loga se nepřibalují.
+- **Sken (D18):** CameraX + zxing-cpp, z galerie a screenshotu přes zxing-cpp nad bitmapou.
+- Při skenu, ručním zadání a změně kódu se kontroluje celá délka EAN nebo UPC včetně kontrolní číslice.
+  Jen při importu z Catimy aplikace dopočte kontrolní číslici, pokud je hodnota právě o jednu číslici kratší.
+- Čtečka hlásí UPC-A jako EAN-13 s přidanou úvodní nulou. Při skenu aplikace tuto nulu odebere
+  a uloží 12 číslic UPC-A včetně případné vlastní úvodní nuly. Například z `0036000291452`
+  uloží `036000291452`. U UPC-E převede rozepsaný GTIN na osm číslic, pokud jeho zpětné rozvinutí přesně sedí.
+- U Code 39 se ukládá text z rozšířeného režimu čtečky. Pár `+A` v `AB+A` se přečte jako
+  malé `a` a vykreslením `ABa` vzniknou stejné pruhy. Šest párů se dekóduje na znaky
+  základní sady (`/D` → `$`, `/E` → `%`, `/K` → `+`, `/M` → `-`, `/N` → `.` a `/O` → `/`).
+  Ze samotného textu už původní zápis nepoznáme. Například `12/M3` se uloží jako `12-3`
+  a na displeji se pomlčka vykreslí jinými pruhy. Přijetí u pokladny ověřuje fyzický test F1c.
+- Po vypnutí log se automatické dlaždice přepnou na iniciálu. Fotka karty a vlastní obrázek
+  zůstávají volbou uživatele.
+
+## 4. Akceptační kritéria
+
+- Naskenovaná karta po restartu aplikace ukáže stejný kód (round-trip formát + hodnota).
+- Zobrazení karty zvýší jas a po odchodu ho vrátí.
+- Import ZIP z Catimy (formát v `zalohy-migrace.md`) vytvoří stejný počet karet se stejnými kódy.

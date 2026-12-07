@@ -1,0 +1,9 @@
+<resources>
+    <color name="window_surface">#EEF3F6</color>
+    <style name="NakupyWindow" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/window_surface</item>
+        <item name="android:colorBackground">@color/window_surface</item>
+    </style>
+</resources>

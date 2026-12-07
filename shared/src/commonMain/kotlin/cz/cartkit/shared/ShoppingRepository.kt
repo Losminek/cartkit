@@ -1,0 +1,806 @@
+package cz.cartkit.shared
+
+import app.cash.sqldelight.ColumnAdapter
+import app.cash.sqldelight.db.SqlDriver
+import cz.cartkit.shared.db.NakupyDatabase
+import cz.cartkit.shared.backup.*
+import cz.cartkit.shared.card.preferredStores
+import cz.cartkit.shared.card.searchKey
+import cz.cartkit.shared.list.*
+import cz.cartkit.shared.model.ChainBranch
+import cz.cartkit.shared.model.Card
+import cz.cartkit.shared.model.ListItem
+import cz.cartkit.shared.model.ShoppingList
+import cz.cartkit.shared.model.Store
+// M7 (11)
+import cz.cartkit.shared.model.Reminder
+import cz.cartkit.shared.reminder.ReminderRules
+import cz.cartkit.shared.reminder.ReminderTargets
+// M5 (09)
+import cz.cartkit.shared.model.WatchHit
+import cz.cartkit.shared.model.WatchTerm
+import cz.cartkit.shared.model.WatchTermState
+import cz.cartkit.shared.watch.DELETED_WATCH_TEXT
+import cz.cartkit.shared.watch.WatchRepository
+import kotlin.time.Clock
+import kotlin.uuid.Uuid
+
+enum class ListKind { STORE, DAY, FREE }
+enum class ItemSource { MANUAL, FLYER_CROP, FLYER_ITEM, WATCHLIST }
+enum class PhotoSource { FLYER, CAMERA, GALLERY }
+
+class StaleCardDraft : IllegalStateException()
+
+private object UuidAdapter : ColumnAdapter<Uuid, String> {
+    override fun decode(databaseValue: String) = Uuid.parse(databaseValue)
+    override fun encode(value: Uuid) = value.toString()
+}
+
+private inline fun <reified E : Enum<E>> enumAdapter() = object : ColumnAdapter<E, String> {
+    override fun decode(databaseValue: String): E = enumValueOf<E>(databaseValue)
+    override fun encode(value: E) = value.name
+}
+
+// Each edit reads the current row and writes its successor in the same SQLite transaction.
+// The generated row classes contain the typed domain fields as well as the sync metadata.
+class ShoppingRepository internal constructor(private val driver: SqlDriver, private val clock: Clock) {
+    fun close() = driver.close()
+    internal fun <T : Any> listTransaction(block: () -> T): T = database.transactionWithResult { block() }
+
+    private val database = NakupyDatabase(
+        driver,
+        chainBranchAdapter = ChainBranch.Adapter(idAdapter = UuidAdapter),
+        storeAdapter = Store.Adapter(idAdapter = UuidAdapter),
+        cardAdapter = Card.Adapter(idAdapter = UuidAdapter, storeIdAdapter = UuidAdapter),
+        shoppingListAdapter = ShoppingList.Adapter(
+            idAdapter = UuidAdapter, storeIdAdapter = UuidAdapter, kindAdapter = enumAdapter<ListKind>(),
+        ),
+        listItemAdapter = ListItem.Adapter(
+            idAdapter = UuidAdapter, listIdAdapter = UuidAdapter, sourceAdapter = enumAdapter<ItemSource>(),
+            photoSourceAdapter = enumAdapter<PhotoSource>(),
+        ),
+        // M7 (11)
+        reminderAdapter = Reminder.Adapter(idAdapter = UuidAdapter, storeIdAdapter = UuidAdapter),
+        // M5 (09)
+        watchTermAdapter = WatchTerm.Adapter(idAdapter = UuidAdapter),
+        watchTermStateAdapter = WatchTermState.Adapter(termIdAdapter = UuidAdapter),
+        watchHitAdapter = WatchHit.Adapter(termIdAdapter = UuidAdapter),
+    )
+    val flyers = cz.cartkit.shared.flyer.FlyerCache(database, clock)
+    // M5 (09)
+    val watch = WatchRepository(database, flyers, clock)
+    private val queries = database.shoppingQueries
+    private fun now() = clock.now().toEpochMilliseconds()
+    fun scrubTombstones(time: Long) = database.transaction {
+        database.watchQueries.scrubTermText(DELETED_WATCH_TEXT)
+        queries.scrubCard(null)
+        queries.scrubStore(null)
+        queries.scrubShoppingList(null)
+        queries.clampFutureItemDeletions(time)
+        if (time >= Long.MIN_VALUE + PHOTO_GRACE_MS) queries.scrubExpiredItems(time - PHOTO_GRACE_MS)
+    }
+
+    fun logoRecord(chain: String) = queries.logoForChain(chain).executeAsOneOrNull()
+    fun recordLogo(chain: String, path: String?, next: Long, failures: Long, notFound: Long) = database.transaction {
+        queries.forgetLogo(chain)
+        queries.recordLogo(chain, path, next, failures, notFound)
+    }
+    fun clearLogoPaths() = database.transaction {
+        for (chain in cz.cartkit.shared.chain.ChainCatalog.entries) {
+            val row = logoRecord(chain.id) ?: continue
+            if (row.path != null) recordLogo(chain.id, null, row.nextAttemptAt, row.connectionFailures, row.notFoundStreak)
+        }
+    }
+    fun restoredLogo(chain: String, path: String) {
+        recordLogo(chain, path, now() + 30 * cz.cartkit.shared.chain.LogoPolicy.DAY, 0, 0)
+    }
+    fun branch(chainId: String) = queries.activeBranch(chainId).executeAsOneOrNull()
+
+    fun selectBranch(chainId: String, branchId: String, branchName: String): ChainBranch = database.transactionWithResult {
+        require(cz.cartkit.shared.chain.ChainCatalog.entries.any { it.id == chainId })
+        require(cz.cartkit.shared.flyer.storeId.matches(branchId) && cz.cartkit.shared.flyer.validStoreLabel(branchName))
+        val current = branch(chainId)
+        if (current == null) {
+            val time = now()
+            queries.insertBranch(ChainBranch(Uuid.random(), time, time, null, 1, chainId, branchId, branchName))
+        } else if (current.branchId != branchId || current.branchName != branchName) {
+            check(queries.updateBranch(branchId, branchName, nextTime(current.updatedAt, current.rev), current.id, current.rev).value == 1L)
+        }
+        queries.activeBranch(chainId).executeAsOne()
+    }
+
+    fun clearBranch(chainId: String) = database.transaction {
+        val current = branch(chainId) ?: return@transaction
+        check(queries.deleteBranch(nextTime(current.updatedAt, current.rev), current.id, current.rev).value == 1L)
+    }
+
+    fun snapshot(): DataSnapshot = database.transactionWithResult {
+        // Anchor legacy deletions on disk so later exports see the same start of retention.
+        queries.clampFutureItemDeletions(now())
+        // M7 (11)
+        DataSnapshot(stores(true), cards(true), shoppingLists(true), listItems(true), queries.allBranches().executeAsList(),
+            reminders(includeDeleted = true), watch.terms(includeDeleted = true)) // M5 (09)
+    }
+
+    fun preview(incoming: DataSnapshot, replace: Boolean) = planRestore(snapshot(), incoming, replace, now())
+
+    /** Recheck the exact preview under the database lock before switching rows and files. */
+    fun generationIsCommitted(token: String) = queries.committedGeneration(token).executeAsOne() == 1L
+    fun restore(plan: RestorePlan, generation: String, replace: Boolean = false, switchFiles: () -> Unit) = database.transaction {
+        if (snapshot() != plan.before) throw ImportFailure(ImportIssue.STALE)
+        plan.after.validate(now())
+        if (replace) {
+            // M5 (09)
+            watch.replace(plan.after.watchTerms)
+            queries.clearBranches()
+            plan.after.chainBranches.forEach(queries::insertBranch)
+            queries.clearItems()
+            queries.clearCards()
+            queries.clearLists()
+            // M7 (11)
+            reminderQueries.clearReminders()
+            queries.clearStores()
+            plan.after.stores.forEach(queries::insertStore)
+            plan.after.reminders.forEach(reminderQueries::insertReminder)
+            plan.after.cards.forEach(queries::insertCard)
+            plan.after.lists.forEach(queries::insertShoppingList)
+            plan.after.items.forEach(queries::insertListItem)
+        } else mergeVersions(plan.before, plan.after)
+        scrubTombstones(now())
+        queries.forgetGeneration()
+        queries.commitGeneration(generation)
+        switchFiles()
+    }
+
+    /** Imported revisions may resurrect tombstones. Reinsert only affected versions and their
+     * dependants in FK order. Every removal is guarded, including rows already tombstoned. */
+    private fun mergeVersions(before: DataSnapshot, after: DataSnapshot) {
+        fun <T> changed(old: List<T>, new: List<T>, id: (T) -> Uuid): Set<Uuid> {
+            val originals = old.associateBy(id)
+            val versions = new.associateBy(id)
+            require(versions.keys.containsAll(originals.keys))
+            return versions.keys.filterTo(mutableSetOf()) { originals[it] != versions[it] }
+        }
+        // M5 (09)
+        watch.merge(before.watchTerms, after.watchTerms, changed(before.watchTerms, after.watchTerms, WatchTerm::id))
+        val branches = changed(before.chainBranches, after.chainBranches, ChainBranch::id)
+        before.chainBranches.filter { it.id in branches }.forEach { check(queries.removeBranchVersion(it.id, it.rev).value == 1L) }
+        after.chainBranches.filter { it.id in branches }.forEach(queries::insertBranch)
+        val stores = changed(before.stores, after.stores, Store::id)
+        // M7 (11)
+        val reminders = changed(before.reminders, after.reminders, Reminder::id) +
+            before.reminders.filter { it.storeId in stores }.map { it.id }
+        before.reminders.filter { it.id in reminders }.forEach {
+            check(reminderQueries.removeReminderVersion(it.id, it.rev).value == 1L)
+        }
+        val cards = changed(before.cards, after.cards, Card::id) +
+            before.cards.filter { it.storeId in stores }.map { it.id }
+        val lists = changed(before.lists, after.lists, ShoppingList::id) +
+            before.lists.filter { it.storeId?.let(stores::contains) == true }.map { it.id }
+        val items = changed(before.items, after.items, ListItem::id) +
+            before.items.filter { it.listId in lists }.map { it.id }
+        before.items.filter { it.id in items }.forEach { check(queries.removeItemVersion(it.id, it.rev).value == 1L) }
+        before.cards.filter { it.id in cards }.forEach { check(queries.removeCardVersion(it.id, it.rev).value == 1L) }
+        before.lists.filter { it.id in lists }.forEach { check(queries.removeListVersion(it.id, it.rev).value == 1L) }
+        before.stores.filter { it.id in stores }.forEach { check(queries.removeStoreVersion(it.id, it.rev).value == 1L) }
+        after.stores.filter { it.id in stores }.forEach(queries::insertStore)
+        // M7 (11)
+        after.reminders.filter { it.id in reminders }.forEach(reminderQueries::insertReminder)
+        after.cards.filter { it.id in cards }.forEach(queries::insertCard)
+        after.lists.filter { it.id in lists }.forEach(queries::insertShoppingList)
+        after.items.filter { it.id in items }.forEach(queries::insertListItem)
+    }
+    private fun nextTime(previous: Long, rev: Long) = successorTime(previous, rev, now())
+
+    fun createStore(name: String, colorArgb: Long): Store =
+        database.transactionWithResult {
+            val time = now()
+            val row = Store(
+                id = Uuid.random(),
+                createdAt = time,
+                updatedAt = time,
+                deletedAt = null,
+                rev = 1,
+                name = name,
+                chainId = null,
+                colorArgb = colorArgb,
+                position = 0,
+                favorite = false,
+                latitude = null,
+                longitude = null,
+            )
+            require(FieldLimits.accepts(row))
+            queries.insertStore(row)
+            row
+        }
+
+    /** Picker projection. Existing foreign keys keep their original store. */
+    fun selectableStores(active: List<Store> = stores()): List<Store> {
+        val withCard = queries.activeCardStoreIds().executeAsList().toSet()
+        return preferredStores(active, withCard)
+            .distinctBy { it.chainId to (it.chainId ?: searchKey(it.name.trim())) }
+            .sortedBy { searchKey(it.name) }
+    }
+
+    fun stores(includeDeleted: Boolean = false): List<Store> =
+        (if (includeDeleted) queries.allStores() else queries.activeStores()).executeAsList()
+
+    /** [change] must be a pure function and must not call the repository. */
+    fun editStore(id: Uuid, change: (Store) -> Store): Store =
+        database.transactionWithResult {
+            val current = requireNotNull(queries.readStore(id).executeAsOneOrNull())
+            require(current.deletedAt == null)
+            val edited = change(current)
+            require(FieldLimits.accepts(edited) && edited.position in -MAX_POSITION..MAX_POSITION)
+            // M7 (11)
+            require(FieldLimits.validCoordinates(edited))
+            val affectedRows = queries.updateStore(
+                name = edited.name,
+                chainId = edited.chainId,
+                colorArgb = edited.colorArgb,
+                position = edited.position,
+                favorite = edited.favorite,
+                latitude = edited.latitude,
+                longitude = edited.longitude,
+                updatedAt = nextTime(current.updatedAt, current.rev),
+                id = id,
+                rev = current.rev,
+            ).value
+            check(affectedRows == 1L) { "Store $id changed during edit" }
+            queries.readStore(id).executeAsOne()
+        }
+
+    private fun storeInUse(id: Uuid) =
+        queries.activeCardsForStore(id).executeAsOne() != 0L ||
+            queries.activeListsForStore(id).executeAsOne() != 0L ||
+            reminderQueries.activeRemindersForStore(id).executeAsOne() != 0L
+
+    fun deleteStore(id: Uuid) {
+        database.transaction {
+            val row = queries.readStore(id).executeAsOneOrNull() ?: return@transaction
+            if (row.deletedAt != null) return@transaction
+            require(!storeInUse(id)) { "Store is in use" }
+            val time = nextTime(row.updatedAt, row.rev)
+            queries.deleteStore(stamp = time, id = id)
+            queries.scrubStore(id)
+        }
+    }
+
+    fun createCard(storeId: Uuid, number: String, barcodeFormat: String, barcodeValue: String): Card =
+        database.transactionWithResult {
+            val row = newCard(Uuid.random(), storeId, number, barcodeFormat, barcodeValue, 0)
+            require(FieldLimits.accepts(row))
+            requireActiveStore(row.storeId)
+            queries.insertCard(row)
+            row
+        }
+
+    private fun newCard(id: Uuid, storeId: Uuid, number: String, barcodeFormat: String,
+                        barcodeValue: String, position: Long): Card {
+        val time = now()
+        return Card(
+            id = id,
+            createdAt = time,
+            updatedAt = time,
+            deletedAt = null,
+            rev = 1,
+            storeId = storeId,
+            number = number,
+            barcodeFormat = barcodeFormat,
+            barcodeValue = barcodeValue,
+            note = null,
+            frontPhotoPath = null,
+            backPhotoPath = null,
+            lastUsedAt = null,
+            validUntil = null,
+            favorite = false,
+            position = position,
+            barcodeEncoding = null,
+            tileStyle = "AUTO",
+            customImagePath = null,
+        )
+    }
+
+    fun cards(includeDeleted: Boolean = false): List<Card> =
+        (if (includeDeleted) queries.allCards() else queries.activeCards()).executeAsList()
+
+    /** [change] must be a pure function and must not call the repository. */
+    fun editCard(id: Uuid, change: (Card) -> Card): Card = editCard(id, null, change)
+
+    private fun editCard(id: Uuid, original: Card?, change: (Card) -> Card): Card =
+        database.transactionWithResult {
+            val current = queries.readCard(id).executeAsOneOrNull()
+            if (original != null && current != original) throw StaleCardDraft()
+            requireNotNull(current)
+            require(current.deletedAt == null)
+            val edited = change(current)
+            require(FieldLimits.accepts(edited) && edited.position in -MAX_POSITION..MAX_POSITION)
+            requireActiveStore(edited.storeId)
+            val affectedRows = queries.updateCard(
+                storeId = edited.storeId,
+                number = edited.number,
+                barcodeFormat = edited.barcodeFormat,
+                barcodeValue = edited.barcodeValue,
+                note = edited.note,
+                frontPhotoPath = edited.frontPhotoPath,
+                backPhotoPath = edited.backPhotoPath,
+                lastUsedAt = edited.lastUsedAt,
+                validUntil = edited.validUntil,
+                favorite = edited.favorite,
+                position = edited.position,
+                barcodeEncoding = edited.barcodeEncoding,
+                tileStyle = edited.tileStyle,
+                customImagePath = edited.customImagePath,
+                updatedAt = nextTime(current.updatedAt, current.rev),
+                id = id,
+                rev = current.rev,
+            ).value
+            check(affectedRows == 1L) { "Card $id changed during edit" }
+            queries.readCard(id).executeAsOne()
+        }
+
+    fun markCardUsed(id: Uuid): Card {
+        val used = now()
+        return editCard(id) { it.copy(lastUsedAt = used) }
+    }
+
+    fun toggleFavorite(id: Uuid) = editCard(id) { it.copy(favorite = !it.favorite) }
+
+    fun moveCard(id: Uuid, offset: Int) = database.transaction {
+        val ordered = cards().sortedWith(compareBy<Card>({ it.position }, { it.id })).toMutableList()
+        val from = ordered.indexOfFirst { it.id == id }
+        require(from >= 0)
+        val to = (from + offset).coerceIn(ordered.indices)
+        ordered.add(to, ordered.removeAt(from))
+        ordered.forEachIndexed { index, card ->
+            if (card.position != index.toLong()) editCard(card.id) { it.copy(position = index.toLong()) }
+        }
+    }
+
+    /** Store creation, color change and the complete card edit share one transaction. */
+    fun saveCard(
+        id: Uuid, original: Card?, storeId: Uuid?, chainId: String?, storeName: String,
+        color: Long, number: String, format: String, value: String, originalStore: Store?, change: (Card) -> Card,
+    ): Card = database.transactionWithResult {
+        val store = resolveStore(storeId, chainId, storeName, color)
+        if (storeId != null && (store.colorArgb != color || store.name != storeName)) {
+            if (store != originalStore) throw StaleCardDraft()
+            if (original != null || canAdvanceVersion(store.updatedAt, store.rev, now())) {
+                editStore(store.id) { it.copy(name = storeName, colorArgb = color) }
+            }
+        }
+        if (original == null) {
+            val existing = cards()
+            val last = existing.maxOfOrNull { it.position } ?: -1
+            val position = if (last < MAX_POSITION) last + 1
+            else if (existing.any { !canAdvanceVersion(it.updatedAt, it.rev, now()) })
+                freePosition(existing.map { it.position }, 1)
+            else {
+                existing.sortedWith(compareBy(Card::position, Card::id)).forEachIndexed { index, card ->
+                    if (card.position != index.toLong()) editCard(card.id) { it.copy(position = index.toLong()) }
+                }
+                existing.size.toLong()
+            }
+            val new = newCard(id, store.id, number, format, value, position)
+            val row = change(new).copy(id = id, storeId = store.id, rev = 1, createdAt = new.createdAt,
+                updatedAt = new.updatedAt, deletedAt = null)
+            require(FieldLimits.accepts(row) && row.position in -MAX_POSITION..MAX_POSITION)
+            queries.insertCard(row)
+            row
+        } else {
+            editCard(id, original) {
+                change(it).copy(storeId = store.id, number = number, barcodeFormat = format, barcodeValue = value)
+            }
+        }
+    }
+
+    private fun resolveStore(storeId: Uuid?, chainId: String?, name: String, color: Long): Store {
+        if (storeId != null) return queries.readStore(storeId).executeAsOneOrNull()?.takeIf { it.deletedAt == null }
+            ?: throw StaleCardDraft()
+        chainId?.let { chain -> stores().firstOrNull { it.chainId == chain }?.let { return it } }
+        if (chainId == null) {
+            val key = searchKey(name.trim())
+            val withCard = queries.activeCardStoreIds().executeAsList().toSet()
+            val reusable = stores().firstOrNull {
+                it.chainId == null && it.id !in withCard && searchKey(it.name.trim()) == key
+            }
+            if (reusable != null) {
+                if (reusable.colorArgb != color && canAdvanceVersion(reusable.updatedAt, reusable.rev, now())) {
+                    return editStore(reusable.id) { it.copy(colorArgb = color) }
+                }
+                return reusable
+            }
+        }
+        val store = createStore(name, color)
+        return if (chainId == null) store else editStore(store.id) { it.copy(chainId = chainId) }
+    }
+
+    fun createStoreList(name: String, storeId: Uuid?, chainId: String?, storeName: String, color: Long) =
+        database.transactionWithResult {
+            val store = resolveStore(storeId, chainId, storeName, color)
+            createShoppingList(name, ListKind.STORE, storeId = store.id)
+        }
+
+    fun deleteCard(id: Uuid) {
+        database.transaction {
+            val row = queries.readCard(id).executeAsOneOrNull() ?: return@transaction
+            if (row.deletedAt != null) return@transaction
+            val time = nextTime(row.updatedAt, row.rev)
+            queries.deleteCard(stamp = time, id = id)
+            queries.scrubCard(id)
+            val store = queries.readStore(row.storeId).executeAsOne()
+            // A later merge may need a successor to restore a referenced store.
+            if (store.chainId == null && store.rev < MAX_REV - 1 &&
+                canAdvanceVersion(store.updatedAt, store.rev, now()) && !storeInUse(store.id)) {
+                deleteStore(store.id)
+            }
+        }
+    }
+
+    fun createShoppingList(name: String, kind: ListKind = ListKind.FREE, storeId: Uuid? = null, date: String? = null): ShoppingList =
+        database.transactionWithResult {
+            val time = now()
+            val row = ShoppingList(
+                id = Uuid.random(),
+                createdAt = time,
+                updatedAt = time,
+                deletedAt = null,
+                rev = 1,
+                name = name,
+                kind = kind,
+                storeId = storeId,
+                date = date,
+                archived = false,
+            )
+            validateList(row)
+            queries.insertShoppingList(row)
+            row
+        }
+
+    fun shoppingLists(includeDeleted: Boolean = false): List<ShoppingList> =
+        (if (includeDeleted) queries.allShoppingLists() else queries.activeShoppingLists()).executeAsList()
+
+    /** [change] must be a pure function and must not call the repository. */
+    fun editShoppingList(id: Uuid, original: ShoppingList? = null, change: (ShoppingList) -> ShoppingList): ShoppingList =
+        database.transactionWithResult {
+            val current = queries.readShoppingList(id).executeAsOneOrNull()
+            if (original != null && current != original) throw StaleListDraft()
+            requireNotNull(current)
+            require(current.deletedAt == null)
+            val edited = change(current)
+            if (current.archived) require(edited == current.copy(archived = false))
+            validateList(edited)
+            val affectedRows = queries.updateShoppingList(
+                name = edited.name,
+                kind = edited.kind,
+                storeId = edited.storeId,
+                date = edited.date,
+                archived = edited.archived,
+                updatedAt = nextTime(current.updatedAt, current.rev),
+                id = id,
+                rev = current.rev,
+            ).value
+            check(affectedRows == 1L) { "ShoppingList $id changed during edit" }
+            queries.readShoppingList(id).executeAsOne()
+        }
+
+    fun deleteShoppingList(id: Uuid) {
+        database.transaction {
+            val row = queries.readShoppingList(id).executeAsOneOrNull() ?: return@transaction
+            if (row.deletedAt != null) return@transaction
+            val deletedAt = now()
+            val time = successorTime(row.updatedAt, row.rev, deletedAt)
+            verify(queries.unsafeItemSuccessor(id, MAX_REV, latestSyncTime(deletedAt)).executeAsOne() == 0L, ImportIssue.SYNC_RANGE)
+            queries.deleteListContents(deletedAt = deletedAt, stamp = time, listId = id)
+            queries.deleteShoppingList(stamp = time, id = id)
+            queries.scrubShoppingList(id)
+        }
+    }
+
+    fun setArchived(original: ShoppingList, archived: Boolean) =
+        editShoppingList(original.id, original) { it.copy(archived = archived) }
+
+    private fun freePosition(positions: List<Long>, count: Int): Long {
+        var start = 0L
+        for (used in positions.sorted()) {
+            if (used < start) continue
+            if (used - start >= count) break
+            start = used + 1
+        }
+        return start
+    }
+
+    private fun nextPosition(listId: Uuid, count: Int = 1): Long {
+        val last = queries.lastPosition(listId).executeAsOneOrNull() ?: return 0
+        if (last <= MAX_POSITION - count) return last + 1
+        val rows = itemsForList(listId).sortedWith(compareBy(ListItem::position, ListItem::id))
+        if (rows.any { !canAdvanceVersion(it.updatedAt, it.rev, now()) })
+            return freePosition(rows.map { it.position }, count)
+        rows.forEachIndexed { index, row ->
+            if (row.position != index.toLong()) {
+                check(queries.repositionItem(index.toLong(), nextTime(row.updatedAt, row.rev), row.id, row.rev).value == 1L)
+            }
+        }
+        return rows.size.toLong()
+    }
+
+    /** [configure] can publish files for the newly allocated UUID. It must not write database rows. */
+    fun createListItem(listId: Uuid, text: String, source: ItemSource = ItemSource.MANUAL,
+                       configure: (ListItem) -> ListItem = { it }): ListItem = database.transactionWithResult {
+        requireActiveList(listId)
+        insertListItem(listId, text, source, nextPosition(listId), configure)
+    }
+
+    private fun insertListItem(listId: Uuid, text: String, source: ItemSource, position: Long,
+                               configure: (ListItem) -> ListItem): ListItem {
+        val time = now()
+        val row = ListItem(
+            id = Uuid.random(),
+            createdAt = time,
+            updatedAt = time,
+            deletedAt = null,
+            rev = 1,
+            listId = listId,
+            text = text,
+            quantity = null,
+            unit = null,
+            category = null,
+            note = null,
+            checked = false,
+            position = position,
+            source = source,
+            flyerId = null,
+            flyerPage = null,
+            cropLeft = null,
+            cropTop = null,
+            cropRight = null,
+            cropBottom = null,
+            photoPath = null,
+            thumbnailPath = null,
+            photoSha256 = null,
+            photoSource = null,
+            flyerChainId = null,
+            flyerBranchId = null,
+            offerPriceMinor = null,
+            offerValidTo = null,
+        )
+        val item = configure(row).copy(id = row.id, listId = listId, position = row.position,
+            createdAt = time, updatedAt = time, rev = 1, deletedAt = null)
+        validateItem(item)
+        requireActiveList(listId)
+        queries.insertListItem(item)
+        return item
+    }
+
+    fun listItems(includeDeleted: Boolean = false): List<ListItem> =
+        (if (includeDeleted) queries.allListItems() else queries.activeListItems()).executeAsList()
+
+    fun itemsForList(id: Uuid) = queries.itemsForList(id).executeAsList()
+    fun shoppingList(id: Uuid) = queries.readShoppingList(id).executeAsOneOrNull()
+    fun listItem(id: Uuid) = queries.readListItem(id).executeAsOneOrNull()
+    fun remainingItemCount(id: Uuid) = queries.remainingItemCount(id).executeAsOne()
+    fun firstRemainingItems(id: Uuid, limit: Long) = queries.firstRemainingItems(id, limit).executeAsList()
+    fun overview(today: String, stores: List<Store> = this.stores()): List<ListSummary> = database.transactionWithResult {
+        val counts = queries.listItemCounts().executeAsList().associate { it.listId to ItemCounts(it.remaining.toInt(), it.total.toInt()) }
+        listOverview(shoppingLists(), stores, counts, today)
+    }
+    fun itemHistory() = queries.itemHistory(HISTORY_LIMIT.toLong()).executeAsList()
+
+    /** [change] must be a pure function and must not call the repository. */
+    fun editListItem(id: Uuid, original: ListItem? = null, change: (ListItem) -> ListItem): ListItem =
+        database.transactionWithResult {
+            val current = queries.readListItem(id).executeAsOneOrNull()
+            if (original != null && current != original) throw StaleListDraft()
+            requireNotNull(current)
+            require(current.deletedAt == null)
+            requireActiveList(current.listId)
+            val edited = change(current)
+            validateItem(edited)
+            requireActiveList(edited.listId)
+            val affectedRows = queries.updateListItem(
+                listId = edited.listId,
+                text = edited.text,
+                quantity = edited.quantity,
+                unit = edited.unit,
+                category = edited.category,
+                note = edited.note,
+                checked = edited.checked,
+                position = if (current.listId == edited.listId) current.position else nextPosition(edited.listId),
+                source = edited.source,
+                flyerId = edited.flyerId,
+                flyerPage = edited.flyerPage,
+                cropLeft = edited.cropLeft,
+                cropTop = edited.cropTop,
+                cropRight = edited.cropRight,
+                cropBottom = edited.cropBottom,
+                photoPath = edited.photoPath,
+                thumbnailPath = edited.thumbnailPath,
+                photoSha256 = edited.photoSha256,
+                photoSource = edited.photoSource,
+                flyerChainId = edited.flyerChainId,
+                flyerBranchId = edited.flyerBranchId,
+                offerPriceMinor = edited.offerPriceMinor,
+                offerValidTo = edited.offerValidTo,
+                updatedAt = nextTime(current.updatedAt, current.rev),
+                id = id,
+                rev = current.rev,
+            ).value
+            check(affectedRows == 1L) { "ListItem $id changed during edit" }
+            queries.readListItem(id).executeAsOne()
+        }
+
+    fun moveItem(original: ListItem, target: Uuid) =
+        editListItem(original.id, original) { it.copy(listId = target) }
+
+    fun setItemChecked(listId: Uuid, id: Uuid, checked: Boolean): Boolean = database.transactionWithResult {
+        val item = queries.readListItem(id).executeAsOneOrNull()
+        if (item == null || item.listId != listId || item.deletedAt != null || item.checked == checked ||
+            !writableList(listId)) return@transactionWithResult false
+        editListItem(id, item) { it.copy(checked = checked) }
+        true
+    }
+
+    fun deleteListItem(id: Uuid): ListItem? =
+        database.transactionWithResult {
+            val row = queries.readListItem(id).executeAsOneOrNull() ?: return@transactionWithResult null
+            if (row.deletedAt != null) return@transactionWithResult null
+            requireActiveList(row.listId)
+            val deletedAt = now()
+            val time = successorTime(row.updatedAt, row.rev, deletedAt)
+            check(queries.tombstoneItemVersion(deletedAt = deletedAt, stamp = time, id = id, rev = row.rev).value == 1L)
+            queries.readListItem(id).executeAsOne()
+        }
+
+    private fun makeRoomForUndo(item: ListItem): Long {
+        val active = itemsForList(item.listId).filter { it.checked == item.checked }
+        val positions = active.mapTo(mutableSetOf()) { it.position }
+        if (item.position !in positions) return item.position
+        val time = now()
+        fun shift(range: LongRange, offset: Long): Boolean {
+            val rows = active.filter { it.position in range }
+            if (rows.any { !canAdvanceVersion(it.updatedAt, it.rev, time) }) return false
+            for (row in rows) {
+                val stamp = successorTime(row.updatedAt, row.rev, time)
+                check(queries.repositionItem(row.position + offset, stamp, row.id, row.rev).value == 1L)
+            }
+            return true
+        }
+        var right = item.position + 1
+        while (right in positions) right++
+        if (right <= MAX_POSITION && shift(item.position until right, 1)) {
+            return item.position
+        }
+        var left = item.position - 1
+        while (left in positions) left--
+        if (left < -MAX_POSITION) return right
+        if (shift((left + 1) until item.position, -1)) return item.position - 1
+        // Both shifts are blocked. Restore into the free slot before the occupied group.
+        return left
+    }
+
+    fun undoDelete(tombstone: ListItem, photoExists: (ListItem) -> Boolean): UndoResult = database.transactionWithResult {
+        val row = queries.readListItem(tombstone.id).executeAsOneOrNull()
+        // A snapshot can clamp deletedAt backwards without editing the deleted version.
+        if (row?.deletedAt == null || tombstone.deletedAt == null || row.deletedAt > tombstone.deletedAt ||
+            row != tombstone.copy(deletedAt = row.deletedAt) || row.text.isEmpty() || !writableList(row.listId))
+            return@transactionWithResult UndoResult.UNAVAILABLE
+        val missing = row.photoPath != null && !photoExists(row)
+        val restored = if (missing) row.withPhoto(null) else row
+        val count = queries.restoreItemVersion(position = makeRoomForUndo(row), id = row.id, rev = row.rev, stamp = nextTime(row.updatedAt, row.rev),
+            photoPath = restored.photoPath, thumbnailPath = restored.thumbnailPath, photoSha256 = restored.photoSha256,
+            photoSource = restored.photoSource).value
+        when {
+            count == 0L -> rollback(UndoResult.UNAVAILABLE)
+            count != 1L -> error("Unexpected restore count")
+            missing -> UndoResult.RESTORED_WITHOUT_PHOTO
+            else -> UndoResult.RESTORED
+        }
+    }
+
+    fun reuseList(original: ShoppingList, name: String, date: String?,
+                 copyPhoto: (ListItem, Uuid) -> ItemPhoto?): ShoppingList = database.transactionWithResult {
+        if (queries.readShoppingList(original.id).executeAsOneOrNull() != original) throw StaleListDraft()
+        require(original.archived && original.deletedAt == null)
+        val target = createShoppingList(name, original.kind, original.storeId, date)
+        val source = itemsForList(original.id).sortedWith(compareBy(ListItem::position, ListItem::id))
+        for ((position, old) in source.withIndex()) {
+            insertListItem(target.id, old.text, ItemSource.MANUAL, position.toLong()) { new ->
+                new.copy(quantity = old.quantity, unit = old.unit, category = old.category, note = old.note)
+                    .withPhoto(old.photoPath?.let { copyPhoto(old, new.id) })
+            }
+        }
+        target
+    }
+
+    /** Called only after the user confirms the preview. Creation and all appends commit together. */
+    fun importList(preview: ListPreview, targetId: Uuid?, fallbackName: String): ShoppingList =
+        database.transactionWithResult {
+            require(preview.items.size in 1..ShareLimits.TEXT_ITEMS)
+            val target = if (targetId == null) createShoppingList(preview.name?.takeIf { it.isNotBlank() } ?: fallbackName)
+                else requireNotNull(queries.readShoppingList(targetId).executeAsOneOrNull())
+            requireActiveList(target.id)
+            val first = nextPosition(target.id, preview.items.size)
+            for ((offset, item) in preview.items.withIndex()) {
+                insertListItem(target.id, item.text, ItemSource.MANUAL, first + offset) {
+                    it.copy(quantity = item.quantity, unit = item.unit, checked = item.checked)
+                }
+            }
+            target
+        }
+
+    private fun validateItem(item: ListItem) {
+        require(FieldLimits.accepts(item) && cleanValue(item.text).isNotBlank())
+        require(validAmount(item.quantity, item.unit) && item.flyerRef().valid(item.source))
+    }
+
+    private fun validateList(list: ShoppingList) {
+        require(FieldLimits.accepts(list))
+        require((list.kind == ListKind.STORE) == (list.storeId != null))
+        require((list.kind == ListKind.DAY) == (list.date != null))
+        list.date?.let { require(listDate(it) != null) }
+        list.storeId?.let(::requireActiveStore)
+    }
+
+    private fun requireActiveStore(id: Uuid) {
+        require(queries.readStore(id).executeAsOneOrNull()?.let { it.deletedAt == null } == true) {
+            "Store must exist and be active"
+        }
+    }
+
+    private fun writableList(id: Uuid) =
+        queries.readShoppingList(id).executeAsOneOrNull()?.let { it.deletedAt == null && !it.archived } == true
+
+    private fun requireActiveList(id: Uuid) {
+        require(writableList(id)) {
+            "Shopping list must exist and be active"
+        }
+    }
+
+    // M7 (11)
+    private val reminderQueries get() = database.reminderQueries
+
+    fun createReminder(storeId: Uuid, days: Long, minuteOfDay: Long, enabled: Boolean = true): Reminder =
+        database.transactionWithResult {
+            requireActiveStore(storeId)
+            require(ReminderRules.valid(days, minuteOfDay))
+            val stamp = now()
+            val row = Reminder(Uuid.random(), stamp, stamp, null, 1, storeId, days, minuteOfDay, enabled)
+            reminderQueries.insertReminder(row)
+            row
+        }
+
+    /** A UI draft supplies the revision it displayed. Only the rule fields are writable. */
+    fun editReminder(id: Uuid, expectedRev: Long? = null, change: (Reminder) -> Reminder): Reminder =
+        database.transactionWithResult {
+            val current = reminderQueries.readReminder(id).executeAsOne()
+            check(current.deletedAt == null && (expectedRev == null || current.rev == expectedRev))
+            val edited = change(current)
+            check(edited.id == id && edited.rev == current.rev)
+            requireActiveStore(edited.storeId)
+            require(ReminderRules.valid(edited.days, edited.minuteOfDay))
+            check(reminderQueries.updateReminder(edited.storeId, edited.days, edited.minuteOfDay,
+                edited.enabled, nextTime(current.updatedAt, current.rev), id, current.rev).value == 1L)
+            reminderQueries.readReminder(id).executeAsOne()
+        }
+
+    fun setReminderEnabled(id: Uuid, enabled: Boolean, expectedRev: Long? = null): Reminder =
+        editReminder(id, expectedRev) { it.copy(enabled = enabled) }
+
+    fun deleteReminder(id: Uuid, expectedRev: Long? = null) = database.transaction {
+        val row = reminderQueries.readReminder(id).executeAsOneOrNull() ?: return@transaction
+        if (row.deletedAt != null) return@transaction
+        check(expectedRev == null || row.rev == expectedRev)
+        check(reminderQueries.deleteReminder(nextTime(row.updatedAt, row.rev), id, row.rev).value == 1L)
+    }
+
+    fun reminders(includeDeleted: Boolean = false): List<Reminder> =
+        (if (includeDeleted) reminderQueries.allReminders() else reminderQueries.activeReminders()).executeAsList()
+
+    fun reminderTargets(storeId: Uuid): ReminderTargets? = database.transactionWithResult {
+        val store = queries.readStore(storeId).executeAsOneOrNull()
+        if (store == null || store.deletedAt != null) return@transactionWithResult null
+        ReminderTargets(store, reminderQueries.targetLists(storeId).executeAsList(),
+            reminderQueries.targetCounts(storeId).executeAsList().associate { it.listId to it.remaining },
+            reminderQueries.targetCards(storeId).executeAsList())
+    }
+}

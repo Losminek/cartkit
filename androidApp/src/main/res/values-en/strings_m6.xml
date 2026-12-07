@@ -1,0 +1,19 @@
+<resources>
+    <string name="m6_new_list">New list</string>
+    <string name="m6_new_list_short">New list</string>
+    <string name="m6_add_short">Add card</string>
+    <string name="m6_add_long">Add card</string>
+    <string name="m6_tile">Card</string>
+    <string name="m6_pin">Add to home screen</string>
+    <string name="m6_pin_failed">Could not add the shortcut to the home screen.</string>
+    <string name="m6_card_deleted">Card was deleted</string>
+    <string name="m6_favorite_label">Favorite cards</string>
+    <string name="m6_choose_card">Choose a card</string>
+    <string name="m6_choose_cards">Choose cards</string>
+    <string name="m6_missing_card">Card no longer exists</string>
+    <string name="m6_missing_cards">Cards no longer exist</string>
+    <string name="m6_add_first">Add a card first</string>
+    <string name="m6_show_card">%1$s, show card</string>
+    <string name="m6_preview_first">Spring Cottage</string>
+    <string name="m6_preview_second">Oak Corner</string>
+</resources>

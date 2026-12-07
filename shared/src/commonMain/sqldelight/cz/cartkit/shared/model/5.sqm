@@ -1,0 +1,14 @@
+CREATE TABLE reminder (
+    id TEXT NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    storeId TEXT NOT NULL REFERENCES store(id),
+    days INTEGER NOT NULL,
+    minuteOfDay INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    CHECK (days BETWEEN 1 AND 127),
+    CHECK (minuteOfDay BETWEEN 0 AND 1439)
+);
+CREATE INDEX reminder_storeId ON reminder(storeId);

@@ -1,0 +1,40 @@
+<resources>
+    <string name="section_watch_terms">Watch terms</string>
+    <string name="watch_notice_public">New watchlist offers</string>
+    <plurals name="watch_notice_count">
+        <item quantity="one">New watchlist offers: %1$d</item>
+        <item quantity="other">New watchlist offers: %1$d</item>
+    </plurals>
+    <string name="watch_title">Offer watchlist</string>
+    <string name="watch_new_term">Add a term</string>
+    <string name="watch_term">Watch term</string>
+    <string name="watch_all">All selected retailers</string>
+    <string name="watch_filter">Retailers · leave empty to include all watched retailers</string>
+    <string name="watch_unavailable">Watching is unavailable for this retailer</string>
+    <string name="watch_page">page %1$d</string>
+    <string name="watch_from">from %1$s</string>
+    <string name="watch_until">until %1$s</string>
+    <string name="watch_new">New</string>
+    <string name="watch_add">Add to list</string>
+    <string name="watch_background">Check in the background</string>
+    <string name="watch_metered">Also on metered networks (mobile data)</string>
+    <string name="watch_metered_usage">The first check of three retailers downloaded about 8 MB in testing. Data use depends on the number and size of the flyers.</string>
+    <string name="watch_first">The first check is scheduled for 8–12 hours after you turn on background checks.</string>
+    <string name="watch_first_waiting">The first check is waiting for Android to run it.</string>
+    <string name="watch_last">Last check: %1$s</string>
+    <string name="watch_no_notifications">Notifications are off</string>
+    <string name="watch_diag">Watchlist diagnostics</string>
+    <string name="watch_delete">Delete “%1$s”?</string>
+    <string name="watch_prompt">Check offers periodically in the background (on unmetered networks such as Wi-Fi)?</string>
+    <string name="watch_enable">Enable</string>
+    <string name="watch_only_open">Only when open</string>
+    <string name="watch_failed">Could not save this change. Check for duplicate terms, the term limit or a newer edit.</string>
+    <string name="watch_copy_diag">Copy diagnostics</string>
+    <string name="watch_none_selected">No retailers selected in Flyers</string>
+    <string name="watch_none_available">No retailers currently available for watching</string>
+    <string name="watch_no_source">No match source is available for %1$s.</string>
+    <string name="watch_not_selected">%1$s is not selected in Flyer settings.</string>
+    <string name="watch_choose_branch">Choose a store for %1$s in Flyer settings.</string>
+    <string name="watch_source_unavailable">The match source for %1$s is unavailable.</string>
+    <string name="watch_no_diagnostics">No records yet</string>
+</resources>

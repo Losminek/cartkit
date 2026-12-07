@@ -1,0 +1,41 @@
+CartKit
+Copyright 2026 CartKit contributors
+
+Manrope — SIL Open Font License 1.1.
+JetBrains Mono — SIL Open Font License 1.1.
+Bouncy Castle (bcprov-jdk18on) — Bouncy Castle License (MIT).
+AndroidX (Activity, Browser, Collection, Compose, Material 3, Core, DataStore,
+Glance, Lifecycle, ProfileInstaller, Room, WorkManager) and CameraX — Apache License 2.0.
+Kotlin standard library, kotlinx.coroutines and kotlinx.serialization — Apache License 2.0.
+SQLDelight runtime and Android driver — Apache License 2.0.
+ZXing Core and ZXing-C++ Android — Apache License 2.0.
+OkHttp and Okio — Apache License 2.0.
+Source code for the OkHttp Android 5.3.2 library:
+https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-android/5.3.2/okhttp-android-5.3.2-sources.jar
+
+Public Suffix List data distributed with OkHttp 5.3.2 — Mozilla Public License 2.0.
+Source for the distributed data (MPL-2.0 section 3.2):
+Upstream rules and exceptions with comments:
+https://github.com/publicsuffix/list/blob/bf32ba1ae6228a185ebf297d636f1c6541149c45/public_suffix_list.dat
+Exact database packaged as assets/PublicSuffixDatabase.list:
+https://github.com/square/okhttp/blob/parent-5.3.2/okhttp/src/androidMain/assets/PublicSuffixDatabase.list
+The exact rules can also be read from assets/PublicSuffixDatabase.list in this APK.
+It contains two UTF-8 lists, each preceded by a four-byte big-endian byte count.
+Copy the first list as written and prefix each line of the second list with "!".
+
+Guava, Dagger, javax.inject, Jakarta Dependency Injection and AtomicFU — Apache License 2.0.
+The Jakarta Dependency Injection upstream NOTICE is included in the APK and license catalog.
+AndroidX Glance and DataStore external protobuf — BSD-3-Clause.
+libyuv (CameraX) — BSD-3-Clause, Copyright 2011 The LibYuv Project Authors.
+Tesseract4Android — Apache License 2.0.
+Tesseract — Apache License 2.0.
+Leptonica — BSD-2-Clause, Copyright (C) 2001-2020 Leptonica. All rights reserved.
+libjpeg — IJG License. This software is based in part on the work of the Independent JPEG Group.
+libpng — PNG Reference Library License version 2.
+Android libc++ and libc++abi — Apache License 2.0 with LLVM Exceptions.
+tessdata_fast, Czech and English recognition models — Apache License 2.0.
+
+Build and test tooling (outside the APK)
+Google Testing Platform — Android SDK License.
+JGraphT — LGPL-2.1 or EPL-2.0.
+JUnit BOM — EPL-2.0.

@@ -1,0 +1,14 @@
+<resources>
+    <string name="update_badge">Update available</string>
+    <string name="update_available">Version %1$s available</string>
+    <string name="update_download">Download</string>
+    <string name="update_hide">Hide this version</string>
+    <string name="update_no_browser">No browser available</string>
+    <string name="update_version">App version: %1$s</string>
+    <string name="update_automatic">Automatically check for app updates</string>
+    <string name="update_never">Last check: never</string>
+    <string name="update_checked">Last check: %1$s</string>
+    <string name="update_failed">Last check: %1$s, failed</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_now">Check now</string>
+</resources>

@@ -1,0 +1,7 @@
+{
+  "totalCount": 3,
+  "actionProducts": [
+    {"actionOfferId": "main", "name": "A"},
+    {"actionOfferId": "main-2", "name": "B"}
+  ]
+}

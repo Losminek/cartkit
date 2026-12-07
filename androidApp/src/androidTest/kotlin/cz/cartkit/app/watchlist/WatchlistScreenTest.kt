@@ -1,0 +1,386 @@
+package cz.cartkit.app.watchlist
+
+import android.app.Application
+import android.content.Intent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cz.cartkit.app.MainActivity
+import cz.cartkit.app.R
+import cz.cartkit.app.flyers.*
+import cz.cartkit.app.lists.ListStorageRule
+import cz.cartkit.app.nav.OPEN_WATCHLIST
+import cz.cartkit.shared.ItemSource
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.rules.*
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class WatchlistScreenTest {
+    private val ui = createAndroidComposeRule<MainActivity>()
+    private val storage = ListStorageRule()
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+    private lateinit var env: FlyerTestEnvironment
+    private val setup = object : ExternalResource() {
+        private lateinit var watch: Preferences
+        private lateinit var selected: Preferences
+        private val old = WatchEngine.flyers
+        override fun before() {
+            env = FlyerTestEnvironment(app, storage.repo, storage.root)
+            WatchEngine.flyers = { env.service }
+            runBlocking {
+                watch = app.watchStore.data.first()
+                selected = app.flyerPreferences.data.first()
+                app.watchStore.edit { it.clear() }
+                app.flyerPreferences.edit { it[selectionKey] = setOf("lidl") }
+                env.services.preferences.edit { it[selectionKey] = setOf("lidl") }
+            }
+        }
+        override fun after() {
+            WatchEngine.flyers = old
+            runBlocking {
+                app.watchStore.updateData { watch }
+                app.flyerPreferences.updateData { selected }
+            }
+            env.close()
+        }
+    }
+    @get:Rule val rules: TestRule = RuleChain.outerRule(storage).around(setup).around(ui)
+    @Before fun inject() {
+        ui.runOnIdle {
+            val factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = FlyersViewModel { env.services } as T
+            }
+            ViewModelProvider(ui.activity, factory)[FlyersViewModel::class.java]
+        }
+    }
+    private fun text(id: Int) = app.getString(id)
+    private fun node(match: SemanticsMatcher): SemanticsNodeInteraction {
+        ui.waitUntil(10_000) { ui.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onAllNodes(match)[0]
+    }
+    private fun tap(id: Int) = node(hasClickAction() and hasText(text(id))).performClick()
+    private fun launchHits() = ui.runOnUiThread {
+        ui.activity.startActivity(Intent(ui.activity, MainActivity::class.java)
+            .setAction(OPEN_WATCHLIST).putExtra("x", "y"))
+    }
+
+    @Test fun foregroundRefreshWithNotifications() = assertForegroundNotice(true)
+    @Test fun foregroundRefreshWithBadgeOnly() = assertForegroundNotice(false)
+
+    private fun assertForegroundNotice(enabled: Boolean) {
+        val manager = requireNotNull(app.getSystemService(android.app.NotificationManager::class.java))
+        if (enabled && android.os.Build.VERSION.SDK_INT >= 33)
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName,
+                android.Manifest.permission.POST_NOTIFICATIONS)
+        try {
+            manager.cancel("watchlist", 1)
+            ui.waitUntil(10_000) { env.service.onRefreshed != null }
+            runBlocking {
+                app.watchStore.edit { it[background] = enabled }
+                storage.repo.watch.createTerm("sušenka")
+                WatchEngine.matchCache(app)
+                env.service.refresh("lidl", setOf("lidl"), manual = false)
+            }
+            ui.waitUntil(10_000) { storage.repo.watch.hits().singleOrNull()?.notifiedAt != null }
+            Assert.assertFalse(storage.repo.watch.hits().single().baseline)
+            ui.waitUntil(5_000) { manager.activeNotifications.count { it.tag == "watchlist" } == if (enabled) 1 else 0 }
+            Assert.assertEquals(1, env.requests.count { "/overview?" in it })
+            if (enabled) {
+                launchHits()
+                ui.waitUntil(10_000) { storage.repo.watch.hits().single().seenAt != null }
+                ui.waitUntil(5_000) { manager.activeNotifications.none { it.tag == "watchlist" && it.id == 1 } }
+            }
+        } finally { manager.cancel("watchlist", 1) }
+    }
+
+    @Test fun workerUsesRecentListAndChecksCacheOnSecondPass() = runBlocking {
+        ui.waitUntil(10_000) { env.service.onRefreshed != null }
+        // Foreground list refresh takes place before any expression exists.
+        val observer = env.service.onRefreshed
+        var listed = false
+        env.service.onRefreshed = { _, _, _ -> listed = true }
+        try { env.service.refresh("lidl", setOf("lidl"), manual = false) }
+        finally { env.service.onRefreshed = observer }
+        Assert.assertTrue(listed)
+        env.now.addAndGet(3_600_000L)
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        WatchEngine.matchCache(app)
+        app.watchStore.edit { it[background] = true; it[metered] = true }
+        try {
+            val checks = env.recipeChecks.get()
+            val images = env.imageRequests.get()
+            WatchEngine.run(app, worker = true)
+            val calls = env.requests.toList()
+            Assert.assertEquals(1, calls.count { "/overview?" in it })
+            Assert.assertEquals(3, calls.size)
+            Assert.assertNotNull(storage.repo.watch.contacts().single().lastBackgroundContactAt)
+            Assert.assertEquals(1, storage.repo.watch.hits().size)
+            WatchEngine.run(app, worker = true)
+            Assert.assertEquals(calls, env.requests.toList())
+            Assert.assertEquals(checks, env.recipeChecks.get())
+            Assert.assertEquals(images, env.imageRequests.get())
+        } finally {
+            app.getSystemService(android.app.NotificationManager::class.java)?.cancel("watchlist", 1)
+        }
+    }
+
+    @Test fun preexistingUnreadHitIsNewOnlyOnFirstVisit() {
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        runBlocking { WatchEngine.run(app) }
+        Assert.assertNull(storage.repo.watch.hits().single().seenAt)
+        launchHits()
+        ui.waitUntil(10_000) { storage.repo.watch.hits().single().seenAt != null }
+        node(hasText(text(R.string.watch_new))).assertExists()
+        ui.activityRule.scenario.recreate()
+        node(hasText(text(R.string.watch_new))).assertIsDisplayed()
+        tap(R.string.lists)
+        launchHits()
+        node(hasText(env.productName, substring = true)).assertExists()
+        ui.onNodeWithText(text(R.string.watch_new)).assertDoesNotExist()
+    }
+
+    @Test fun openingCardExternallyLeavesTheWatchlistVisit() {
+        val store = storage.repo.createStore("U řeky", 42)
+        storage.repo.editStore(store.id) { it.copy(chainId = "lidl") }
+        val card = storage.repo.createCard(store.id, "1234", "NONE", "1234")
+        launchHits()
+        node(hasText(text(R.string.watch_new_term)))
+        ui.runOnUiThread { ui.activity.startActivity(cz.cartkit.app.nav.CardLaunch(card.id).intent(app)) }
+        node(hasText(card.number))
+        node(hasText(text(R.string.fl_all)) and hasClickAction()).performScrollTo().performClick()
+        node(hasText(text(R.string.fl_all_chains))).assertExists()
+        ui.onNodeWithText(text(R.string.watch_new_term)).assertDoesNotExist()
+    }
+
+    @Test fun staleAddIsRejectedBetweenPublicationAndMatch() = runBlocking {
+        val term = storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        WatchEngine.run(app)
+        val hit = storage.repo.watch.hits().single()
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        val prior = env.service.onRefreshed
+        env.service.onRefreshed = null
+        try {
+            env.service.clearCache()
+            env.now.addAndGet(3_600_000L)
+            env.service.refresh("lidl", setOf("lidl"), manual = true)
+            cz.cartkit.shared.flyer.FlyerItemsLoader(env.service).load(hit.key(),
+                cz.cartkit.shared.flyer.ItemsTrigger.USER_FLYER_ACTIONS)
+            Assert.assertTrue(storage.repo.watch.hits().isEmpty())
+            model.add(hit, term).join()
+            Assert.assertTrue(model.error.value)
+            Assert.assertTrue(storage.repo.listItems().isEmpty())
+            WatchEngine.matchCache(app)
+            val current = storage.repo.watch.hits().single()
+            Assert.assertEquals(hit.notifiedAt, current.notifiedAt)
+            model.add(current, term).join()
+            Assert.assertEquals(ItemSource.WATCHLIST, storage.repo.listItems().single().source)
+        } finally { env.service.onRefreshed = prior }
+    }
+
+    @Test fun firstWindowSurvivesForegroundUntilWorkerChecks() = runBlocking {
+        WatchEngine.run(app)
+        Assert.assertNull(app.watchStore.data.first()[lastRunAt])
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        app.watchStore.edit { it.setWatchBackground(true, 123L); it[metered] = true }
+        WatchEngine.run(app)
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        kotlinx.coroutines.withTimeout(5_000) { model.state.first { it.firstWindow && it.last != null } }
+        val foreground = app.watchStore.data.first()
+        Assert.assertNotNull(foreground[lastRunAt])
+        Assert.assertEquals(123L, foreground[pendingBackgroundSince])
+        WatchEngine.run(app, worker = true)
+        Assert.assertNull(app.watchStore.data.first()[pendingBackgroundSince])
+        kotlinx.coroutines.withTimeout(5_000) { model.state.first { it.ready && !it.firstWindow } }
+        storage.repo.watch.recordContact("lidl", System.currentTimeMillis())
+        app.watchStore.edit { it.setWatchBackground(false, 124L); it.setWatchBackground(true, 125L) }
+        val calls = env.requests.toList()
+        WatchEngine.run(app, worker = true)
+        Assert.assertEquals(calls, env.requests.toList())
+        Assert.assertNull(app.watchStore.data.first()[pendingBackgroundSince])
+    }
+
+    @Test fun switchBeforeNoticeKeepsUnannouncedGlobusHit() = runBlocking {
+        val repo = storage.repo
+        val a = mapOf("globus" to "9001")
+        app.flyerPreferences.edit { it[selectionKey] = a.keys }
+        repo.selectBranch("globus", "9001", "Testov Sever")
+        repo.watch.createTerm("sušenka")
+        repo.watch.matchCache(a)
+        // Prepare the publication without launching the foreground notification hook.
+        kotlinx.coroutines.withContext(cz.cartkit.shared.watch.WatchTransfer({}, {})) {
+            env.service.refresh("globus", a.keys, manual = false)
+        }
+        val flyer = repo.flyers.listed("globus", "9001").single()
+        cz.cartkit.shared.flyer.FlyerItemsLoader(env.service).load(
+            cz.cartkit.shared.flyer.FlyerKey("globus", "9001", flyer.id),
+            cz.cartkit.shared.flyer.ItemsTrigger.USER_FLYER_ACTIONS)
+        repo.watch.matchCache(a)
+        Assert.assertNull(repo.watch.hits().single().notifiedAt)
+        repo.selectBranch("globus", "9002", "Ukázkov")
+        WatchEngine.matchCache(app)
+        Assert.assertNull(repo.watch.hits().single().notifiedAt)
+        repo.selectBranch("globus", "9001", "Testov Sever")
+        WatchEngine.matchCache(app)
+        Assert.assertNotNull(repo.watch.hits().single().notifiedAt)
+    }
+
+    @Test fun firstCheckAfterItsWindowWaitsForAndroid() {
+        val hour = java.util.concurrent.TimeUnit.HOURS.toMillis(1)
+        storage.repo.watch.createTerm("bezshody", listOf("lidl"))
+        runBlocking {
+            app.watchStore.edit { it.setWatchBackground(true, watchClock.millis() - 8 * hour) }
+        }
+        launchHits()
+        node(hasText(text(R.string.watch_first))).assertExists()
+        runBlocking {
+            app.watchStore.edit { it[pendingBackgroundSince] = watchClock.millis() - 12 * hour }
+        }
+        node(hasText("čeká na provedení systémem", substring = true) or
+            hasText("waiting for Android", substring = true)).assertExists()
+        ui.onNodeWithText(text(R.string.watch_first)).assertDoesNotExist()
+        node(hasText("bezshody") and isToggleable()).performClick()
+        ui.waitUntil(10_000) { !storage.repo.watch.terms().single().enabled }
+        node(hasText(text(R.string.watch_background)) and isToggleable()).assertIsOn()
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText(text(R.string.watch_first_waiting)).fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithText(text(R.string.watch_first)).assertDoesNotExist()
+    }
+
+    @Test fun createEditDisableDelete() {
+        launchHits()
+        tap(R.string.watch_new_term)
+        val field = node(hasSetTextAction())
+        val save = ui.onNodeWithText(text(R.string.card_save))
+        save.assertIsNotEnabled()
+        field.performTextReplacement("a".repeat(61))
+        save.assertIsNotEnabled()
+        field.performTextReplacement("máslo")
+        ui.onNodeWithText("Lidl").performScrollTo().performClick()
+        save.performClick()
+        tap(R.string.watch_only_open)
+        Assert.assertEquals("lidl", storage.repo.watch.terms().single().chains)
+        tap(R.string.card_edit)
+        node(hasSetTextAction()).performTextReplacement("máslo Jihlavanka")
+        tap(R.string.card_save)
+        node(hasText("máslo Jihlavanka") and isToggleable()).performClick()
+        ui.waitUntil(10_000) { !storage.repo.watch.terms().single().enabled }
+        tap(R.string.card_delete)
+        node(isDialog())
+        ui.onNode(hasAnyAncestor(isDialog()) and hasText(text(R.string.card_delete))).performClick()
+        ui.waitUntil(10_000) { storage.repo.watch.terms().isEmpty() }
+        Assert.assertTrue(env.requests.isEmpty())
+    }
+
+    @Test fun termDialogPreservesNewAndExistingDraftsAcrossRecreation() {
+        launchHits()
+        tap(R.string.watch_new_term)
+        for (unsupported in listOf("Albert", "Tesco", "dm", "Teta")) {
+            ui.onNodeWithText(unsupported).assertDoesNotExist()
+        }
+        node(hasSetTextAction()).performTextReplacement("máslo")
+        ui.onNodeWithText("Lidl").performScrollTo().performClick()
+        ui.activityRule.scenario.recreate()
+        node(hasSetTextAction()).assertTextContains("máslo")
+        ui.onNodeWithText("Lidl").assertIsSelected()
+        tap(R.string.card_save)
+        tap(R.string.watch_only_open)
+        val original = storage.repo.watch.terms().single()
+        tap(R.string.card_edit)
+        node(hasSetTextAction()).performTextReplacement("máslo Jihlavanka")
+        ui.activityRule.scenario.recreate()
+        node(hasSetTextAction()).assertTextContains("máslo Jihlavanka")
+        tap(R.string.card_save)
+        ui.waitUntil(10_000) {
+            storage.repo.watch.terms().singleOrNull()?.let {
+                it.id == original.id && it.text == "máslo Jihlavanka" && it.chains == "lidl"
+            } == true
+        }
+    }
+
+    @Test fun unfilteredTermWithEmptyFlyerSelectionExplainsMissingSelection() {
+        runBlocking { app.flyerPreferences.edit { it[selectionKey] = emptySet() } }
+        storage.repo.watch.createTerm("máslo")
+        launchHits()
+        node(hasText("máslo") and isToggleable()).assertExists()
+        ui.onNodeWithText(text(R.string.watch_all)).assertDoesNotExist()
+        node(hasText("V Letácích není vybraný žádný řetězec") or hasText("No retailers selected in Flyers")).assertExists()
+    }
+
+    @Test fun hitPriceUsesScreenLocaleWhenProcessHasDifferentFormatting() {
+        val category = java.util.Locale.Category.FORMAT
+        val original = java.util.Locale.getDefault(category)
+        val locale = ui.activity.resources.configuration.locales[0]
+        try {
+            java.util.Locale.setDefault(category, if (locale.language == "cs") java.util.Locale.US else java.util.Locale.forLanguageTag("cs-CZ"))
+            storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+            launchHits()
+            node(hasText(env.productName, substring = true))
+            val price = requireNotNull(storage.repo.watch.hits().single().price)
+            val formatted = java.text.NumberFormat.getCurrencyInstance(locale).apply {
+                currency = java.util.Currency.getInstance("CZK")
+            }.format(price)
+            node(hasText(formatted, substring = true)).assertExists()
+        } finally {
+            java.util.Locale.setDefault(category, original)
+        }
+    }
+
+    @Test fun mixedSelectionNamesAvailableRetailerAndMissingBranch() {
+        runBlocking { app.flyerPreferences.edit { it[selectionKey] = setOf("lidl", "globus") } }
+        storage.repo.watch.createTerm("máslo")
+        launchHits()
+        node(hasText(app.getString(R.string.watch_choose_branch, "Globus"))).assertExists()
+        node(hasText("Lidl")).assertExists()
+        ui.onNodeWithText(text(R.string.watch_all)).assertDoesNotExist()
+    }
+
+    @Test fun emptyDiagnosticsHaveNoCopyAction() {
+        runBlocking { app.flyerPreferences.edit { it[selectionKey] = emptySet() } }
+        launchHits()
+        tap(R.string.watch_diag)
+        node(hasText(text(R.string.watch_no_diagnostics))).assertExists()
+        ui.onNodeWithText(text(R.string.watch_copy_diag)).assertDoesNotExist()
+    }
+
+    @Test fun indexedHitOpensPageAndAddsItem() {
+        env.productPage = 2
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        launchHits()
+        node(hasText(text(R.string.watch_new))).assertExists()
+        node(hasText(env.productName, substring = true)).assertExists()
+        val offer = storage.repo.watch.hits().single()
+        val locale = ui.activity.resources.configuration.locales[0]
+        val date = java.time.LocalDate.parse(offer.validTo).format(java.time.format.DateTimeFormatter
+            .ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
+        node(hasText(app.getString(R.string.watch_until, date))).assertExists()
+        Assert.assertNotNull(storage.repo.watch.hits().single().notifiedAt)
+        tap(R.string.watch_add)
+        ui.waitUntil(10_000) { storage.repo.listItems().isNotEmpty() }
+        val row = storage.repo.listItems().single()
+        Assert.assertEquals(ItemSource.WATCHLIST, row.source)
+        Assert.assertEquals(2L, row.flyerPage)
+        tap(R.string.form_back)
+        runBlocking { env.service.withViewer(offer.key()) { image(3, 1080) } }
+        tap(R.string.fs_open)
+        node(hasContentDescription(app.getString(R.string.fl_page_desc, 2, 4))).performTouchInput { swipeLeft() }
+        val thirdPage = hasContentDescription(app.getString(R.string.fl_page_desc, 3, 4))
+        node(thirdPage).assertExists()
+        ui.activityRule.scenario.recreate()
+        node(thirdPage).assertIsDisplayed()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        tap(R.string.lists)
+        launchHits()
+        ui.waitUntil(10_000) { storage.repo.watch.hits().all { it.seenAt != null } }
+        ui.onNodeWithText(text(R.string.watch_new)).assertDoesNotExist()
+    }
+}

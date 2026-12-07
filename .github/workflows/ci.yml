@@ -1,0 +1,63 @@
+name: CI
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Verify Gradle wrapper JAR
+        run: echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+      - name: Check platform imports
+        run: |
+          if grep -rE '^import (java|javax|android)\.' shared/src/commonMain; then exit 1; else test "$?" -eq 1; fi
+      - name: JVM and Android unit tests, lint and APKs
+        run: >-
+          ./gradlew --no-daemon --dependency-verification strict
+          :shared:jvmTest :shared:verifyCommonMainNakupyDatabaseMigration
+          :shared:testAndroidHostTest :shared:lint
+          testDebugUnitTest lintDebug assembleDebug assembleDev assembleRelease
+      - name: Check packaged manifests
+        run: |
+          for variant in debug dev release; do
+            apk="androidApp/build/outputs/apk/$variant/androidApp-$variant.apk"
+            if [[ "$variant" == release ]]; then apk="${apk%.apk}-unsigned.apk"; fi
+            "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/$variant.xml"
+          done
+          python3 -I tools/ci/check_manifest.py "$RUNNER_TEMP/debug.xml" "$RUNNER_TEMP/dev.xml" "$RUNNER_TEMP/release.xml"
+      - name: Reject package visibility queries
+        run: |
+          python3 -I - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          directory = Path(sys.argv[1])
+          manifest = ET.parse(directory / 'debug.xml')
+          manifest.getroot().append(ET.fromstring(
+              '<queries xmlns:android="http://schemas.android.com/apk/res/android"><intent>'
+              '<action android:name="android.intent.action.VIEW"/><data android:scheme="https"/>'
+              '</intent></queries>'
+          ))
+          path = directory / 'with-queries.xml'
+          manifest.write(path)
+          result = subprocess.run([sys.executable, '-I', 'tools/ci/check_manifest.py', path],
+                                  capture_output=True, text=True)
+          if result.returncode != 1 or result.stderr.strip() != 'with-queries: unexpected <queries>':
+              raise SystemExit(f'Expected rejection of <queries>, got {result.returncode}: {result.stderr}')
+          PY

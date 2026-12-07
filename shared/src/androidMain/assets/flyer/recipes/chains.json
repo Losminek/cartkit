@@ -1,0 +1,74 @@
+[
+  {
+    "chainId": "lidl",
+    "webUrl": "https://www.lidl.cz/c/akcni-letak/s10008644",
+    "logoUrl": "https://www.lidl.cz/cdn/assets/logos/1.0.1/android-chrome-192x192.png",
+    "recipe": "lidl.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/lidl"
+  },
+  {
+    "chainId": "kaufland",
+    "webUrl": "https://prodejny.kaufland.cz/letak.html",
+    "logoUrl": null,
+    "recipe": "kaufland.json",
+    "stores": "kaufland-prodejny.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/kaufland"
+  },
+  {
+    "chainId": "penny",
+    "webUrl": "https://www.penny.cz/letaky",
+    "logoUrl": null,
+    "recipe": "penny.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/penny-market"
+  },
+  {
+    "chainId": "albert",
+    "webUrl": "https://www.albert.cz/aktualni-letaky",
+    "logoUrl": "https://static.albert.cz/static/next/images/download-app__logo.png",
+    "recipe": null,
+    "kupiUrl": "https://www.kupi.cz/slevy/albert"
+  },
+  {
+    "chainId": "billa",
+    "webUrl": "https://www.billa.cz/akcni-letaky",
+    "logoUrl": "https://assets-eu-01.kc-usercontent.com/0463a531-feb4-01ea-1c62-2927429dcf8a/5096d479-528e-4511-8657-b0429ed2bcef/favicon.png",
+    "recipe": "billa.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/billa"
+  },
+  {
+    "chainId": "tesco",
+    "webUrl": "https://www.itesco.cz/akcni-nabidky/letaky-a-katalogy",
+    "logoUrl": null,
+    "recipe": null,
+    "kupiUrl": "https://www.kupi.cz/slevy/tesco"
+  },
+  {
+    "chainId": "globus",
+    "webUrl": "https://www.globus.cz/globus/letaky",
+    "logoUrl": "https://www.globus.cz/favicon/apple-touch-icon.png?v=202501",
+    "recipe": "globus.json",
+    "stores": "globus-prodejny.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/globus"
+  },
+  {
+    "chainId": "dm",
+    "webUrl": "https://www.dm.cz/vyprodej",
+    "logoUrl": "https://www.dm.cz/apple-touch-icon.png",
+    "recipe": null,
+    "kupiUrl": "https://www.kupi.cz/slevy/dm-drogerie-markt"
+  },
+  {
+    "chainId": "rossmann",
+    "webUrl": "https://www.rossmann.cz/obsah/akce-a-letaky",
+    "logoUrl": "https://www.rossmann.cz/-d5181---qpHz8FmD/favicon",
+    "recipe": "rossmann.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/rossmann"
+  },
+  {
+    "chainId": "teta",
+    "webUrl": "https://www.tetadrogerie.cz/letak",
+    "logoUrl": "https://www.tetadrogerie.cz/apple-touch-icon.png",
+    "recipe": "teta.json",
+    "kupiUrl": "https://www.kupi.cz/slevy/teta-drogerie"
+  }
+]

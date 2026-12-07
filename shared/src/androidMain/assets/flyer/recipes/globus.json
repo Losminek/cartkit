@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "chain": "globus",
+  "params": {
+    "api": "https://www.globus.cz/api/v1/gsoa/actionOffers/houses",
+    "house": "4005",
+    "batch": "100"
+  },
+  "vars": ["flyer","page","product"],
+  "list": [
+    {"op": "paginate", "url": "{api}/{house|query}/documents?page={offset|query}&pageSize=50", "rows": "doc.actionOffersDocuments", "total": "doc.totalCount", "as": "flyer"},
+    {
+      "op": "emit",
+      "id": "{flyer.actionOfferId}",
+      "name": "{flyer.actionOfferName}",
+      "from": "{flyer.validFrom|day}",
+      "to": "{flyer.validTo|day}",
+      "detail": "{flyer.slug}",
+      "region": "{house}",
+      "token": "{flyer.offerType}"
+    }
+  ],
+  "pages": [
+    {"op": "get", "url": "{api}/{house|query}/actionOffers/slug/{detail|query}?actionOfferHistory=true", "format": "json"},
+    {"op": "each", "path": "doc.storeDocuments.0.jpgAssetsProcessed", "as": "page"},
+    {
+      "op": "emit",
+      "number": "{index}",
+      "images": {
+        "770": "{page.optimized.770}",
+        "866": "{page.optimized.866}",
+        "1218": "{page.optimized.1218}",
+        "1540": "{page.optimized.1540}",
+        "original": "{page.optimized.original}"
+      }
+    }
+  ],
+  "items": [
+    {"op": "paginate", "url": "{api}/{house|query}/actionProducts?page={offset|query}&pageSize={batch|query}", "rows": "doc.actionProducts", "total": "doc.totalCount", "as": "product", "groupBy": "product.actionOfferId"},
+    {
+      "op": "emit",
+      "name": "{product.name}",
+      "price": "{product.actualPrice}",
+      "originalPrice": "{product.originalPrice}"
+    }
+  ]
+}

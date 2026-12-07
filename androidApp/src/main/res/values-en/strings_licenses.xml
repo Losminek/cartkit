@@ -1,0 +1,7 @@
+<resources>
+    <string name="licenses_title">Open source licenses</string>
+    <string name="licenses_back">Back</string>
+    <string name="licenses_type">License: %1$s</string>
+    <string name="licenses_read_error">Could not load license information.</string>
+    <string name="licenses_too_large">The license file exceeds the 256 KiB limit.</string>
+</resources>

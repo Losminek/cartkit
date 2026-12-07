@@ -1,0 +1,14 @@
+<resources>
+    <string name="update_badge">Dostupná aktualizace</string>
+    <string name="update_available">Dostupná verze %1$s</string>
+    <string name="update_download">Stáhnout</string>
+    <string name="update_hide">Skrýt tuto verzi</string>
+    <string name="update_no_browser">Není k dispozici prohlížeč</string>
+    <string name="update_version">Verze aplikace: %1$s</string>
+    <string name="update_automatic">Automaticky kontrolovat aktualizace aplikace</string>
+    <string name="update_never">Poslední kontrola: zatím neproběhla</string>
+    <string name="update_checked">Poslední kontrola: %1$s</string>
+    <string name="update_failed">Poslední kontrola: %1$s, nepodařilo se</string>
+    <string name="update_checking">Probíhá kontrola…</string>
+    <string name="update_now">Zkontrolovat teď</string>
+</resources>

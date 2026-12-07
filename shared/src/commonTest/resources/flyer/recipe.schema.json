@@ -1,0 +1,759 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Letákový recept, platforma a vazba řetězce (v1)",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/recipe"
+    },
+    {
+      "$ref": "#/$defs/platform"
+    },
+    {
+      "$ref": "#/$defs/binding"
+    }
+  ],
+  "$defs": {
+    "value": {
+      "type": "string",
+      "maxLength": 2048,
+      "description": "Režimy zástupců: query, base, pad4, day, slug a pageBase. dates přijímá i popisek bez číslic a rozsah od/do."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"
+    },
+    "path": {
+      "type": "string",
+      "maxLength": 192,
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)*$"
+    },
+    "get": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "get"
+        },
+        "url": {
+          "$ref": "#/$defs/value"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ]
+        },
+        "optional": {
+          "const": 404,
+          "description": "Jen v list po předchozím get a uvnitř řádku each/find. Obyčejná 404 vynechá řádek. Prázdný list po vynechané 404 skončí HTTP_STATUS 404. Rozpoznaná výzva ukončí fázi ihned."
+        }
+      },
+      "required": [
+        "op",
+        "url",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "set": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "set"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "value": {
+          "description": "Jediná šablona vyžaduje hodnotu. Dvojice bere první neprázdný výsledek. Pokud obě hodnoty chybějí, uloží prázdný řetězec.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/value"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "each": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "each"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "where": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "where"
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "equals": {
+          "$ref": "#/$defs/value"
+        },
+        "prefix": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/literal",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/literal",
+                "minLength": 1
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "prefix"
+          ]
+        }
+      ]
+    },
+    "lookup": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "lookup"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "key": {
+          "$ref": "#/$defs/value"
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "path",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "capture": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "capture"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "after": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "pattern": {
+          "enum": [
+            "[^\"]+",
+            "[^<]+",
+            "json"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[a-z]{1,16}$"
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "after",
+        "pattern"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "pattern": {
+            "const": "json"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "tag"
+          ]
+        }
+      }
+    },
+    "dates": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "dates"
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "range": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "range"
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "paginate": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "paginate"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "url": {
+          "$ref": "#/$defs/value"
+        },
+        "rows": {
+          "$ref": "#/$defs/path"
+        },
+        "total": {
+          "$ref": "#/$defs/path"
+        },
+        "groupBy": {
+          "$ref": "#/$defs/path",
+          "description": "Jen items: ID základního letáku nebo jeho číslované vložky v řádku produktu."
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "url",
+        "rows",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/get"
+        },
+        {
+          "$ref": "#/$defs/set"
+        },
+        {
+          "$ref": "#/$defs/each"
+        },
+        {
+          "$ref": "#/$defs/where"
+        },
+        {
+          "$ref": "#/$defs/lookup"
+        },
+        {
+          "$ref": "#/$defs/capture"
+        },
+        {
+          "$ref": "#/$defs/dates"
+        },
+        {
+          "$ref": "#/$defs/range"
+        },
+        {
+          "$ref": "#/$defs/paginate"
+        },
+        {
+          "$ref": "#/$defs/find"
+        },
+        {
+          "$ref": "#/$defs/parse"
+        }
+      ]
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "emit"
+        },
+        "id": {
+          "$ref": "#/$defs/value"
+        },
+        "name": {
+          "$ref": "#/$defs/value"
+        },
+        "from": {
+          "$ref": "#/$defs/value"
+        },
+        "to": {
+          "$ref": "#/$defs/value"
+        },
+        "region": {
+          "$ref": "#/$defs/value"
+        },
+        "detail": {
+          "$ref": "#/$defs/value"
+        },
+        "token": {
+          "$ref": "#/$defs/value"
+        },
+        "count": {
+          "$ref": "#/$defs/value"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "page": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "emit"
+        },
+        "number": {
+          "$ref": "#/$defs/value"
+        },
+        "text": {
+          "$ref": "#/$defs/value"
+        },
+        "searchLayer": {
+          "type": "object",
+          "properties": {
+            "format": { "const": "flippingbook-search" },
+            "url": { "$ref": "#/$defs/value" },
+            "width": { "$ref": "#/$defs/value" },
+            "height": { "$ref": "#/$defs/value" }
+          },
+          "required": ["format", "url", "width", "height"],
+          "additionalProperties": false
+        },
+        "overlay": {
+          "type": "object",
+          "properties": {
+            "url": { "$ref": "#/$defs/value" },
+            "value": { "$ref": "#/$defs/value" },
+            "equals": { "$ref": "#/$defs/literal", "minLength": 1 }
+          },
+          "required": ["url"],
+          "dependentRequired": { "value": ["equals"], "equals": ["value"] },
+          "additionalProperties": false
+        },
+        "images": {
+          "propertyNames": { "pattern": "^[A-Za-z0-9]{1,16}$" },
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "variants": {
+          "type": "object",
+          "properties": {
+            "sizes": {
+              "$ref": "#/$defs/path"
+            },
+            "default": {
+              "$ref": "#/$defs/path"
+            },
+            "url": {
+              "$ref": "#/$defs/value"
+            }
+          },
+          "required": [
+            "sizes",
+            "default",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "op",
+        "number"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "images"
+          ]
+        },
+        {
+          "required": [
+            "variants"
+          ]
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "emit"
+        },
+        "name": {
+          "$ref": "#/$defs/value"
+        },
+        "price": {
+          "$ref": "#/$defs/value"
+        },
+        "fallbackPrice": {
+          "$ref": "#/$defs/value"
+        },
+        "originalPrice": {
+          "$ref": "#/$defs/value"
+        },
+        "unit": {
+          "$ref": "#/$defs/value"
+        },
+        "page": {
+          "$ref": "#/$defs/value"
+        },
+        "rect": {
+          "$ref": "#/$defs/path"
+        },
+        "scale": {
+          "enum": [
+            "1",
+            "100"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "recipe": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "chain": {
+          "$ref": "#/$defs/name"
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "vars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "list": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/meta"
+              }
+            ]
+          }
+        },
+        "pages": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/page"
+              }
+            ],
+            "not": {
+              "required": [
+                "optional"
+              ]
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/item"
+              }
+            ],
+            "not": {
+              "required": [
+                "optional"
+              ]
+            }
+          }
+        },
+        "listRequests": {
+          "$ref": "#/$defs/listRequests"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "chain",
+        "params",
+        "list",
+        "pages",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "platform": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "vars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "list": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/meta"
+              }
+            ]
+          }
+        },
+        "pages": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/page"
+              }
+            ],
+            "not": {
+              "required": [
+                "optional"
+              ]
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/step"
+              },
+              {
+                "$ref": "#/$defs/item"
+              }
+            ],
+            "not": {
+              "required": [
+                "optional"
+              ]
+            }
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "list",
+        "pages",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "chain": {
+          "$ref": "#/$defs/name"
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "template": {
+          "type": "string"
+        },
+        "discover": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "listRequests": {
+          "$ref": "#/$defs/listRequests"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "chain",
+        "params",
+        "template"
+      ],
+      "additionalProperties": false
+    },
+    "literal": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^[^{}]*$"
+    },
+    "find": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "find"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "field": {
+          "$ref": "#/$defs/name"
+        },
+        "equals": {
+          "$ref": "#/$defs/literal"
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "path",
+        "field",
+        "equals"
+      ],
+      "additionalProperties": false
+    },
+    "parse": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "parse"
+        },
+        "as": {
+          "$ref": "#/$defs/name"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        }
+      },
+      "required": [
+        "op",
+        "as",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "listRequests": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16,
+      "default": 16,
+      "description": "Počet HTTP kontaktů v celé fázi list včetně discover a přesměrování."
+    }
+  }
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="section_reminders">Připomenutí</string>
+    <string name="reminder_channel">Připomenutí nákupu</string>
+    <string name="reminder_open_list">Otevřít seznam</string>
+    <string name="reminder_show_card">Ukázat kartu</string>
+    <string name="reminder_notifications_off">Notifikace jsou vypnuté</string>
+    <string name="reminder_settings_link">Otevřít nastavení</string>
+    <string name="reminder_no_stores">Nejdřív přidejte kartu nebo seznam</string>
+    <string name="reminder_add">Přidat připomenutí</string>
+    <string name="reminder_rule">Týdenní připomenutí</string>
+    <string name="reminder_error">Změnu se nepodařilo načíst nebo uložit. Zkontrolujte aktuální pravidlo a zkuste to znovu.</string>
+    <string name="reminder_delete_question">Smazat připomenutí?</string>
+    <string name="reminder_time">Čas připomenutí</string>
+    <string name="reminder_clock">Vybrat na ciferníku</string>
+    <string name="reminder_keyboard">Zadat na klávesnici</string>
+    <string name="reminder_use_time">Použít čas</string>
+    <plurals name="reminder_remaining">
+        <item quantity="one">Zbývá koupit %d položku</item>
+        <item quantity="few">Zbývá koupit %d položky</item>
+        <item quantity="many">Zbývá koupit %d položek</item>
+        <item quantity="other">Zbývá koupit %d položek</item>
+    </plurals>
+    <string name="reminder_manage">Spravovat připomenutí</string>
+    <string name="reminder_edit_for">Upravit připomenutí pro %1$s</string>
+    <string name="reminder_delete_for">Smazat připomenutí pro %1$s</string>
+    <string name="nearby_enable">Nabízet obchod podle polohy</string>
+    <string name="nearby_banner">Jste u %1$s</string>
+    <string name="nearby_close">Zavřít</string>
+    <string name="nearby_save_here">Uložit polohu tady</string>
+    <string name="nearby_enter">Zadat souřadnice</string>
+    <string name="nearby_remove">Smazat polohu</string>
+    <string name="nearby_remove_question">Smazat uloženou polohu obchodu %1$s?</string>
+    <string name="nearby_permission">Tato funkce potřebuje přesnou polohu. Povolte ji v nastavení aplikace nebo zadejte souřadnice ručně.</string>
+    <string name="nearby_no_fix">Polohu se nepodařilo zjistit. Zkuste to znovu nebo zadejte souřadnice.</string>
+    <string name="nearby_inaccurate">Přesnost je %1$d m. Pro uložení je potřeba nejvýše 150 m. Zkuste to znovu.</string>
+    <string name="nearby_error">Změnu polohy se nepodařilo načíst nebo uložit.</string>
+    <string name="nearby_saved">Poloha obchodu uložena.</string>
+    <string name="nearby_removed">Poloha obchodu smazána.</string>
+    <string name="nearby_locating">Zjišťování polohy…</string>
+    <string name="nearby_other_store">%1$s · další záznam %2$d</string>
+    <string name="nearby_store_location">Poloha obchodu</string>
+    <string name="nearby_coordinates">%1$.5f  %2$.5f</string>
+    <string name="nearby_lat_lon">Zeměpisná šířka a délka</string>
+    <string name="nearby_example">Například 50.08750, 14.42130</string>
+</resources>

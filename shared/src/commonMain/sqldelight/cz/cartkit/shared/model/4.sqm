@@ -1,0 +1,64 @@
+CREATE TABLE chainBranch (
+    id TEXT NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    branchName TEXT NOT NULL
+);
+CREATE UNIQUE INDEX chainBranch_active ON chainBranch(chainId) WHERE deletedAt IS NULL;
+
+CREATE TABLE flyerRefresh (
+    chainId TEXT NOT NULL PRIMARY KEY,
+    lastContact INTEGER,
+    lastAttempt INTEGER,
+    failures INTEGER NOT NULL,
+    retryUntil INTEGER,
+    failure TEXT,
+    status INTEGER,
+    contacted INTEGER NOT NULL
+);
+
+CREATE TABLE flyerBranchRefresh (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    succeededAt INTEGER,
+    failure TEXT,
+    status INTEGER,
+    contacted INTEGER NOT NULL,
+    PRIMARY KEY (chainId, branchId)
+);
+
+CREATE TABLE flyerCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    name TEXT NOT NULL,
+    validFrom TEXT NOT NULL,
+    validTo TEXT NOT NULL,
+    region TEXT,
+    detail TEXT,
+    token TEXT,
+    pageCount INTEGER,
+    listed INTEGER NOT NULL,
+    pagesAt INTEGER,
+    renewPages INTEGER NOT NULL,
+    PRIMARY KEY (chainId, branchId, sourceId)
+);
+
+CREATE TABLE flyerPageCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    pageNumber INTEGER NOT NULL,
+    images TEXT NOT NULL,
+    pageText TEXT,
+    imagePath TEXT,
+    byteSize INTEGER NOT NULL,
+    viewedAt INTEGER NOT NULL,
+    attemptedAt INTEGER,
+    PRIMARY KEY (chainId, branchId, sourceId, pageNumber),
+    FOREIGN KEY (chainId, branchId, sourceId) REFERENCES flyerCache(chainId, branchId, sourceId) ON DELETE CASCADE
+);

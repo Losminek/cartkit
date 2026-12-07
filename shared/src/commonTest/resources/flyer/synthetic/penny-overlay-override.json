@@ -1,0 +1,15 @@
+{
+  "pages": {
+    "1": {},
+    "2": {
+      "textLayer": true
+    },
+    "defaults": {
+      "textLayer": false
+    },
+    "structure": [
+      "1",
+      "2"
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+# Lokální nastavení nástrojů a agentů
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/worktrees/
+**/.claude/worktrees/
+.codex/
+
+# Cizí data a stažené podklady se do repa nikdy nepřidávají
+research/fixtures/
+
+# Lokální soubory editorů a systému
+*~
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Gradle a Android
+.gradle/
+.gradle-user-home/
+.kotlin/
+build/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.hprof
+
+# Podpisové klíče a přístupové údaje
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+secrets.properties
+.env
+.env.*
+
+# Lokální výstupy testů
+artifacts/
+.playwright-mcp/
+__pycache__/
+*.pyc

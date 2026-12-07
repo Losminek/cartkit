@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "chain": "rossmann",
+  "template": "publitas",
+  "params": {
+    "listing": "https://www.rossmann.cz/obsah/akce-a-letaky",
+    "imageOrigin": "https://view.publitas.com"
+  },
+  "discover": [
+    {"op": "get", "url": "{listing}", "format": "text"},
+    {"op": "capture", "after": "class=\"box-leaflet box-leaflet--main ga-file\" href=\"", "pattern": "[^\"]+", "as": "wrapper"},
+    {"op": "capture", "after": "Akční leták</span></h3>\n<div class=\"box-leaflet__date\">", "pattern": "[^<]+", "as": "validity"},
+    {"op": "dates", "value": "{validity}"},
+    {"op": "get", "url": "{wrapper}", "format": "text"},
+    {"op": "capture", "tag": "iframe", "after": "src=\"", "pattern": "[^\"]+", "as": "base"}
+  ]
+}

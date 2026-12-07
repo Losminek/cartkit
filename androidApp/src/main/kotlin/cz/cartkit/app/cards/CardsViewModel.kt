@@ -1,0 +1,369 @@
+package cz.cartkit.app.cards
+
+import android.app.Application
+import android.graphics.ImageDecoder
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import cz.cartkit.shared.CardField
+import cz.cartkit.app.R
+import cz.cartkit.app.media.PhotoCodec
+import cz.cartkit.app.media.PreparedPhoto
+import cz.cartkit.app.nav.AppTarget
+import cz.cartkit.app.nav.quickCard
+import cz.cartkit.shared.backup.ImportFailure
+import cz.cartkit.shared.backup.ImportIssue
+import cz.cartkit.shared.card.*
+import cz.cartkit.shared.FieldLimits
+import cz.cartkit.shared.StaleCardDraft
+import cz.cartkit.shared.chain.Chain
+import cz.cartkit.shared.model.Card
+import cz.cartkit.shared.model.Store
+
+import java.io.File
+import java.time.LocalDate
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+enum class Page { GRID, STORES, METHOD, FORM, CAMERA, DETAIL }
+
+data class Draft(
+    val id: Uuid = Uuid.random(), val original: Card? = null, val originalStore: Store? = null,
+    val chain: String? = null, val name: String = "", val color: Long = 0xff317567,
+    val number: String = "", val value: String = "", val format: BarcodeFormat = BarcodeFormat.EAN_13,
+    val encoding: String? = null, val note: String = "", val date: String = "",
+    val tile: TileStyle = TileStyle.AUTO, val paths: Map<PhotoSlot,String> = emptyMap(),
+    val prepared: Map<PhotoSlot,PreparedPhoto> = emptyMap(),
+)
+data class CardFieldError(val field: CardField, val message: Int)
+
+data class CardsState(
+    val rows: List<StoreCard> = emptyList(), val page: Page = Page.GRID,
+    val selected: Uuid? = null, val draft: Draft? = null, val error: Int? = null,
+    val invalidCode: BarcodeError? = null, val fieldError: CardFieldError? = null, val validationAttempt: Long = 0,
+    val busy: Boolean = false,
+    val cameraSlot: PhotoSlot? = null, val choices: List<Scan> = emptyList(),
+    val resolvingTarget: Boolean = false,
+)
+
+internal data class CardMedia(val files: PhotoFiles, val logos: CardLogos)
+
+class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
+    private val repo by lazy { CardStorage.repository(app) }
+    private val files by lazy { PhotoFiles(CardStorage.mediaRoot(app)) }
+    private val mutableMedia = MutableStateFlow<CardMedia?>(null)
+    internal val media = mutableMedia.asStateFlow()
+    private val scanner: BarcodeScanner by lazy { NativeScanner() }
+    private val mutable = MutableStateFlow(CardsState())
+    val state = mutable.asStateFlow()
+    private var pendingTarget: (() -> Unit)? = null
+    private data class Capture(val file: File, val slot: PhotoSlot, val draftId: Uuid)
+    private var pendingCapture: Capture? = null
+
+    init {
+        viewModelScope.launch {
+            var first = true
+            CardStorage.version.collect {
+                try {
+                    val (latest, cleanupFailed) = io {
+                        val rows = rows()
+                        var failed = false
+                        if (first) {
+                            mutableMedia.value = CardMedia(files, CardStorage.logos(app))
+                            CardStorage.photoScratch(app)
+                            failed = runCatching { cleanPhotos() }.isFailure
+                            first = false
+                        }
+                        rows to failed
+                    }
+                    mutable.update { state ->
+                        if (state.page == Page.DETAIL && latest.none { it.card.id == state.selected })
+                            state.copy(rows = latest, page = Page.GRID, selected = null)
+                        else state.copy(rows = latest, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
+            }
+        }
+    }
+
+    private suspend fun <T> io(block: () -> T) = withContext(Dispatchers.IO) { synchronized(CardStorage) { block() } }
+    private fun rows() = repo.activeStoreCards()
+    private fun cleanPhotos() {
+        val keep = repo.cards().flatMap { listOfNotNull(it.frontPhotoPath, it.backPhotoPath, it.customImagePath) }
+        files.collect(PhotoGroup.CARD, keep.toSet())
+    }
+
+    private fun action(external: Boolean = false, block: suspend () -> Unit) {
+        if (state.value.busy) return
+        mutable.update {
+            if (external) it.copy(busy = true, resolvingTarget = true)
+            else it.copy(busy = true, error = null, invalidCode = null, fieldError = null)
+        }
+        viewModelScope.launch {
+            try { block() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
+            finally {
+                mutable.update { it.copy(busy = false, resolvingTarget = false) }
+                val next = pendingTarget
+                pendingTarget = null
+                if (isActive) {
+                    next?.invoke()
+                    if (!state.value.busy) drainPendingCapture()
+                }
+            }
+        }
+    }
+
+    fun begin() { mutable.update { it.copy(page = Page.STORES, draft = Draft(), error = null) } }
+    fun choose(chain: Chain?) = action {
+        val existing = chain?.let { c -> io { repo.stores().firstOrNull { it.chainId == c.id } } }
+        mutable.update { it.copy(page = Page.METHOD, draft = Draft(originalStore = existing, chain = chain?.id,
+            name = existing?.name ?: chain?.name.orEmpty(), color = existing?.colorArgb ?: chain?.color ?: 0xff317567)) }
+    }
+    fun form() { mutable.update { it.copy(page = Page.FORM, choices = emptyList()) } }
+    fun camera(slot: PhotoSlot?) { mutable.update { it.copy(page = Page.CAMERA, cameraSlot = slot, error = null) } }
+    fun field(change: (Draft) -> Draft) {
+        mutable.update { it.copy(draft = it.draft?.let(change), invalidCode = null, fieldError = null, error = null) }
+    }
+
+    fun back() {
+        val current = state.value
+        if (current.busy) return
+        if (current.choices.isNotEmpty()) { mutable.update { it.copy(choices = emptyList()) }; return }
+        if (current.page == Page.CAMERA) { form(); return }
+        current.draft?.prepared?.values?.forEach { it.discard() }
+        mutable.update { it.copy(page = if (current.page == Page.FORM && current.draft?.original != null) Page.DETAIL else Page.GRID,
+            draft = null, error = null, invalidCode = null, fieldError = null) }
+    }
+
+    /** Caller holds CardStorage from target lookup through publication. */
+    private fun openActive(id: Uuid): List<StoreCard> {
+        try {
+            repo.markCardUsed(id)
+            CardStorage.changed()
+        } catch (failure: ImportFailure) {
+            // A card at the sync limit is still readable.
+            if (failure.issue != ImportIssue.SYNC_RANGE) throw failure
+        }
+        return rows()
+    }
+
+    fun open(id: Uuid) = action {
+        val refreshed = io { openActive(id) }
+        mutable.update { it.copy(rows = refreshed, selected = id, page = Page.DETAIL) }
+    }
+
+    private fun leaveForExternal() {
+        pendingCapture?.file?.delete()
+        pendingCapture = null
+        state.value.draft?.prepared?.values?.forEach { it.discard() }
+        mutable.update { it.copy(draft = null, choices = emptyList(), cameraSlot = null,
+            error = null, invalidCode = null, fieldError = null, selected = null, page = Page.GRID) }
+    }
+
+    internal fun requestTarget(target: AppTarget.CardTarget, showCards: () -> Unit) {
+        if (target == AppTarget.AddCard && state.value.draft != null) return
+        if (state.value.busy) {
+            pendingTarget = { requestTarget(target, showCards) }
+            return
+        }
+        if (target == AppTarget.AddCard) {
+            leaveForExternal()
+            begin()
+            showCards()
+            return
+        }
+        action(external = true) {
+            val opened = io {
+                val id = when (target) {
+                    is AppTarget.Card -> target.id?.takeIf { id -> repo.cards().any { it.id == id } }
+                    AppTarget.QuickCard -> quickCard(repo.cards())
+                    AppTarget.AddCard -> null
+                }
+                id?.let { it to openActive(it) }
+            }
+            if (opened != null) {
+                leaveForExternal()
+                mutable.update { it.copy(selected = opened.first, rows = opened.second, page = Page.DETAIL) }
+            } else if (state.value.draft == null) {
+                leaveForExternal()
+            } else return@action
+            showCards()
+        }
+    }
+    fun favorite(id: Uuid) = action {
+        val refreshed = io { repo.toggleFavorite(id); CardStorage.changed(); rows() }
+        mutable.update { it.copy(rows = refreshed) }
+    }
+    fun move(id: Uuid, offset: Int) = action {
+        val refreshed = io { repo.moveCard(id, offset); CardStorage.changed(); rows() }
+        mutable.update { it.copy(rows = refreshed) }
+    }
+    fun edit(row: StoreCard) {
+        val (card, store) = row
+        val paths = buildMap {
+            card.frontPhotoPath?.let { put(PhotoSlot.FRONT, it) }
+            card.backPhotoPath?.let { put(PhotoSlot.BACK, it) }
+            card.customImagePath?.let { put(PhotoSlot.CUSTOM, it) }
+        }
+        val draft = Draft(
+            id = card.id, original = card, originalStore = store, chain = store.chainId,
+            name = store.name, color = store.colorArgb, number = card.number,
+            value = card.barcodeValue.takeUnless { it == card.number }.orEmpty(),
+            format = BarcodeFormat.entries.find { it.name == card.barcodeFormat } ?: BarcodeFormat.NONE,
+            encoding = card.barcodeEncoding, note = card.note.orEmpty(), date = card.validUntil.orEmpty(),
+            tile = TileStyle.entries.find { it.name == card.tileStyle } ?: TileStyle.AUTO, paths = paths,
+        )
+        mutable.update { it.copy(page = Page.FORM, draft = draft, error = null, invalidCode = null, fieldError = null) }
+    }
+
+    fun save() = action {
+        val draft = requireNotNull(state.value.draft)
+        val oversized = if (draft.name.length > FieldLimits.NAME) CardField.NAME else
+            FieldLimits.oversizedCardField(draft.number, draft.value, draft.note, draft.encoding, draft.date)
+        val issue = when {
+            oversized != null -> CardFieldError(oversized, R.string.card_field_limit)
+            draft.name.isBlank() -> CardFieldError(CardField.NAME, R.string.card_required)
+            draft.number.isBlank() -> CardFieldError(CardField.NUMBER, R.string.card_required)
+            draft.date.isNotBlank() && runCatching { LocalDate.parse(draft.date).toString() }.getOrNull() != draft.date ->
+                CardFieldError(CardField.DATE, R.string.card_date_invalid)
+            else -> null
+        }
+        if (issue != null) {
+            mutable.update { it.copy(fieldError = issue, validationAttempt = it.validationAttempt + 1) }
+            return@action
+        }
+        val value = draft.value.ifEmpty { draft.number }
+        val error = io { barcodeEditError(draft.original, draft.format, value, draft.encoding) }
+        if (error != null) {
+            mutable.update { it.copy(invalidCode = error, validationAttempt = it.validationAttempt + 1) }
+            return@action
+        }
+        val cleanupFailed = try {
+            io {
+                writeDraft(draft, value)
+                draft.prepared.values.forEach { it.discard() }
+                CardStorage.changed()
+                runCatching { cleanPhotos() }.isFailure
+            }
+        } catch (_: StaleCardDraft) {
+            val refreshed = io {
+                draft.prepared.values.forEach { it.discard() }
+                rows()
+            }
+            val selected = refreshed.firstOrNull { it.card.id == draft.id }?.card?.id
+            mutable.update { it.copy(rows = refreshed, selected = selected, draft = null,
+                page = if (selected == null) Page.GRID else Page.DETAIL, error = R.string.card_draft_conflict) }
+            return@action
+        }
+        val refreshed = io { rows() }
+        mutable.update { it.copy(rows = refreshed, page = if (draft.original == null) Page.GRID else Page.DETAIL,
+            draft = null, selected = draft.id, error = if (cleanupFailed) R.string.photo_cleanup else null) }
+    }
+
+    private fun writeDraft(draft: Draft, value: String) {
+        try {
+            val paths = draft.paths.toMutableMap()
+            draft.prepared.forEach { (slot, photo) ->
+                paths[slot] = files.publish(PhotoGroup.CARD, draft.id, slot, photo.image, photo.thumb)
+            }
+            repo.saveCard(draft.id, draft.original, draft.originalStore?.id, draft.chain, draft.name.trim(),
+                draft.color, draft.number, draft.format.name, value, draft.originalStore) { card ->
+                card.copy(note = draft.note.ifBlank { null }, validUntil = draft.date.ifBlank { null },
+                    tileStyle = draft.tile.name, barcodeEncoding = draft.encoding,
+                    frontPhotoPath = paths[PhotoSlot.FRONT], backPhotoPath = paths[PhotoSlot.BACK],
+                    customImagePath = paths[PhotoSlot.CUSTOM])
+            }
+        } catch (failure: Exception) {
+            try { cleanPhotos() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
+    fun delete(id: Uuid) = action {
+        val (refreshed, cleanupFailed) = io {
+            repo.deleteCard(id)
+            CardStorage.changed()
+            rows() to runCatching { cleanPhotos() }.isFailure
+        }
+        mutable.update { it.copy(rows = refreshed, selected = null, page = Page.GRID,
+            error = if (cleanupFailed) R.string.photo_cleanup else null) }
+    }
+    fun removePhoto(slot: PhotoSlot) {
+        state.value.draft?.prepared?.get(slot)?.discard()
+        field { d -> d.copy(paths = d.paths - slot, prepared = d.prepared - slot) }
+    }
+    fun photo(uri: Uri, slot: PhotoSlot) = prepare(slot) { ImageDecoder.createSource(app.contentResolver, uri) }
+    private fun drainPendingCapture() {
+        val capture = pendingCapture ?: return
+        pendingCapture = null
+        if (capture.draftId == state.value.draft?.id) captured(capture.file, capture.slot)
+        else capture.file.delete()
+    }
+
+    fun captured(file: File, slot: PhotoSlot) {
+        val current = state.value
+        if (current.resolvingTarget && current.page == Page.CAMERA && current.draft != null) {
+            pendingCapture?.file?.delete()
+            pendingCapture = Capture(file, slot, current.draft.id)
+            return
+        }
+        if (current.busy || current.page != Page.CAMERA || current.draft == null) {
+            file.delete()
+            return
+        }
+        prepare(slot, file) { ImageDecoder.createSource(file) }
+    }
+    private fun prepare(slot: PhotoSlot, temporary: File? = null, source: () -> ImageDecoder.Source) = action {
+        form()
+        val photo = io {
+            try { PhotoCodec.prepare(source(), CardStorage.photoScratch(app)) } finally { temporary?.delete() }
+        }
+        val d = state.value.draft
+        if (d == null) photo.discard() else {
+            d.prepared[slot]?.discard()
+            field { it.copy(prepared = it.prepared + (slot to photo)) }
+        }
+    }
+
+    fun scanImage(uri: Uri) = action {
+        form()
+        val read = io {
+            val bitmap = PhotoCodec.read(ImageDecoder.createSource(app.contentResolver, uri), 3200)
+            try { scanner.scan(bitmap) } finally { bitmap.recycle() }
+        }
+        scanned(read)
+    }
+    fun scanned(found: List<Scan>) {
+        if (state.value.draft == null) return
+        form()
+        when (found.size) {
+            0 -> mutable.update { it.copy(error = R.string.card_no_code) }
+            1 -> select(found.single())
+            else -> mutable.update { it.copy(choices = found) }
+        }
+    }
+    fun select(scan: Scan) {
+        val format = scan.format
+        mutable.update { state ->
+            state.copy(page = Page.FORM, choices = emptyList(),
+                draft = state.draft?.copy(number = scan.value, value = "", format = format ?: BarcodeFormat.NONE, encoding = scan.encoding),
+                fieldError = null, invalidCode = format?.let { validateBarcode(it, scan.value) },
+                error = if (format == null) R.string.card_number_only_scan else null)
+        }
+    }
+    override fun onCleared() {
+        pendingCapture?.file?.delete()
+        state.value.draft?.prepared?.values?.forEach { it.discard() }
+        super.onCleared()
+    }
+}

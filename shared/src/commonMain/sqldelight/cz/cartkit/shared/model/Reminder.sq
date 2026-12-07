@@ -1,0 +1,61 @@
+import kotlin.Boolean;
+import kotlin.uuid.Uuid;
+
+CREATE TABLE reminder (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    storeId TEXT AS Uuid NOT NULL REFERENCES store(id),
+    days INTEGER NOT NULL,
+    minuteOfDay INTEGER NOT NULL,
+    enabled INTEGER AS Boolean NOT NULL,
+    CHECK (days BETWEEN 1 AND 127),
+    CHECK (minuteOfDay BETWEEN 0 AND 1439)
+);
+CREATE INDEX reminder_storeId ON reminder(storeId);
+
+insertReminder:
+INSERT INTO reminder VALUES ?;
+
+readReminder:
+SELECT * FROM reminder WHERE id = ?;
+
+activeReminders:
+SELECT * FROM reminder WHERE deletedAt IS NULL ORDER BY id;
+
+allReminders:
+SELECT * FROM reminder ORDER BY id;
+
+updateReminder:
+UPDATE reminder SET storeId = :storeId, days = :days, minuteOfDay = :minuteOfDay,
+    enabled = :enabled, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteReminder:
+UPDATE reminder SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+activeRemindersForStore:
+SELECT count(*) FROM reminder WHERE storeId = ? AND deletedAt IS NULL;
+
+clearReminders:
+DELETE FROM reminder;
+
+removeReminderVersion:
+DELETE FROM reminder WHERE id = :id AND rev = :rev;
+
+targetLists:
+SELECT * FROM shoppingList
+WHERE storeId = ? AND kind = 'STORE' AND deletedAt IS NULL AND archived = 0 ORDER BY id;
+
+targetCounts:
+SELECT listItem.listId, count(*) AS remaining FROM shoppingList
+JOIN listItem ON listItem.listId = shoppingList.id
+WHERE shoppingList.storeId = ? AND shoppingList.kind = 'STORE' AND shoppingList.deletedAt IS NULL
+  AND shoppingList.archived = 0 AND listItem.deletedAt IS NULL AND listItem.checked = 0
+GROUP BY listItem.listId;
+
+targetCards:
+SELECT * FROM card WHERE storeId = ? AND deletedAt IS NULL ORDER BY id;

@@ -1,0 +1,26 @@
+ALTER TABLE listItem ADD COLUMN flyerChainId TEXT;
+ALTER TABLE listItem ADD COLUMN flyerBranchId TEXT;
+ALTER TABLE listItem ADD COLUMN offerPriceMinor INTEGER;
+ALTER TABLE listItem ADD COLUMN offerValidTo TEXT;
+ALTER TABLE flyerCache ADD COLUMN itemsAttemptedAt INTEGER;
+
+CREATE TABLE flyerItemCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    token TEXT,
+    downloadedAt INTEGER NOT NULL,
+    truncated INTEGER NOT NULL,
+    itemsJson TEXT NOT NULL,
+    PRIMARY KEY (chainId, branchId, sourceId),
+    FOREIGN KEY (chainId, branchId, sourceId) REFERENCES flyerCache(chainId, branchId, sourceId) ON DELETE CASCADE
+);
+
+CREATE TABLE flyerItemLimit (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    tokenKey TEXT NOT NULL,
+    businessDay TEXT NOT NULL,
+    PRIMARY KEY (chainId, branchId, sourceId, tokenKey, businessDay)
+);

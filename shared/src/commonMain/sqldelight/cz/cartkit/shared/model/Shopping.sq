@@ -1,0 +1,553 @@
+import kotlin.Boolean;
+import kotlin.uuid.Uuid;
+import cz.cartkit.shared.ListKind;
+import cz.cartkit.shared.ItemSource;
+import cz.cartkit.shared.PhotoSource;
+
+CREATE TABLE store (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    chainId TEXT,
+    colorArgb INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    favorite INTEGER AS Boolean NOT NULL,
+    latitude REAL,
+    longitude REAL,
+    CHECK ((latitude IS NULL) = (longitude IS NULL))
+);
+
+CREATE TABLE card (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    storeId TEXT AS Uuid NOT NULL REFERENCES store(id),
+    number TEXT NOT NULL,
+    barcodeFormat TEXT NOT NULL,
+    barcodeValue TEXT NOT NULL,
+    note TEXT,
+    frontPhotoPath TEXT,
+    backPhotoPath TEXT,
+    lastUsedAt INTEGER,
+    validUntil TEXT,
+    favorite INTEGER AS Boolean NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    barcodeEncoding TEXT,
+    tileStyle TEXT NOT NULL DEFAULT 'AUTO',
+    customImagePath TEXT
+);
+
+CREATE TABLE logoCache (
+    chainId TEXT NOT NULL PRIMARY KEY,
+    path TEXT,
+    nextAttemptAt INTEGER NOT NULL,
+    connectionFailures INTEGER NOT NULL DEFAULT 0,
+    notFoundStreak INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE shoppingList (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT AS ListKind NOT NULL,
+    storeId TEXT AS Uuid REFERENCES store(id),
+    date TEXT,
+    archived INTEGER AS Boolean NOT NULL
+);
+
+CREATE TABLE listItem (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    listId TEXT AS Uuid NOT NULL REFERENCES shoppingList(id),
+    text TEXT NOT NULL,
+    quantity TEXT,
+    unit TEXT,
+    category TEXT,
+    note TEXT,
+    checked INTEGER AS Boolean NOT NULL,
+    position INTEGER NOT NULL,
+    source TEXT AS ItemSource NOT NULL,
+    flyerId TEXT,
+    flyerPage INTEGER,
+    cropLeft REAL,
+    cropTop REAL,
+    cropRight REAL,
+    cropBottom REAL,
+    photoPath TEXT,
+    thumbnailPath TEXT,
+    photoSha256 TEXT,
+    photoSource TEXT AS PhotoSource,
+    flyerChainId TEXT,
+    flyerBranchId TEXT,
+    offerPriceMinor INTEGER,
+    offerValidTo TEXT,
+    CHECK ((photoPath IS NULL) = (thumbnailPath IS NULL) AND (photoPath IS NULL) = (photoSha256 IS NULL) AND (photoPath IS NULL) = (photoSource IS NULL))
+);
+
+CREATE INDEX card_storeId ON card(storeId);
+CREATE INDEX shoppingList_storeId ON shoppingList(storeId);
+CREATE INDEX listItem_listId ON listItem(listId);
+
+CREATE TABLE restoreGeneration (
+    token TEXT NOT NULL PRIMARY KEY
+);
+
+committedGeneration:
+SELECT count(*) FROM restoreGeneration WHERE token = ?;
+
+forgetGeneration:
+DELETE FROM restoreGeneration;
+
+commitGeneration:
+INSERT INTO restoreGeneration(token) VALUES (?);
+
+logoForChain:
+SELECT * FROM logoCache WHERE chainId = ?;
+
+forgetLogo:
+DELETE FROM logoCache WHERE chainId = ?;
+
+recordLogo:
+INSERT INTO logoCache(chainId, path, nextAttemptAt, connectionFailures, notFoundStreak) VALUES (?, ?, ?, ?, ?);
+
+clearItems:
+DELETE FROM listItem;
+
+clearCards:
+DELETE FROM card;
+
+clearLists:
+DELETE FROM shoppingList;
+
+clearStores:
+DELETE FROM store;
+
+removeStoreVersion:
+DELETE FROM store WHERE id = :id AND rev = :rev;
+
+removeCardVersion:
+DELETE FROM card WHERE id = :id AND rev = :rev;
+
+removeListVersion:
+DELETE FROM shoppingList WHERE id = :id AND rev = :rev;
+
+removeItemVersion:
+DELETE FROM listItem WHERE id = :id AND rev = :rev;
+
+insertStore:
+INSERT INTO store VALUES ?;
+
+readStore:
+SELECT * FROM store WHERE id = ?;
+
+activeStores:
+SELECT * FROM store WHERE deletedAt IS NULL ORDER BY position, id;
+
+allStores:
+SELECT * FROM store ORDER BY position, id;
+
+updateStore:
+UPDATE store SET
+    name = :name,
+    chainId = :chainId,
+    colorArgb = :colorArgb,
+    position = :position,
+    favorite = :favorite,
+    latitude = :latitude,
+    longitude = :longitude,
+    updatedAt = :updatedAt, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteStore:
+UPDATE store SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND deletedAt IS NULL;
+
+scrubStore:
+UPDATE store SET createdAt = 0, name = '', chainId = NULL, colorArgb = 0, position = 0, favorite = 0, latitude = NULL, longitude = NULL
+WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
+
+insertCard:
+INSERT INTO card VALUES ?;
+
+readCard:
+SELECT * FROM card WHERE id = ?;
+
+activeCards:
+SELECT * FROM card WHERE deletedAt IS NULL ORDER BY id;
+
+allCards:
+SELECT * FROM card ORDER BY id;
+
+updateCard:
+UPDATE card SET
+    storeId = :storeId,
+    number = :number,
+    barcodeFormat = :barcodeFormat,
+    barcodeValue = :barcodeValue,
+    note = :note,
+    frontPhotoPath = :frontPhotoPath,
+    backPhotoPath = :backPhotoPath,
+    lastUsedAt = :lastUsedAt,
+    validUntil = :validUntil,
+    favorite = :favorite,
+    position = :position,
+    barcodeEncoding = :barcodeEncoding,
+    tileStyle = :tileStyle,
+    customImagePath = :customImagePath,
+    updatedAt = :updatedAt, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteCard:
+UPDATE card SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND deletedAt IS NULL;
+
+scrubCard:
+UPDATE card SET createdAt = 0, number = '', barcodeFormat = 'NONE', barcodeValue = '', note = NULL,
+    frontPhotoPath = NULL, backPhotoPath = NULL, customImagePath = NULL, lastUsedAt = NULL,
+    validUntil = NULL, favorite = 0, position = 0, barcodeEncoding = NULL, tileStyle = 'AUTO'
+WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
+
+insertShoppingList:
+INSERT INTO shoppingList VALUES ?;
+
+readShoppingList:
+SELECT * FROM shoppingList WHERE id = ?;
+
+activeShoppingLists:
+SELECT * FROM shoppingList WHERE deletedAt IS NULL ORDER BY createdAt, id;
+
+allShoppingLists:
+SELECT * FROM shoppingList ORDER BY createdAt, id;
+
+updateShoppingList:
+UPDATE shoppingList SET
+    name = :name,
+    kind = :kind,
+    storeId = :storeId,
+    date = :date,
+    archived = :archived,
+    updatedAt = :updatedAt, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteShoppingList:
+UPDATE shoppingList SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND deletedAt IS NULL;
+
+scrubShoppingList:
+UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL, date = NULL, archived = 0
+WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
+
+insertListItem:
+INSERT INTO listItem VALUES ?;
+
+readListItem:
+SELECT * FROM listItem WHERE id = ?;
+
+activeListItems:
+SELECT * FROM listItem WHERE deletedAt IS NULL ORDER BY listId, position, id;
+
+allListItems:
+SELECT * FROM listItem ORDER BY listId, position, id;
+
+updateListItem:
+UPDATE listItem SET
+    listId = :listId,
+    text = :text,
+    quantity = :quantity,
+    unit = :unit,
+    category = :category,
+    note = :note,
+    checked = :checked,
+    position = :position,
+    source = :source,
+    flyerId = :flyerId,
+    flyerPage = :flyerPage,
+    cropLeft = :cropLeft,
+    cropTop = :cropTop,
+    cropRight = :cropRight,
+    cropBottom = :cropBottom,
+    photoPath = :photoPath,
+    thumbnailPath = :thumbnailPath,
+    photoSha256 = :photoSha256,
+    photoSource = :photoSource,
+    flyerChainId = :flyerChainId,
+    flyerBranchId = :flyerBranchId,
+    offerPriceMinor = :offerPriceMinor,
+    offerValidTo = :offerValidTo,
+    updatedAt = :updatedAt, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteListItem:
+UPDATE listItem SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND deletedAt IS NULL;
+
+activeCardStoreIds:
+SELECT DISTINCT storeId FROM card WHERE deletedAt IS NULL;
+
+activeCardsForStore:
+SELECT count(*) FROM card WHERE storeId = ? AND deletedAt IS NULL;
+
+activeListsForStore:
+SELECT count(*) FROM shoppingList WHERE storeId = ? AND deletedAt IS NULL;
+
+unsafeItemSuccessor:
+SELECT count(*) FROM listItem WHERE listId = :parent AND deletedAt IS NULL
+    AND (rev >= :maxRev OR updatedAt >= :maxTime);
+
+deleteListContents:
+UPDATE listItem SET deletedAt = :deletedAt,
+    updatedAt = CASE WHEN updatedAt >= :stamp THEN updatedAt + 1 ELSE :stamp END, rev = rev + 1
+WHERE listId = :listId AND deletedAt IS NULL;
+
+itemsForList:
+SELECT * FROM listItem WHERE listId = ? AND deletedAt IS NULL ORDER BY checked, position, id;
+
+lastPosition:
+SELECT position FROM listItem WHERE listId = ? AND deletedAt IS NULL ORDER BY position DESC LIMIT 1;
+
+repositionItem:
+UPDATE listItem SET position = :position, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+clampFutureItemDeletions:
+UPDATE listItem SET deletedAt = :now WHERE deletedAt > :now;
+
+scrubExpiredItems:
+UPDATE listItem SET createdAt = 0, text = '', quantity = NULL, unit = NULL, category = NULL, note = NULL,
+    checked = 0, position = 0, source = 'MANUAL', flyerId = NULL, flyerPage = NULL,
+    cropLeft = NULL, cropTop = NULL, cropRight = NULL, cropBottom = NULL,
+    photoPath = NULL, thumbnailPath = NULL, photoSha256 = NULL, photoSource = NULL,
+    flyerChainId = NULL, flyerBranchId = NULL, offerPriceMinor = NULL, offerValidTo = NULL
+WHERE deletedAt <= :cutoff;
+
+itemHistory:
+SELECT * FROM listItem WHERE text <> '' ORDER BY updatedAt DESC, id LIMIT :rowLimit;
+
+restoreItemVersion:
+UPDATE listItem SET position = :position, deletedAt = NULL, updatedAt = :stamp, rev = rev + 1,
+    photoPath = :photoPath, thumbnailPath = :thumbnailPath, photoSha256 = :photoSha256, photoSource = :photoSource
+WHERE id = :id AND rev = :rev AND deletedAt IS NOT NULL
+    AND listId IN (SELECT id FROM shoppingList WHERE deletedAt IS NULL AND archived = 0);
+
+tombstoneItemVersion:
+UPDATE listItem SET deletedAt = :deletedAt, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+listItemCounts:
+SELECT listId, count(CASE WHEN checked = 0 THEN 1 END) AS remaining, count(*) AS total
+FROM listItem WHERE deletedAt IS NULL GROUP BY listId;
+
+remainingItemCount:
+SELECT count(*) FROM listItem WHERE listId = ? AND deletedAt IS NULL AND checked = 0;
+
+firstRemainingItems:
+SELECT * FROM listItem WHERE listId = :listId AND deletedAt IS NULL AND checked = 0
+ORDER BY position, id LIMIT :rowLimit;
+
+CREATE TABLE chainBranch (
+    id TEXT AS Uuid NOT NULL PRIMARY KEY,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    deletedAt INTEGER,
+    rev INTEGER NOT NULL,
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    branchName TEXT NOT NULL
+);
+CREATE UNIQUE INDEX chainBranch_active ON chainBranch(chainId) WHERE deletedAt IS NULL;
+
+activeBranch:
+SELECT * FROM chainBranch WHERE chainId = ? AND deletedAt IS NULL;
+
+allBranches:
+SELECT * FROM chainBranch ORDER BY id;
+
+insertBranch:
+INSERT INTO chainBranch VALUES ?;
+
+updateBranch:
+UPDATE chainBranch SET branchId = :branchId, branchName = :branchName, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+deleteBranch:
+UPDATE chainBranch SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+removeBranchVersion:
+DELETE FROM chainBranch WHERE id = :id AND rev = :rev;
+
+clearBranches:
+DELETE FROM chainBranch;
+
+CREATE TABLE flyerRefresh (
+    chainId TEXT NOT NULL PRIMARY KEY,
+    lastContact INTEGER,
+    lastAttempt INTEGER,
+    failures INTEGER NOT NULL,
+    retryUntil INTEGER,
+    failure TEXT,
+    status INTEGER,
+    contacted INTEGER NOT NULL
+);
+
+CREATE TABLE flyerBranchRefresh (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    succeededAt INTEGER,
+    failure TEXT,
+    status INTEGER,
+    contacted INTEGER NOT NULL,
+    PRIMARY KEY (chainId, branchId)
+);
+
+CREATE TABLE flyerCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    name TEXT NOT NULL,
+    validFrom TEXT NOT NULL,
+    validTo TEXT NOT NULL,
+    region TEXT,
+    detail TEXT,
+    token TEXT,
+    pageCount INTEGER,
+    listed INTEGER NOT NULL,
+    pagesAt INTEGER,
+    renewPages INTEGER NOT NULL,
+    itemsAttemptedAt INTEGER,
+    PRIMARY KEY (chainId, branchId, sourceId)
+);
+
+CREATE TABLE flyerPageCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    pageNumber INTEGER NOT NULL,
+    images TEXT NOT NULL,
+    pageText TEXT,
+    imagePath TEXT,
+    byteSize INTEGER NOT NULL,
+    viewedAt INTEGER NOT NULL,
+    attemptedAt INTEGER,
+    PRIMARY KEY (chainId, branchId, sourceId, pageNumber),
+    FOREIGN KEY (chainId, branchId, sourceId) REFERENCES flyerCache(chainId, branchId, sourceId) ON DELETE CASCADE
+);
+
+CREATE TABLE flyerItemCache (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    token TEXT,
+    downloadedAt INTEGER NOT NULL,
+    truncated INTEGER NOT NULL,
+    itemsJson TEXT NOT NULL,
+    PRIMARY KEY (chainId, branchId, sourceId),
+    FOREIGN KEY (chainId, branchId, sourceId) REFERENCES flyerCache(chainId, branchId, sourceId) ON DELETE CASCADE
+);
+
+CREATE TABLE flyerItemLimit (
+    chainId TEXT NOT NULL,
+    branchId TEXT NOT NULL,
+    sourceId TEXT NOT NULL,
+    tokenKey TEXT NOT NULL,
+    businessDay TEXT NOT NULL,
+    PRIMARY KEY (chainId, branchId, sourceId, tokenKey, businessDay)
+);
+
+limitedItemDay:
+SELECT businessDay FROM flyerItemLimit
+WHERE chainId = ? AND branchId = ? AND sourceId = ? AND tokenKey = ? AND businessDay = ?;
+
+recordItemLimit:
+INSERT OR IGNORE INTO flyerItemLimit (chainId, branchId, sourceId, tokenKey, businessDay) VALUES (?, ?, ?, ?, ?);
+
+expireItemLimits:
+DELETE FROM flyerItemLimit WHERE businessDay < ?;
+
+cachedItems:
+SELECT * FROM flyerItemCache WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+removeCachedItems:
+DELETE FROM flyerItemCache WHERE chainId = :chain AND branchId = :branch AND sourceId = :source;
+
+publishItems:
+INSERT OR REPLACE INTO flyerItemCache VALUES ?;
+
+markItemsAttempt:
+UPDATE flyerCache SET itemsAttemptedAt = :stamp WHERE chainId = :chain AND branchId = :branch AND sourceId = :source;
+
+chainRefreshState:
+SELECT * FROM flyerRefresh WHERE chainId = ?;
+
+setChainRefresh:
+INSERT OR REPLACE INTO flyerRefresh VALUES ?;
+
+branchRefreshState:
+SELECT * FROM flyerBranchRefresh WHERE chainId = ? AND branchId = ?;
+
+setBranchRefresh:
+INSERT OR REPLACE INTO flyerBranchRefresh VALUES ?;
+
+allFlyers:
+SELECT * FROM flyerCache;
+
+cachedFlyer:
+SELECT * FROM flyerCache WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+listedFlyers:
+SELECT * FROM flyerCache WHERE chainId = :chain AND branchId = :branch AND listed = 1 AND validTo >= :today
+ORDER BY CASE WHEN validFrom <= :today THEN 0 ELSE 1 END,
+         CASE WHEN validFrom <= :today THEN validFrom END DESC, validFrom, sourceId;
+
+unlistFlyers:
+UPDATE flyerCache SET listed = 0 WHERE chainId = ? AND branchId = ?;
+
+insertFlyer:
+INSERT OR IGNORE INTO flyerCache VALUES ?;
+
+updateFlyer:
+UPDATE flyerCache SET name = :name, validFrom = :validFrom, validTo = :validTo,
+region = :region, detail = :detail, itemsAttemptedAt = CASE WHEN token IS :token THEN itemsAttemptedAt ELSE NULL END,
+token = :token, pageCount = :pageCount, listed = 1
+WHERE chainId = :chainId AND branchId = :branchId AND sourceId = :sourceId;
+
+markPagesAttempt:
+UPDATE flyerCache SET pagesAt = :stamp WHERE chainId = :chainId AND branchId = :branchId AND sourceId = :sourceId;
+
+finishPageRenewal:
+UPDATE flyerCache SET renewPages = 0 WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+allowPageRenewal:
+UPDATE flyerCache SET renewPages = 1 WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+removeFlyer:
+DELETE FROM flyerCache WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+storedImages:
+SELECT chainId, branchId, sourceId, imagePath, viewedAt FROM flyerPageCache WHERE imagePath IS NOT NULL;
+
+cachedPage:
+SELECT * FROM flyerPageCache WHERE chainId = ? AND branchId = ? AND sourceId = ? AND pageNumber = ?;
+
+cachedPages:
+SELECT * FROM flyerPageCache WHERE chainId = ? AND branchId = ? AND sourceId = ? ORDER BY pageNumber;
+
+removePages:
+DELETE FROM flyerPageCache WHERE chainId = ? AND branchId = ? AND sourceId = ?;
+
+setFlyerPage:
+INSERT OR REPLACE INTO flyerPageCache VALUES ?;
+
+forgetImage:
+UPDATE flyerPageCache SET imagePath = NULL, byteSize = 0 WHERE imagePath = ?;

@@ -1,0 +1,184 @@
+name: Verify release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag ověřovaného vydání
+        required: true
+        type: string
+
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  # Draft download requires push access. This runner never checks out the tag.
+  download_draft:
+    if: github.repository == 'Losminek/cartkit' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download draft
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: &download_assets |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          apk="cartkit-${TAG#v}.apk"
+          gh release view "$TAG" --json assets |
+            jq -e --arg apk "$apk" '([.assets[].name] | sort) == ([$apk, "latest.json", "SHA256SUMS"] | sort)' >/dev/null
+          gh release download "$TAG" --dir assets --pattern "$apk" --pattern latest.json --pattern SHA256SUMS
+          for file in "$apk" latest.json SHA256SUMS; do
+            [[ -f assets/$file && ! -L assets/$file && -s assets/$file ]]
+          done
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draft-assets
+          path: |
+            assets/${{ steps.download.outputs.apk }}
+            assets/latest.json
+            assets/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    needs: download_draft
+    outputs:
+      latest_sha256: ${{ steps.signed.outputs.latest_sha256 }}
+    if: "!cancelled() && github.repository == 'Losminek/cartkit'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require isolated draft download for manual verification
+        if: github.event_name == 'workflow_dispatch' && needs.download_draft.result != 'success'
+        run: |
+          echo 'Run publish.yml from main and check the draft download job.' >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+          fetch-depth: 0
+      - name: Check release checkout
+        id: checkout
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(git rev-parse HEAD)
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+            git merge-base --is-ancestor "$commit" origin/main
+            if [[ $EVENT == release ]]; then [[ $commit == "$GITHUB_SHA" ]]; fi
+          else
+            [[ $EVENT == workflow_dispatch ]]
+          fi
+          tools/check_release_version.sh "$TAG" --from-commit "$commit"
+          python3 -I tools/release_latest_json.py fingerprint
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Install build tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: draft-assets
+          path: assets
+      - name: Download published assets
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: *download_assets
+      - name: Verify signed release
+        id: signed
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          COMMIT: ${{ steps.checkout.outputs.commit }}
+        run: |
+          tools/verify_release_assets.sh assets "$TAG" --from-commit "$COMMIT"
+          digest=$(sha256sum assets/latest.json)
+          echo "latest_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+  decision:
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && github.repository == 'Losminek/cartkit' && github.event_name == 'release' && !github.event.release.prerelease
+    needs: verify
+    outputs:
+      notify: ${{ steps.decision.outputs.notify }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+      - id: decision
+        run: |
+          notify=$(tools/should_notify_web.sh)
+          [[ $notify == true || $notify == false ]]
+          echo "notify=$notify" >> "$GITHUB_OUTPUT"
+
+  web:
+    if: >-
+      !cancelled() && github.repository == 'Losminek/cartkit' && needs.decision.result == 'success'
+    needs: [verify, decision]
+    environment: release
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # No tag checkout, tag scripts or artifacts on the runner holding the hook.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+      - name: Check hook configuration
+        env:
+          CONFIGURED: ${{ secrets.OSOBNI_WEB_DEPLOY_HOOK != '' }}
+        run: '[[ $CONFIGURED == true ]]'
+      - name: Post deploy hook
+        if: needs.decision.outputs.notify == 'true'
+        env:
+          HOOK: ${{ secrets.OSOBNI_WEB_DEPLOY_HOOK }}
+        run: tools/should_notify_web.sh --post
+      - name: Wait for published version
+        if: needs.decision.outputs.notify == 'true'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          EXPECTED_SHA256: ${{ needs.verify.outputs.latest_sha256 }}
+        run: |
+          [[ $EXPECTED_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          deadline=$((SECONDS + 900))
+          while (( SECONDS < deadline )); do
+            remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || break
+            if (( remaining > 10 )); then remaining=10; fi
+            if digest=$(curl -q -fsS --proto '=https' --connect-timeout 5 --max-time "$remaining" --max-filesize 16384 \
+                -H 'Cache-Control: no-cache' https://www.daniel.losak.cz/cartkit/latest.json | sha256sum) &&
+                [[ ${digest%% *} == "$EXPECTED_SHA256" ]]; then
+              echo "Web serves $TAG"
+              exit 0
+            fi
+            remaining=$((deadline - SECONDS))
+            if (( remaining > 15 )); then remaining=15; fi
+            if (( remaining > 0 )); then sleep "$remaining"; fi
+          done
+          echo 'Timed out waiting for the web build' >&2
+          exit 1

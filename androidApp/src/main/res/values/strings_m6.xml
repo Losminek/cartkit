@@ -1,0 +1,19 @@
+<resources>
+    <string name="m6_new_list">Nový seznam</string>
+    <string name="m6_new_list_short">+ Seznam</string>
+    <string name="m6_add_short">+ Karta</string>
+    <string name="m6_add_long">Přidat kartu</string>
+    <string name="m6_tile">Karta</string>
+    <string name="m6_pin">Přidat na plochu</string>
+    <string name="m6_pin_failed">Zkratku se nepodařilo přidat na plochu.</string>
+    <string name="m6_card_deleted">Karta byla smazána</string>
+    <string name="m6_favorite_label">Oblíbené karty</string>
+    <string name="m6_choose_card">Vyberte kartu</string>
+    <string name="m6_choose_cards">Vyberte karty</string>
+    <string name="m6_missing_card">Karta už neexistuje</string>
+    <string name="m6_missing_cards">Karty už neexistují</string>
+    <string name="m6_add_first">Nejdřív přidejte kartu</string>
+    <string name="m6_show_card">%1$s, ukázat kartu</string>
+    <string name="m6_preview_first">U Studánky</string>
+    <string name="m6_preview_second">Pod Dubem</string>
+</resources>

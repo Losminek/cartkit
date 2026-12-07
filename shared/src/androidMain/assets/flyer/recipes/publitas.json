@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "vars": ["base","validity","wrapper","spread","page","hotspot","product"],
+  "list": [
+    {"op": "get", "url": "{base|base}/data.json", "format": "json"},
+    {
+      "op": "emit",
+      "id": "{doc.id}",
+      "name": "{doc.config.publicationTitle}",
+      "from": "{dayFrom}",
+      "to": "{dayTo}",
+      "region": "CZ",
+      "detail": "{base|base}",
+      "token": "{doc.cacheToken}",
+      "count": "{doc.numPages}"
+    }
+  ],
+  "pages": [
+    {"op": "get", "url": "{detail}/spreads.json?version={token|query}", "format": "json"},
+    {"op": "each", "path": "doc", "as": "spread"},
+    {"op": "each", "path": "spread.pages", "as": "page"},
+    {
+      "op": "emit",
+      "number": "{page.number}",
+      "images": {
+        "at200": "{page.images.at200}",
+        "at600": "{page.images.at600}",
+        "at800": "{page.images.at800}",
+        "at1000": "{page.images.at1000}",
+        "at1200": "{page.images.at1200}",
+        "at1600": "{page.images.at1600}",
+        "at2000": "{page.images.at2000}",
+        "at2400": "{page.images.at2400}"
+      },
+      "text": "{page.text}"
+    }
+  ],
+  "items": [
+    {"op": "range", "value": "{count}"},
+    {"op": "get", "url": "{detail}/page/{pageNumber|query}/hotspots_data.json?version={token|query}", "format": "json"},
+    {"op": "each", "path": "doc", "as": "hotspot"},
+    {"op": "where", "value": "{hotspot.type}", "equals": "product"},
+    {"op": "each", "path": "hotspot.products", "as": "product"},
+    {
+      "op": "emit",
+      "name": "{product.title}",
+      "price": "{product.discountedPrice}",
+      "fallbackPrice": "{product.price}",
+      "originalPrice": "{product.price}",
+      "rect": "hotspot.position",
+      "scale": "1",
+      "page": "{pageNumber}"
+    }
+  ]
+}
