@@ -19,7 +19,9 @@ version_source=()
 if [[ ${3:-} == --from-commit ]]; then version_source=(--from-commit "$4"); fi
 code=$("$root/tools/check_release_version.sh" "$2" "${version_source[@]}")
 cert=$(python3 -I "$root/tools/release_latest_json.py" fingerprint)
+test_mode=false
 if [[ ${3:-} == --test-fingerprint ]]; then
+    test_mode=true
     [[ $4 =~ ^[0-9a-f]{64}$ && $4 != "$cert" ]] || fail 'expected a distinct test fingerprint'
     cert=$4
 fi
@@ -42,7 +44,8 @@ signers=$("$sdk/apksigner" verify --print-certs "$apk")
 fingerprints=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: (.*)$/\1/p' <<<"$signers")
 dns=$(sed -nE 's/^Signer #[0-9]+ certificate DN: (.*)$/\1/p' <<<"$signers")
 [[ $fingerprints == "$cert" ]] || fail 'signer count or fingerprint mismatch'
-[[ $dns == 'CN=CartKit, C=CZ' ]] || fail 'unexpected signer DN'
+# Produkční certifikát má pevné DN. Testovací klíč váže přesný otisk výše, jeho DN je libovolné.
+[[ $test_mode == true || $dns == 'CN=CartKit, C=CZ' ]] || fail 'unexpected signer DN'
 permissions "$apk"
 badging=$("$sdk/aapt2" dump badging "$apk")
 package=$(sed -n '/^package: /p' <<<"$badging")

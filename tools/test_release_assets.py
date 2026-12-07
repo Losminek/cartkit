@@ -173,6 +173,17 @@ class ReleaseToolsTest(unittest.TestCase):
         self.env["SIGNERS"] = self.env["SIGNERS"].replace("C=CZ", "C=DE")
         self.reject("signer DN")
 
+    def test_signer_dn_only_checked_for_production(self):
+        self.env["SIGNERS"] = self.env["SIGNERS"].replace("CN=CartKit, C=CZ", "CN=CartKit Test, O=Test")
+        self.reject("signer DN")
+        self.pin("b"*64)
+        self.env["CARTKIT_ALLOW_DRYRUN"] = "1"
+        result = self.invoke("verify_release_assets.sh", self.assets, TAG, "--test-fingerprint", CERT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        # Otisk zůstává závazný i v testovacím režimu.
+        result = self.invoke("verify_release_assets.sh", self.assets, TAG, "--test-fingerprint", "c"*64)
+        self.assertIn("fingerprint mismatch", result.stderr + result.stdout)
+
     def test_apk_id(self):
         self.env["BADGING"] = self.env["BADGING"].replace("cz.cartkit.app", "cz.cartkit.app.dev")
         self.reject("package")
