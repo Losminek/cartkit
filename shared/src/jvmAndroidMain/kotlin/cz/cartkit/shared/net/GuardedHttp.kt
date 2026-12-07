@@ -181,8 +181,15 @@ class GuardedHttp internal constructor(
         lifetime.invokeOnCompletion { if (it != null) cancelCall.start() }
         try {
             call.enqueue(exchange)
-            return withTimeoutOrNull(remaining()) { exchange.end.await() }
-                ?: throw ConnectionFailure(exchange.contacted, IOException("Transport timed out"))
+            val result = try {
+                withTimeoutOrNull(remaining()) { exchange.end.await() }
+            } catch (e: IOException) {
+                // Cancellation itself cancels the call. The transport failure it causes can win the race
+                // against the cancelled await and must not turn a cancelled caller into a network error.
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+            return result ?: throw ConnectionFailure(exchange.contacted, IOException("Transport timed out"))
         } finally {
             lifetime.complete()
             if (!exchange.end.isCompleted || lifetime.isCancelled) {

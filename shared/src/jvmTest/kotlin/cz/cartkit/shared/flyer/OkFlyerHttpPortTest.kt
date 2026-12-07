@@ -161,24 +161,48 @@ class OkFlyerHttpPortTest {
         assertContentEquals(byteArrayOf(42), result.body)
     }
 
-    @Test fun cancellationClosesResponseAndCancelsCall() = runBlocking {
-        val entered = CompletableDeferred<Unit>()
-        val closed = CompletableDeferred<Boolean>()
-        val transport = port { call ->
-            object : InputStream() {
-                override fun read(): Int {
-                    entered.complete(Unit)
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    while (!call.isCanceled() && System.nanoTime() < deadline) Thread.sleep(1)
-                    throw IOException("end")
-                }
-                override fun close() { closed.complete(call.isCanceled()) }
+    private class CancelProbe {
+        @Volatile var entered = CompletableDeferred<Unit>()
+        @Volatile var closed = CompletableDeferred<Boolean>()
+    }
+
+    // One port per test: its OkHttp dispatcher and threads are shared by all iterations.
+    private fun cancellingPort(probe: CancelProbe) = port { call ->
+        val entered = probe.entered
+        val closed = probe.closed
+        object : InputStream() {
+            override fun read(): Int {
+                entered.complete(Unit)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!call.isCanceled() && System.nanoTime() < deadline) Thread.sleep(1)
+                throw IOException("end")
             }
+            override fun close() { closed.complete(call.isCanceled()) }
         }
+    }
+
+    private suspend fun CoroutineScope.cancelOnce(transport: OkFlyerHttpPort, probe: CancelProbe) {
+        val entered = CompletableDeferred<Unit>().also { probe.entered = it }
+        val closed = CompletableDeferred<Boolean>().also { probe.closed = it }
         val job = async { transport.get(url, emptyMap(), 8) }
         withTimeout(5000) { entered.await() }
         job.cancel()
         assertFailsWith<CancellationException> { job.await() }
         assertTrue(withTimeout(5000) { closed.await() })
+    }
+
+    @Test fun cancellationClosesResponseAndCancelsCall() = runBlocking {
+        val probe = CancelProbe()
+        cancelOnce(cancellingPort(probe), probe)
+    }
+
+    // Cancelling the call fails its body read concurrently with the cancelled await. Before the fix
+    // the transport failure won within ~10 iterations on two cores (CI of tag v1.0.0).
+    @Test fun cancellationWinsRaceWithInducedTransportFailure() = runBlocking {
+        val probe = CancelProbe()
+        val transport = cancellingPort(probe)
+        repeat(500) { i ->
+            try { cancelOnce(transport, probe) } catch (e: Throwable) { throw AssertionError("iteration $i", e) }
+        }
     }
 }
