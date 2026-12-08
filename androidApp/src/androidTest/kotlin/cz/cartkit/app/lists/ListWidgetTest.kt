@@ -72,7 +72,7 @@ class ListWidgetTest {
         }
     }
 
-    @Test fun compactWidgetKeepsTitleAndAddTargetsAtLeast48DpWide() {
+    @Test fun compactWidgetMeasuresTitleCollectionAndSeparateAddTarget() {
         val context = ui.activity
         val widget = ListWidget()
         val boundWidget = object : GlanceAppWidget() {
@@ -102,17 +102,20 @@ class ListWidgetTest {
                 fun top(view: View) = Rect(0, 0, view.width, view.height).also {
                     host.offsetDescendantRectToMyCoords(view, it)
                 }.top
-                // The collection bounds are available before an AppWidgetHostView binds its adapter.
                 val rows = host.allViews.filterIsInstance<AbsListView>().single()
                 assertTrue(rows.height >= px(48))
                 if (width < 110) {
+                    // At 64 and 96 dp Add is the first LazyColumn item. This FrameLayout
+                    // does not bind the RemoteViews adapter. Only the viewport is measured here.
+                    // Measuring or tapping Add itself requires a bound widget host.
                     assertTrue(titleTarget.width >= px(width - 12) - 1)
                     assertTrue(top(rows) >= top(titleTarget) + titleTarget.height)
                 } else {
                     val label = context.getString(R.string.widget_add)
                     val add = host.allViews.single { it.contentDescription?.toString() == label }
-                    assertTrue(target(add).width >= px(48))
-                    assertEquals(top(titleTarget), top(target(add)))
+                    val addTarget = target(add)
+                    assertTrue(addTarget.width >= px(48) && addTarget.height >= px(48))
+                    assertEquals(top(titleTarget), top(addTarget))
                 }
             }
         }

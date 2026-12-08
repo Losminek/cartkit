@@ -11,6 +11,29 @@ enum class BarcodeFormat {
 
 enum class BarcodeError { EMPTY, LENGTH, CHARACTERS, CHECKSUM, ENCODING }
 
+/** Strip grouping only between ASCII digits. Embedded line breaks are barcode content. */
+fun normalizeBarcodeValue(raw: String): String {
+    val value = raw.trim()
+    if (value.isEmpty() || value.first() !in '0'..'9' || value.last() !in '0'..'9') return value
+    if (value.any { it !in '0'..'9' && it != '-' && it.category != CharCategory.SPACE_SEPARATOR }) return value
+    return value.filter { it in '0'..'9' }
+}
+
+fun inferBarcodeFormat(raw: String): BarcodeFormat? {
+    val value = normalizeBarcodeValue(raw)
+    if (value.isEmpty() || value.length > FieldLimits.CODE) return null
+    val gtin = when (value.length) {
+        13 -> BarcodeFormat.EAN_13
+        12 -> BarcodeFormat.UPC_A
+        8 -> BarcodeFormat.EAN_8
+        else -> null
+    }
+    if (gtin != null && validateBarcode(gtin, value) == null) return gtin
+    val linear = value.all { it in '0'..'9' } || (value.length <= 80 && value.all { it in ' '..'~' })
+    return if (linear && validateBarcode(BarcodeFormat.CODE_128, value) == null) BarcodeFormat.CODE_128
+    else BarcodeFormat.QR_CODE
+}
+
 /** UPC-E's checksum is computed on its expanded eleven-digit UPC-A payload. */
 private fun expandUpce(value: String): String {
     val digits = value.substring(1, 7)

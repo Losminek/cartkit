@@ -118,12 +118,13 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
         CardInput(d.number, R.string.card_number, { value -> model.field { it.copy(number = value) } },
             error(CardField.NUMBER), attempt)
         Choice(stringResource(R.string.card_format), d.format, BarcodeFormat.entries,
-            { barcodeLabel(it) }) { format ->
-            model.field { it.copy(format = format, encoding = null) }
+            { barcodeLabel(it) }, model::chooseFormat)
+        if (d.autoFormat) {
+            Text(stringResource(R.string.card_format_auto_hint), style = MaterialTheme.typography.bodySmall)
         }
         if (d.format != BarcodeFormat.NONE || revealValue || issue?.field == CardField.VALUE) {
             CardInput(d.value, R.string.barcode_value, { value -> model.field { it.copy(value = value, encoding = null) } },
-                error(CardField.VALUE), attempt, hint = R.string.barcode_default, placeholder = d.number)
+                error(CardField.VALUE), attempt, hint = R.string.barcode_default, placeholder = d.effectiveBarcodeValue)
         }
         Row {
             TextButton(onClick = { model.camera(null) }) { Text(stringResource(R.string.card_scan)) }

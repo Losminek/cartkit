@@ -165,6 +165,19 @@ class ReleaseToolsTest(unittest.TestCase):
         self.pin("b"*64)
         self.reject("fingerprint mismatch")
 
+    def test_verify_test_fingerprint_requires_opt_in(self):
+        self.pin("b"*64)
+        self.env.pop("CARTKIT_ALLOW_DRYRUN", None)
+        result = self.invoke("verify_release_assets.sh", self.assets, TAG, "--test-fingerprint", CERT)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("expected asset directory and tag", result.stderr)
+
+    def test_verify_test_fingerprint_must_differ_from_document_pin(self):
+        self.env["CARTKIT_ALLOW_DRYRUN"] = "1"
+        result = self.invoke("verify_release_assets.sh", self.assets, TAG, "--test-fingerprint", CERT)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("expected a distinct test fingerprint", result.stderr)
+
     def test_two_signers(self):
         self.env["SIGNERS"] += "\n" + self.env["SIGNERS"].replace("#1", "#2")
         self.reject("signer count")

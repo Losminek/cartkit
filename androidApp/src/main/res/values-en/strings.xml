@@ -60,6 +60,7 @@
     <string name="photo_item">Item photo</string>
     <string name="card_number">Card number</string>
     <string name="card_format">Barcode format</string>
+    <string name="card_format_auto_hint">The format is detected from the card number or barcode value. If the code cannot be scanned at checkout, choose the format on the original card.</string>
     <string name="no_barcode">Number only</string>
     <string name="barcode_value">Barcode value</string>
     <string name="barcode_default">Leave blank to use the card number.</string>

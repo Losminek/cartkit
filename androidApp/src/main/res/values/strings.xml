@@ -61,6 +61,7 @@
     <string name="photo_item">Fotka položky</string>
     <string name="card_number">Číslo karty</string>
     <string name="card_format">Formát kódu</string>
+    <string name="card_format_auto_hint">Formát se rozpozná z čísla nebo hodnoty kódu. Pokud kód u pokladny nepůjde načíst, zvol formát podle původní karty.</string>
     <string name="no_barcode">Karta pouze s číslem</string>
     <string name="barcode_value">Hodnota kódu</string>
     <string name="barcode_default">Prázdné pole použije číslo karty.</string>

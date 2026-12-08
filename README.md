@@ -10,13 +10,13 @@ V Obtainiu přidejte jako zdroj GitHub adresu `https://github.com/Losminek/cartk
 
 ## Ověření staženého vydání
 
-Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce a `ANDROID_HOME` na cestu k Android SDK. Pro vydání 1.0.0 spusťte z kořene zdrojového stromu tagu `v1.0.0` následující příkaz.
+Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro vydání 1.0.1 spusťte z kořene zdrojového stromu tagu `v1.0.1` následující příkaz.
 
 ```bash
-tools/verify_release_assets.sh "$ASSETS" v1.0.0
+tools/verify_release_assets.sh "$ASSETS" v1.0.1
 ```
 
-Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.0.0.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
+Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.0.1.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
 
 ## Soukromí a omezení
 

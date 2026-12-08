@@ -25,6 +25,7 @@ import java.time.LocalDate
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -34,6 +35,8 @@ import kotlinx.coroutines.withContext
 
 enum class Page { GRID, STORES, METHOD, FORM, CAMERA, DETAIL }
 
+enum class BarcodeInputMode { AUTO, MANUAL, VERBATIM }
+
 data class Draft(
     val id: Uuid = Uuid.random(), val original: Card? = null, val originalStore: Store? = null,
     val chain: String? = null, val name: String = "", val color: Long = 0xff317567,
@@ -41,7 +44,16 @@ data class Draft(
     val encoding: String? = null, val note: String = "", val date: String = "",
     val tile: TileStyle = TileStyle.AUTO, val paths: Map<PhotoSlot,String> = emptyMap(),
     val prepared: Map<PhotoSlot,PreparedPhoto> = emptyMap(),
-)
+    val barcodeInputMode: BarcodeInputMode = if (original == null) BarcodeInputMode.AUTO else BarcodeInputMode.VERBATIM,
+) {
+    val autoFormat get() = barcodeInputMode == BarcodeInputMode.AUTO
+    val rawBarcodeValue get() = value.ifEmpty { number }
+    val effectiveBarcodeValue get() = when (barcodeInputMode) {
+        BarcodeInputMode.AUTO -> normalizeBarcodeValue(rawBarcodeValue)
+        BarcodeInputMode.MANUAL -> value.ifEmpty { normalizeBarcodeValue(number) }
+        BarcodeInputMode.VERBATIM -> rawBarcodeValue
+    }
+}
 data class CardFieldError(val field: CardField, val message: Int)
 
 data class CardsState(
@@ -55,7 +67,8 @@ data class CardsState(
 
 internal data class CardMedia(val files: PhotoFiles, val logos: CardLogos)
 
-class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
+class CardsViewModel internal constructor(private val app: Application, changes: Flow<Long>?) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, CardStorage.version)
     private val repo by lazy { CardStorage.repository(app) }
     private val files by lazy { PhotoFiles(CardStorage.mediaRoot(app)) }
     private val mutableMedia = MutableStateFlow<CardMedia?>(null)
@@ -68,9 +81,13 @@ class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
     private var pendingCapture: Capture? = null
 
     init {
+        if (changes != null) observeStorage(changes)
+    }
+
+    private fun observeStorage(changes: Flow<Long>) {
         viewModelScope.launch {
             var first = true
-            CardStorage.version.collect {
+            changes.collect {
                 try {
                     val (latest, cleanupFailed) = io {
                         val rows = rows()
@@ -132,7 +149,29 @@ class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
     fun form() { mutable.update { it.copy(page = Page.FORM, choices = emptyList()) } }
     fun camera(slot: PhotoSlot?) { mutable.update { it.copy(page = Page.CAMERA, cameraSlot = slot, error = null) } }
     fun field(change: (Draft) -> Draft) {
-        mutable.update { it.copy(draft = it.draft?.let(change), invalidCode = null, fieldError = null, error = null) }
+        mutable.update { state ->
+            val draft = state.draft?.let { previous ->
+                val next = change(previous)
+                if (next.autoFormat && next.rawBarcodeValue != previous.rawBarcodeValue) {
+                    next.copy(format = inferBarcodeFormat(next.rawBarcodeValue) ?: next.format)
+                } else next
+            }
+            state.copy(draft = draft, invalidCode = null, fieldError = null, error = null)
+        }
+    }
+
+    fun chooseFormat(format: BarcodeFormat) = field { draft ->
+        // An explicit value keeps its exact text. Grouping is stripped only when the text would not encode
+        // as is: invalid for the chosen format, or a non-ASCII separator (NBSP) that 1D generators reject.
+        // 2D formats encode such text, so it stays.
+        val matrix = format in setOf(BarcodeFormat.QR_CODE, BarcodeFormat.AZTEC, BarcodeFormat.DATA_MATRIX,
+            BarcodeFormat.PDF_417, BarcodeFormat.MAXICODE)
+        if (draft.autoFormat) draft.copy(format = format, barcodeInputMode = BarcodeInputMode.MANUAL,
+            value = normalizeBarcodeValue(draft.value).takeIf {
+                (validateBarcode(format, draft.value) != null || (!matrix && draft.value.any { c -> c > '~' })) &&
+                    validateBarcode(format, it) == null
+            } ?: draft.value, encoding = null)
+        else draft.copy(format = format, encoding = null)
     }
 
     fun back() {
@@ -215,6 +254,8 @@ class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
             card.backPhotoPath?.let { put(PhotoSlot.BACK, it) }
             card.customImagePath?.let { put(PhotoSlot.CUSTOM, it) }
         }
+        // A saved code that differs from the number stays an explicit, visible value. Guessing that it was
+        // derived from a grouped number could silently rewrite an imported card's separate code.
         val draft = Draft(
             id = card.id, original = card, originalStore = store, chain = store.chainId,
             name = store.name, color = store.colorArgb, number = card.number,
@@ -242,7 +283,7 @@ class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
             mutable.update { it.copy(fieldError = issue, validationAttempt = it.validationAttempt + 1) }
             return@action
         }
-        val value = draft.value.ifEmpty { draft.number }
+        val value = draft.effectiveBarcodeValue
         val error = io { barcodeEditError(draft.original, draft.format, value, draft.encoding) }
         if (error != null) {
             mutable.update { it.copy(invalidCode = error, validationAttempt = it.validationAttempt + 1) }
@@ -356,7 +397,8 @@ class CardsViewModel(private val app: Application) : AndroidViewModel(app) {
         val format = scan.format
         mutable.update { state ->
             state.copy(page = Page.FORM, choices = emptyList(),
-                draft = state.draft?.copy(number = scan.value, value = "", format = format ?: BarcodeFormat.NONE, encoding = scan.encoding),
+                draft = state.draft?.copy(number = scan.value, value = "", format = format ?: BarcodeFormat.NONE,
+                    encoding = scan.encoding, barcodeInputMode = BarcodeInputMode.VERBATIM),
                 fieldError = null, invalidCode = format?.let { validateBarcode(it, scan.value) },
                 error = if (format == null) R.string.card_number_only_scan else null)
         }

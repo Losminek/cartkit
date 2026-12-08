@@ -61,6 +61,9 @@ class CardDraftTest {
             }
             saveAndCheck(R.string.store_name, R.string.card_required)
             field(R.string.store_name).performTextReplacement("Zahrada")
+            ui.onNodeWithText(ctx.getString(R.string.card_format), substring = true).performScrollTo().performClick()
+            ui.onNode(hasText(ctx.getString(R.string.format_ean_13)) and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithText(ctx.getString(R.string.card_format_auto_hint)).assertDoesNotExist()
             field(R.string.card_number).performTextReplacement("5901234123458")
             saveAndCheck(R.string.card_number, R.string.barcode_checksum)
             field(R.string.barcode_value).performTextReplacement("123")
@@ -68,6 +71,34 @@ class CardDraftTest {
             field(R.string.barcode_value).performTextReplacement("5901234123457")
             field(R.string.card_date).performScrollTo().performTextReplacement("2026-02-31")
             saveAndCheck(R.string.card_date, R.string.card_date_invalid)
+        }
+    }
+
+    @Test fun groupedNumberIsSavedVerbatimAndRendersAsEan13() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val number = "1234 5678 9012 8"
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: CardsViewModel
+            scenario.onActivity { activity ->
+                model = ViewModelProvider(activity)[CardsViewModel::class.java]
+                model.begin()
+                model.form()
+            }
+            fun field(id: Int) = ui.onNode(hasSetTextAction() and hasText(app.getString(id)))
+            field(R.string.store_name).performTextReplacement("Zahrada")
+            field(R.string.card_number).performTextReplacement(number)
+            ui.onNodeWithText(app.getString(R.string.card_format_auto_hint)).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText(app.getString(R.string.card_save)).performScrollTo().performClick()
+            val saved = runBlocking {
+                withTimeout(10_000) { model.state.first { it.page == Page.GRID && it.draft == null } }
+            }.rows.single { it.card.number == number }.card
+            assertEquals("1234567890128", saved.barcodeValue)
+            assertEquals(BarcodeFormat.EAN_13.name, saved.barcodeFormat)
+            scenario.onActivity { model.open(saved.id) }
+            val barcode = hasContentDescription(app.getString(R.string.card_barcode))
+            ui.waitUntil(5_000) { ui.onAllNodes(barcode).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNode(barcode).assertIsDisplayed()
+            ui.onNodeWithText(number).assertIsDisplayed()
         }
     }
 

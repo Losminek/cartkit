@@ -26,7 +26,7 @@ kotlin {
         minSdk = 29
         // Přibalená sada receptů a loga sady ze src/androidMain/assets.
         androidResources { enable = true }
-        // Host test zapnutý, aby ho brána nepřeskočila (dnes NO-SOURCE).
+        // Host test spouští i sdílené testy z commonTest.
         withHostTest {}
     }
     jvm()
@@ -54,11 +54,14 @@ kotlin {
             implementation(libs.coroutines.core)
         }
         androidMain.dependencies { implementation(libs.sql.android) }
-        jvmTest.dependencies {
-            implementation(libs.sql.jvm)
-            implementation(kotlin("test-testng"))
-            implementation(libs.testng)
+        commonTest.dependencies { implementation(kotlin("test")) }
+        matching { it.name == "jvmTest" || it.name == "androidHostTest" }.configureEach {
+            dependencies {
+                implementation(kotlin("test-testng"))
+                implementation(libs.testng)
+            }
         }
+        jvmTest.dependencies { implementation(libs.sql.jvm) }
     }
 }
 
