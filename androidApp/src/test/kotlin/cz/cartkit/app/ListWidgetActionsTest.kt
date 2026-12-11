@@ -15,7 +15,7 @@ import org.testng.annotations.Test
 
 class ListWidgetActionsTest {
     private val id = Uuid.random()
-    private val list = ShoppingList(id, 1, 1, null, 1, "Výlet", ListKind.FREE, null, null, false)
+    private val list = ShoppingList(id, 1, 1, null, 1, "Výlet", ListKind.FREE, null, null, false, null)
     private val item = ListItem(id = Uuid.random(), createdAt = 1, updatedAt = 1, deletedAt = null, rev = 1,
         listId = id, text = "Čaj", quantity = null, unit = null, category = null, note = null,
         checked = false, position = 1, source = ItemSource.MANUAL, flyerId = null, flyerPage = null,

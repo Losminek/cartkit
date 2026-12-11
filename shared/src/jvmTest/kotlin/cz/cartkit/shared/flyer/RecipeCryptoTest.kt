@@ -60,7 +60,7 @@ class RecipeCryptoTest {
         tempDir { elsewhere ->
             val original = Files.writeString(elsewhere.resolve("original"), "preserve")
             Files.createSymbolicLink(dir.resolve("manifest.json"), original)
-            val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", "1")
+            val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", SCHEMA_2_MIN_APP.toString())
             assertEquals(BundleError.PATH, assertFailsWith<BundleException> { releaseCommand(args) }.reason)
             assertTrue(Files.isSymbolicLink(dir.resolve("manifest.json")))
             // Exercise the existing atomic publication guarantee if a link appears after preflight.
@@ -74,8 +74,7 @@ class RecipeCryptoTest {
         val files = apkBytes().files
         for ((path, bytes) in files) Files.write(dir.resolve(path), bytes)
         val catalog = dir.resolve("chains.json")
-        val logo = BundleHarness().manager.state().ok().content.chain("billa")!!.logoUrl!!
-        Files.writeString(catalog, Files.readString(catalog).replace(logo, logo.substringBeforeLast('/') + "/%2e"))
+        Files.writeString(catalog, Files.readString(catalog).replaceFirst("\"chainId\":", "\"logo\":\"logo-absent.png\",\"chainId\":"))
         val error = assertFailsWith<BundleException> {
             releaseCommand(arrayOf("manifest", dir.toString(), "1", issueTime, "apk"))
         }
@@ -93,13 +92,13 @@ class RecipeCryptoTest {
     @Test fun releaseCliRoundTripAndDeterminism() = tempDir { dir ->
         val h = BundleHarness()
         for ((path, bytes) in apkBytes().files.toList().reversed()) Files.write(dir.resolve(path), bytes)
-        val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", "1")
+        val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", SCHEMA_2_MIN_APP.toString())
         releaseCommand(args)
         val path = dir.resolve("manifest.json")
         val raw = Files.readAllBytes(path)
         releaseCommand(args)
         assertContentEquals(raw, Files.readAllBytes(path))
-        val paths = BundleVerifier(BcRecipeCrypto, 1, 1, listOf(h.a.pub)).header(Envelope(raw, h.a.sign(raw))).files().map { it.path }
+        val paths = BundleVerifier(BcRecipeCrypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(h.a.pub)).header(Envelope(raw, h.a.sign(raw))).files().map { it.path }
         assertEquals(paths.sorted(), paths)
         val signature = h.a.sign(raw)
         Files.write(dir.resolve("manifest.sig"), signature)
@@ -115,13 +114,13 @@ class RecipeCryptoTest {
             releaseCommand(verify)
             tempDir { newer ->
                 for ((name, data) in apkBytes().files) Files.write(newer.resolve(name), data)
-                releaseCommand(arrayOf("manifest", newer.toString(), "3", issueTime, h.a.id, "--min-app", "5"))
+                releaseCommand(arrayOf("manifest", newer.toString(), "3", issueTime, h.a.id, "--min-app", (SCHEMA_2_MIN_APP + 1).toString()))
                 Files.write(newer.resolve("manifest.sig"), h.a.sign(Files.readAllBytes(newer.resolve("manifest.json"))))
                 val command = arrayOf("verify", newer.toString(), pem.toString())
                 releaseCommand(command)
-                releaseCommand(command + arrayOf("--app-version", "5"))
+                releaseCommand(command + arrayOf("--app-version", (SCHEMA_2_MIN_APP + 1).toString()))
                 assertContains(assertFailsWith<IllegalStateException> {
-                    releaseCommand(command + arrayOf("--app-version", "4"))
+                    releaseCommand(command + arrayOf("--app-version", SCHEMA_2_MIN_APP.toString()))
                 }.message.orEmpty(), "NEWER_APP")
             }
         }

@@ -26,6 +26,7 @@ components = {
     MAIN: ('activity', 'true', None, [
         intent_filter('android.intent.action.MAIN', 'android.intent.category.LAUNCHER'),
         intent_filter('android.intent.action.SEND', 'android.intent.category.DEFAULT', 'text/plain'),
+        intent_filter('android.intent.action.SEND', 'android.intent.category.DEFAULT', 'image/*'),
     ]),
     WIDGET + 'ListWidgetConfigActivity': ('activity', 'true', None, [
         intent_filter('android.appwidget.action.APPWIDGET_CONFIGURE'),

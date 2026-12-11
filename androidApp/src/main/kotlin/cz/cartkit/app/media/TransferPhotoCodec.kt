@@ -6,7 +6,6 @@ import android.graphics.ImageDecoder
 import cz.cartkit.shared.backup.*
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
 
 object TransferPhotoCodec : TransferImages {
     private const val CATIMA_EDGE = 1024
@@ -33,22 +32,6 @@ object TransferPhotoCodec : TransferImages {
     override fun png(source: File, output: File) {
         val bitmap = PhotoCodec.read(ImageDecoder.createSource(source), CATIMA_EDGE)
         try { writePng(bitmap, output) } finally { bitmap.recycle() }
-    }
-
-    fun logo(bytes: ByteArray, output: File) {
-        val image = PhotoCodec.readLogo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
-        try {
-            writePng(image, output)
-            var current = image
-            try {
-                while (output.length() > cz.cartkit.shared.chain.LogoPolicy.MAX_BYTES) {
-                    val smaller = Bitmap.createScaledBitmap(current, maxOf(1, current.width / 2), maxOf(1, current.height / 2), true)
-                    if (current !== image) current.recycle()
-                    current = smaller
-                    writePng(current, output)
-                }
-            } finally { if (current !== image) current.recycle() }
-        } finally { image.recycle() }
     }
 
     private fun writePng(bitmap: Bitmap, output: File) = output.outputStream().use {

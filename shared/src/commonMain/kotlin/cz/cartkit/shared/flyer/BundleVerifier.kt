@@ -12,7 +12,7 @@ internal fun issuedInstant(text: String): Instant {
 }
 
 internal data class DeclaredFile(val path: String, val size: Long, val hash: String)
-internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: List<DeclaredFile>) {
+internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: List<DeclaredFile>, val schema: Int, val apk: Boolean) {
     fun plan(apkSequence: Long, accepted: ReleaseBoundary, active: ReleaseBoundary): ManifestPlan {
         need(release.sequence > apkSequence && release.sequence >= accepted.sequence, BundleError.OLDER)
         if (release.sequence == accepted.sequence) {
@@ -23,15 +23,12 @@ internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: Li
     }
 
     fun files(): List<BundleFile> {
-        need(entries.size <= BUNDLE_FILES, BundleError.LIMIT)
+        val budget = BundleBudget()
         val paths = mutableSetOf<String>()
-        var total = 0L
         val files = entries.map { (path, size, hash) ->
-            checkPath(path)
+            checkPath(path, if (apk) 1 else schema)
             need(paths.add(path), BundleError.PATH)
-            need(size in 0..RECIPE_BYTES.toLong(), BundleError.LIMIT)
-            total += size
-            need(total <= BUNDLE_BYTES, BundleError.LIMIT)
+            budget.add(path, size)
             need(digestPattern.matches(hash), BundleError.SCHEMA)
             BundleFile(path, size.toInt(), hash)
         }
@@ -40,7 +37,9 @@ internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: Li
     }
 }
 
-const val SUPPORTED_RECIPE_SCHEMA = 1
+const val SUPPORTED_RECIPE_SCHEMA = 2
+// Version 1.0.2 with the major * 10_000 + minor * 100 + patch encoding of the Android build.
+const val SCHEMA_2_MIN_APP = 1 * 10_000 + 2
 
 class BundleVerifier(
     internal val crypto: RecipeCrypto, private val appVersionCode: Int, private val supportedSchema: Int,
@@ -90,20 +89,21 @@ class BundleVerifier(
         need(format == 1L, BundleError.SCHEMA)
         need(schema >= 1 && (minApp == null || minApp >= 1), BundleError.SCHEMA)
         need(schema <= supportedSchema && (minApp == null || minApp <= appVersionCode), BundleError.NEWER_APP)
+        if (schema == 2L) need(minApp != null && minApp >= SCHEMA_2_MIN_APP, BundleError.SCHEMA)
         issuedInstant(issued)
         need(sequence >= 1, BundleError.SCHEMA)
         val release = ReleaseBoundary(sequence, crypto.sha256(envelope.manifest).toHexString(), issued)
-        return VerifiedHeader(release, entries)
+        return VerifiedHeader(release, entries, schema.toInt(), apk)
     }
 
-    internal fun contents(entries: List<BundleFile>, files: Map<String, ByteArray>): RecipeSet {
-        need(files.size <= BUNDLE_FILES && files.values.all { it.size <= RECIPE_BYTES } &&
-            files.values.sumOf { it.size.toLong() } <= BUNDLE_BYTES, BundleError.LIMIT)
+    internal fun contents(entries: List<BundleFile>, files: Map<String, ByteArray>, schema: Int): RecipeSet {
+        val budget = BundleBudget()
+        files.forEach { (path, data) -> budget.add(path, data.size.toLong()) }
         need(files.keys == entries.map { it.path }.toSet(), BundleError.COMPLETENESS)
         for (entry in entries) need(files.getValue(entry.path).size == entry.size, BundleError.COMPLETENESS)
         for (entry in entries) {
             need(crypto.sha256(files.getValue(entry.path)).toHexString() == entry.sha256, BundleError.HASH)
         }
-        return validateContents(files, crypto)
+        return validateContents(files, crypto, schema)
     }
 }

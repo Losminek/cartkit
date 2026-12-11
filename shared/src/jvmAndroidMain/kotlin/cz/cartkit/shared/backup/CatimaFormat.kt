@@ -20,7 +20,7 @@ internal fun catimaMillis(value: String): Long? {
 }
 
 class CatimaFormat(private val images: TransferImages, private val clock: Clock,
-    private val zone: ZoneId, private val chains: List<Chain> = ChainCatalog.entries) : BackupFormat<File, ImportedData> {
+    private val zone: ZoneId) : BackupFormat<File, ImportedData> {
 
     override fun read(input: File, scratch: File, local: DataSnapshot): ImportedData = readInput {
         val zip = input.inputStream().use { it.read() == 80 && it.read() == 75 }
@@ -30,6 +30,7 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
         val header = rows.first()
         verify(header.distinct().size == header.size && header.containsAll(listOf("_id", "store", "cardid")))
         val columns = header.withIndex().associate { it.value to it.index }
+        fun List<String>.column(key: String) = columns[key]?.let(::getOrNull).orEmpty()
         val ids = mutableSetOf<String>()
         val skipped = mutableListOf<String>()
         val unreadable = mutableSetOf<String>()
@@ -37,6 +38,14 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
         val stores = mutableMapOf<Uuid, Store>()
         val withCard = local.cards.filter { it.deletedAt == null }.mapTo(mutableSetOf()) { it.storeId }
         val preferred = preferredStores(local.stores, withCard)
+        // Resolve all spellings before assigning cards, even when an alias appears first in the CSV.
+        val cardRows = rows.drop(1)
+        val importedNames = cardRows.asSequence().filter { row ->
+            val type = row.column("barcodetype").ifBlank { "NONE" }
+            BarcodeFormat.entries.any { it.name == type }
+        }.map { normalizedChainName(it.column("store")) }.toSet()
+        val matchingCustom = preferred.filter { it.chainId == null && normalizedChainName(it.name) in importedNames }
+            .groupBy { exactChain(it.name)?.id }
         val byChain = mutableMapOf<String, Store>()
         val byName = mutableMapOf<String, Store>()
         for (store in preferred) {
@@ -49,9 +58,9 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
         var preparedBytes = 0L
         val paths = PhotoFiles(scratch)
         val now = clock.now().toEpochMilliseconds()
-        for ((index, row) in rows.drop(1).withIndex()) {
+        for ((index, row) in cardRows.withIndex()) {
             verify(row.size <= header.size)
-            fun col(key: String) = columns[key]?.let(row::getOrNull).orEmpty()
+            fun col(key: String) = row.column(key)
             val oldId = col("_id")
             verify(oldId.matches(Regex("[0-9]{1,19}")) && ids.add(oldId))
             val type = col("barcodetype").ifBlank { "NONE" }
@@ -67,13 +76,16 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
             val encoding = col("barcodeencoding").ifBlank { null }
             if (format.writable && barcodeEditError(null, format, value, encoding) != null) invalidCodes += "$oldId ($type)"
             val key = searchKey(name)
-            val chain = chains.find { searchKey(it.name) == key }
-            val store = chain?.let { byChain[it.id] } ?: byName.getOrPut(key) {
-                Store(id = Uuid.random(), createdAt = now, updatedAt = now, deletedAt = null, rev = 1,
+            val chain = exactChain(name)
+            val existing = if (chain == null) byName[key] else byChain[chain.id]
+                ?: matchingCustom[chain.id]?.singleOrNull()?.let { custom ->
+                    custom.identifyChain(chain.id, now) ?: throw ImportFailure(ImportIssue.SYNC_RANGE)
+                }
+            val store = existing ?: Store(id = Uuid.random(), createdAt = now, updatedAt = now, deletedAt = null, rev = 1,
                     name = name, chainId = chain?.id, colorArgb = col("headercolor").takeIf { it.isNotBlank() }?.let {
                         it.toInt().toLong() and 0xffffffffL
                     } ?: chain?.color ?: 0xff317567L, position = 0, favorite = false, latitude = null, longitude = null)
-            }
+            if (chain != null) byChain[chain.id] = store else byName[key] = store
             stores[store.id] = store
             val id = Uuid.random()
             fun photo(side: String, slot: PhotoSlot): String? {
@@ -101,7 +113,7 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
                 note = col("note").ifEmpty { null }, validUntil = expiry, lastUsedAt = catimaMillis(col("lastused")),
                 favorite = col("starstatus") == "1", position = index.toLong(), frontPhotoPath = photo("front", PhotoSlot.FRONT),
                 backPhotoPath = photo("back", PhotoSlot.BACK), tileStyle = if (custom == null) "AUTO" else "CUSTOM",
-                customImagePath = custom)
+                customImagePath = custom, customerNumber = null)
         }
         entries.forEach { (name, file) ->
             if (name != "catima.csv") {
@@ -116,7 +128,7 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
         ImportedData(DataSnapshot(stores.values.toList(), cards).also { it.validate(clock.now().toEpochMilliseconds()) }, media, skipped, unreadable, invalidCodes)
     }
 
-    override fun export(snapshot: DataSnapshot, root: File, scratch: File, output: File, appVersion: String, logos: Boolean): Int {
+    override fun export(snapshot: DataSnapshot, root: File, scratch: File, output: File, appVersion: String): Int {
         val stores = snapshot.stores.associateBy { it.id }
         val cards = snapshot.cards.filter { it.deletedAt == null }
         val count = cards.sumOf { listOfNotNull(it.frontPhotoPath, it.backPhotoPath, it.customImagePath).size }

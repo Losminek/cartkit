@@ -26,7 +26,7 @@ fun cardDirectory(rows: List<StoreCard>, query: String, order: CardOrder): List<
     }
     return rows.filter { (card, store) ->
         card.deletedAt == null && store.deletedAt == null &&
-            listOf(store.name, card.number, card.note.orEmpty()).any { needle in searchKey(it) }
+            listOf(store.name, card.number, card.customerNumber.orEmpty(), card.note.orEmpty()).any { needle in searchKey(it) }
     }.sortedWith(comparison.thenBy { it.card.id })
 }
 

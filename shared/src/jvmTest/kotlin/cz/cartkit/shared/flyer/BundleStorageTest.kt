@@ -17,65 +17,22 @@ internal inline fun <T> tempDir(block: (Path) -> T): T {
 }
 
 class BundleStorageTest {
-    @Test fun bundledFilesAndTenChainsLoadFromApkAssets() {
+    @Test fun bundledFortyChainsLoadWithoutLogos() {
         val state = BundleHarness().client(storage = MemoryStore()).state().ok()
         assertEquals(1L, state.release.sequence)
         assertEquals(RecipeOrigin.APK, state.origin)
-        val set = state.content
-        assertEquals(8, set.recipeFileCount)
-        val expected = mapOf(
-            "lidl" to "https://www.lidl.cz/cdn/assets/logos/1.0.1/android-chrome-192x192.png",
-            "kaufland" to null,
-            "penny" to null,
-            "albert" to "https://static.albert.cz/static/next/images/download-app__logo.png",
-            "billa" to "https://assets-eu-01.kc-usercontent.com/0463a531-feb4-01ea-1c62-2927429dcf8a/5096d479-528e-4511-8657-b0429ed2bcef/favicon.png",
-            "tesco" to null,
-            "globus" to "https://www.globus.cz/favicon/apple-touch-icon.png?v=202501",
-            "dm" to "https://www.dm.cz/apple-touch-icon.png",
-            "rossmann" to "https://www.rossmann.cz/-d5181---qpHz8FmD/favicon",
-            "teta" to "https://www.tetadrogerie.cz/apple-touch-icon.png",
-        )
-        assertEquals(expected, expected.keys.associateWith { set.chain(it)?.logoUrl })
-        for (id in listOf("lidl","kaufland","penny","albert","billa","tesco","globus","dm","rossmann","teta")) {
-            assertEquals(id, set.chain(id)?.chainId)
-            assertTrue(set.webUrl(id).startsWith("https://"))
-            val url = set.chain(id)?.logoUrl
-            assertEquals(url != null, logoHosts(id).isNotEmpty())
-            if (url != null) {
-                val uri = java.net.URI(url)
-                assertEquals("https", uri.scheme)
-                assertNull(uri.rawUserInfo)
-                assertTrue(uri.port == -1 || uri.port == 443)
-                assertContains(logoHosts(id), uri.host)
-            }
-            if (id in setOf("lidl","kaufland","penny","billa","globus","rossmann","teta")) assertEquals(id, set.recipe(id)?.chain)
-            else assertNull(set.recipe(id))
+        assertEquals(8, state.content.recipeFileCount)
+        assertEquals(0, state.content.logoCount)
+        for (chain in cz.cartkit.shared.chain.ChainCatalog.entries) {
+            assertEquals(chain.id, state.content.chain(chain.id)?.chainId)
+            assertNull(state.content.logoBytes(chain.id))
         }
-    }
-
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    private fun oldApk(): BundleBytes {
-        val apk = apkBytes()
-        val rows = Json.parseToJsonElement(apk.files.getValue("chains.json").decodeToString()).jsonArray
-        val oldRows = rows.map { JsonObject(it.jsonObject + ("logoUrl" to JsonNull)) }
-        val json = Json { prettyPrint = true; prettyPrintIndent = "  " }
-        fun encode(value: JsonElement) = (json.encodeToString(JsonElement.serializer(), value) + "\n").encodeToByteArray()
-        val chains = encode(JsonArray(oldRows))
-        val manifest = Json.parseToJsonElement(apk.envelope.manifest.decodeToString()).jsonObject
-        val files = manifest.getValue("files").jsonArray.map { row ->
-            val obj = row.jsonObject
-            if (obj.getValue("path").jsonPrimitive.content == "chains.json") JsonObject(obj + mapOf(
-                "size" to JsonPrimitive(chains.size), "sha256" to JsonPrimitive(BcRecipeCrypto.sha256(chains).toHexString())
-            )) else obj
-        }
-        return BundleBytes(Envelope(encode(JsonObject(manifest + ("files" to JsonArray(files)))), byteArrayOf()),
-            apk.files + ("chains.json" to chains))
     }
 
     @Test fun apkUpgradeRepairsEqualSequenceOnlyOnce() {
         val h = BundleHarness()
         val store = MemoryStore()
-        val old = h.client(storage = store, bundled = ::oldApk).state().ok().release
+        val old = h.client(storage = store, bundled = ::legacyApk).state().ok().release
         store.floor = old
         val writes = store.writes
         val client = h.client(storage = store)
@@ -92,7 +49,7 @@ class BundleStorageTest {
     @Test fun apkUpgradePreservesHigherDownloadAndFloor() {
         val h = BundleHarness()
         val store = MemoryStore()
-        val old = h.client(storage = store, bundled = ::oldApk)
+        val old = h.client(storage = store, bundled = ::legacyApk)
         val three = bundle(h.a, 3)
         val release = old.activate(three).ok().accepted
         val bytes = store.bytes

@@ -26,15 +26,20 @@ data class OcrSuggestion(val name: String, val priceMinor: Long?) {
     companion object {
         private val priceUnit = Regex("""\b(?:kč|kg|g|ks|ml|l)\b""", RegexOption.IGNORE_CASE)
 
-        fun from(result: OcrResult): OcrSuggestion {
+        fun from(result: OcrResult, pageText: String? = null, textLayer: Boolean = false): OcrSuggestion {
             val lines = result.lines.map { it.copy(text = flyerText(it.text)) }
                 .sortedWith(compareBy({ it.box.top }, { it.box.left }))
-            val priceLines = result.lines.filter { it.text.length <= 64 }.map { it.copy(text = flyerText(it.text)) }
+            val priceLines = result.lines.filter { it.text.length <= 64 }.map {
+                // A standalone superscript pair needs digits to survive flyerText's word filter.
+                val raw = it.text.trim()
+                val text = if (raw.isNotEmpty() && raw.all { c -> c in "⁰¹²³⁴⁵⁶⁷⁸⁹" }) PriceText.normalizeDigits(raw) else raw
+                it.copy(text = flyerText(text))
+            }
             val minimum = (lines.filter { it.height.isFinite() }.maxOfOrNull { it.height } ?: 0.0) * .5
             val unique = PriceText.candidates(priceLines).distinct().singleOrNull()
             val price = unique?.takeIf { it in PriceText.candidates(priceLines, flattened = false, minHeight = minimum) }
-            fun name(line: OcrLine) = line.height.isFinite() && line.height > 0 &&
-                line.text.replace("Kč", "", ignoreCase = true).replace(priceUnit, "").count(Char::isLetter) >= 2
+            fun name(line: OcrLine) = (textLayer || line.confidence >= 60) && line.height.isFinite() && line.height > 0 &&
+                line.text.replace("Kč", "", ignoreCase = true).replace(priceUnit, "").count(Char::isLetter) >= (if (textLayer) 2 else 3)
             val tallest = lines.filter(::name).maxOfOrNull { it.height }
                 ?: return OcrSuggestion("", price)
             val index = lines.indexOfFirst { name(it) && it.height >= tallest * .85 }
@@ -46,7 +51,8 @@ data class OcrSuggestion(val name: String, val priceMinor: Long?) {
                     minOf(first.box.left + first.box.width, it.box.left + it.box.width) >
                         maxOf(first.box.left, it.box.left)
             }
-            return OcrSuggestion(flyerText(listOfNotNull(first.text, next?.text).joinToString(" ")), price)
+            val name = flyerText(listOfNotNull(first.text, next?.text).joinToString(" "))
+            return OcrSuggestion(if (pageText == null) name else correctPageWords(name, pageText), price)
         }
     }
 }

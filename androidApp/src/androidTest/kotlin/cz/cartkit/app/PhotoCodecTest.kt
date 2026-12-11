@@ -78,48 +78,6 @@ class PhotoCodecTest {
         }
     }
 
-    @Test fun logoDecoderChecksInputDimensionsBeforeResampling() {
-        fun png(width: Int, height: Int): ByteArray {
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
-            val bytes = ByteArrayOutputStream()
-            try { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)) } finally { bitmap.recycle() }
-            return bytes.toByteArray()
-        }
-        val output = java.io.File.createTempFile("logo-dimensions-", ".png", cache)
-        try {
-            for ((width, height) in listOf(5000 to 100, 100 to 5000, 4001 to 4000)) {
-                val input = png(width, height)
-                try {
-                    cz.cartkit.app.media.TransferPhotoCodec.logo(input, output)
-                    fail("Accepted logo of size ${width}x$height")
-                } catch (_: IllegalArgumentException) { /* rejected by the header listener */ }
-                assertEquals(0L, output.length())
-            }
-            cz.cartkit.app.media.TransferPhotoCodec.logo(png(1024, 1024), output)
-            val image = android.graphics.BitmapFactory.decodeFile(output.path)
-            try {
-                assertEquals(512, image.width)
-                assertEquals(512, image.height)
-            } finally { image.recycle() }
-        } finally { output.delete() }
-    }
-
-    @Test fun logoIsResampledAndReencoded() {
-        val source = Bitmap.createBitmap(1024, 800, Bitmap.Config.ARGB_8888)
-        val bytes = ByteArrayOutputStream()
-        try { assertTrue(source.compress(Bitmap.CompressFormat.JPEG, 85, bytes)) } finally { source.recycle() }
-        val output = java.io.File.createTempFile("logo-test-", ".png", cache)
-        try {
-            cz.cartkit.app.media.TransferPhotoCodec.logo(bytes.toByteArray(), output)
-            val bitmap = android.graphics.BitmapFactory.decodeFile(output.path)
-            try {
-                assertEquals(512, bitmap.width)
-                assertEquals(400, bitmap.height)
-                assertTrue(output.length() <= cz.cartkit.shared.chain.LogoPolicy.MAX_BYTES)
-            } finally { bitmap.recycle() }
-        } finally { output.delete() }
-    }
-
     @Test fun jpegIsRotatedScaledAndStripped() {
         val dir = java.nio.file.Files.createTempDirectory(cache.toPath(), "exif-test-").toFile()
         try {

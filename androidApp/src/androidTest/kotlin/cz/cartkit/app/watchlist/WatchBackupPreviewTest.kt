@@ -78,7 +78,7 @@ class WatchBackupPreviewTest {
 
     private fun openPreview(incoming: cz.cartkit.shared.backup.DataSnapshot) {
         val file = storage.root.resolve("terms.zip")
-        NativeZipFormat(TransferPhotoCodec, Clock.System).export(incoming, storage.root, storage.root, file, "test", false)
+        NativeZipFormat(TransferPhotoCodec, Clock.System).export(incoming, storage.root, storage.root, file, "test")
         val settings = hasClickAction() and hasText(ui.activity.getString(R.string.settings))
         ui.waitUntil(10_000) { ui.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(settings).performClick()

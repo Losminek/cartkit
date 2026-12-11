@@ -10,17 +10,19 @@ V Obtainiu přidejte jako zdroj GitHub adresu `https://github.com/Losminek/cartk
 
 ## Ověření staženého vydání
 
-Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro vydání 1.0.1 spusťte z kořene zdrojového stromu tagu `v1.0.1` následující příkaz.
+Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro vydání 1.0.2 spusťte z kořene zdrojového stromu tagu `v1.0.2` následující příkaz.
 
 ```bash
-tools/verify_release_assets.sh "$ASSETS" v1.0.1
+tools/verify_release_assets.sh "$ASSETS" v1.0.2
 ```
 
-Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.0.1.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
+Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.0.2.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
 
 ## Soukromí a omezení
 
-Letáky a loga se stahují při používání aplikace. Dostupnost letáku závisí na zdroji obchodu. Některé řetězce se otevírají v prohlížeči. Rozpoznaný text a cenu při přidání do seznamu zkontrolujte. Před odinstalací exportujte vlastní ZIP zálohu. [Soukromí](https://www.daniel.losak.cz/cartkit/privacy) · [Podmínky užití](https://www.daniel.losak.cz/cartkit/podminky)
+Při otevření Letáků nebo detailu karty podporovaného řetězce CartKit podle plánu kontroluje aktualizace podepsané sady dat na GitHubu. Sadu CartKit kontroluje také při zobrazení záložky Karty (výchozí záložka, typicky po spuštění aplikace), pokud máte zapnutou volbu „Loga obchodů“ a alespoň jednu kartu známého řetězce. Stejná pravidla platí při přidání první takové karty. Plánovač dovolí další pokus nejdřív 24 h od posledního kontaktu, po chybě před kontaktem za 5 min. S její aktualizací se stáhnou i dostupná loga obchodů. Do té doby uvidíte barvu a iniciálu. Dostupnost letáku závisí na zdroji obchodu. Některé řetězce se otevírají v prohlížeči.
+
+Z jiné aplikace můžete do CartKitu sdílet text nebo jeden obrázek. V seznamu můžete také přes „Přidat ze snímku obrazovky“ vybrat snímek z telefonu. Obrázek oříznete přímo v CartKitu a volitelně necháte rozpoznat text v telefonu. Před uložením zkontrolujte název, cenu a cílový seznam. Před odinstalací exportujte vlastní ZIP zálohu. [Soukromí](https://www.daniel.losak.cz/cartkit/privacy) · [Podmínky užití](https://www.daniel.losak.cz/cartkit/podminky)
 
 CartKit je nezávislý na obchodních řetězcích. Názvy a ochranné známky patří jejich vlastníkům.
 

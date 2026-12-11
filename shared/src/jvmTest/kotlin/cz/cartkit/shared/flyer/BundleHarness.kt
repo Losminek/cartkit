@@ -28,8 +28,10 @@ internal fun <T> BundleResult<T>.ok(): T = when (this) {
 }
 internal fun BundleResult<*>.refused(reason: BundleError) = assertEquals(BundleResult.Rejected(reason), this)
 
-internal fun apkBytes(): BundleBytes {
-    val dir = listOf("src", "shared/src").map { Path.of(it, "androidMain/assets/flyer/recipes") }
+internal fun legacyApk(): BundleBytes = assetBytes("jvmTest/resources/flyer/recipes-v1")
+internal fun apkBytes(): BundleBytes = assetBytes("androidMain/assets/flyer/recipes")
+private fun assetBytes(relative: String): BundleBytes {
+    val dir = listOf("src", "shared/src").map { Path.of(it, relative) }
         .first { Files.isDirectory(it) }
     assertFalse(Files.exists(dir.resolve("manifest.sig")), "APK obsahuje neočekávaný podpis")
     val manifest = dir.resolve("manifest.json").bounded(MANIFEST_BYTES)
@@ -43,7 +45,8 @@ internal fun bundle(signer: TestSigner, sequence: Long = 2,
     val manifest = buildJsonObject {
         put("format", 1)
         put("sequence", sequence)
-        put("schemaVersion", 1)
+        put("schemaVersion", SUPPORTED_RECIPE_SCHEMA)
+        put("minAppVersionCode", SCHEMA_2_MIN_APP)
         put("issuedAt", issueTime)
         put("keyId", signer.id)
         put("files", buildJsonArray {
@@ -107,7 +110,7 @@ internal class BundleHarness {
     fun client(keys: List<ByteArray> = listOf(a.pub, b.pub), revoked: Set<String> = emptySet(),
                storage: RecipeStorage = store, crypto: RecipeCrypto = BcRecipeCrypto,
                instant: Instant = Instant.parse(issueTime), bundled: BundledRecipeSource = BundledRecipeSource(::apkBytes)) =
-        RecipeBundles(BundleVerifier(crypto, 1, 1, keys, revoked), storage, bundled) { instant }
+        RecipeBundles(BundleVerifier(crypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, keys, revoked), storage, bundled) { instant }
     val manager = client()
     init { manager.activate(bundle(a)).ok() }
     fun reject(candidate: BundleBytes, reason: BundleError, client: RecipeBundles = manager) {

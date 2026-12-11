@@ -1,6 +1,5 @@
 package cz.cartkit.shared.net
 
-import cz.cartkit.shared.chain.OkLogoTransport
 import cz.cartkit.shared.flyer.GitHubRecipeSource
 import cz.cartkit.shared.flyer.OkFlyerHttpPort
 import cz.cartkit.shared.flyer.pageImage
@@ -57,10 +56,6 @@ class GuardedHttpCancellationTest {
     @Test fun updateCancellation() = cancellingConsumer { PortUpdateHttp(OkFlyerHttpPort(it)).get(url) }
     @Test fun recipeCancellation() = cancellingConsumer { GitHubRecipeSource(it).envelope() }
     @Test fun imageCancellation() = cancellingConsumer { pageImage(OkFlyerHttpPort(it), "lidl", url) }
-    @Test fun logoCancellation() = cancellingConsumer {
-        OkLogoTransport(it).get(url) { _, _, body -> body.read() }
-    }
-
     @Test fun repeatedCancellationBoundsBlockedReadsAndCloses() = runBlocking {
         for (blockClose in listOf(false, true)) {
             val release = CountDownLatch(1)

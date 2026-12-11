@@ -41,8 +41,8 @@ class LogoLimitTest {
     }
 
     @Test fun exactEdgeAndPixelLimitsAreAccepted() {
-        for ((width, height) in listOf(4096 to 3906, 4000 to 4000)) {
-            val bitmap = PhotoCodec.readLogo(source(width, height))
+        for ((width, height) in listOf(1024 to 976, 1024 to 1024)) {
+            val bitmap = PhotoCodec.readLogo(source(width, height), 512)
             try {
                 assertEquals(512, bitmap.width)
                 assertEquals(if (width == height) 512 else 488, bitmap.height)
@@ -51,10 +51,10 @@ class LogoLimitTest {
     }
 
     @Test fun excessPixelsOrEdgeRejectedByHeaderListener() {
-        for ((width, height) in listOf(4096 to 3907, 4097 to 100)) {
+        for ((width, height) in listOf(100 to 1025, 1025 to 100)) {
             val input = source(width, height)
             try {
-                PhotoCodec.readLogo(input).recycle()
+                PhotoCodec.readLogo(input, 512).recycle()
                 fail("Accepted ${width}x$height")
             } catch (_: IllegalArgumentException) { /* Input dimensions rejected. */ }
         }

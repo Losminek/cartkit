@@ -1,151 +1,85 @@
 package cz.cartkit.app.cards
 
-import android.app.Application
-import android.content.Context
-import cz.cartkit.app.appearanceStore
-import cz.cartkit.app.readAppearance
-import cz.cartkit.app.media.TransferPhotoCodec
-import cz.cartkit.shared.chain.*
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.util.LruCache
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import cz.cartkit.app.media.PhotoCodec
+import cz.cartkit.shared.card.StoreCard
+import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.flyer.BundleResult
+import cz.cartkit.shared.flyer.RecipeBundles
 import cz.cartkit.shared.flyer.RecipeSet
-import cz.cartkit.shared.flyer.logoHosts
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import kotlin.time.Clock
+import java.io.IOException
+import java.nio.ByteBuffer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-internal fun removeLogoFile(file: File, clearPath: () -> Unit) {
-    Files.deleteIfExists(file.toPath())
-    clearPath()
-}
-
-internal suspend fun collectLogoChanges(activations: Flow<Boolean>, process: suspend (Boolean) -> Unit) {
-    // Jeden collector řadí invalidaci termínu až za případný probíhající přenos.
-    merge(CardStorage.version.map { true }, activations).collect { refresh ->
-        try {
-            process(refresh)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Další změna karet nebo aktivace sady zkusí zápis znovu.
-        }
-    }
-}
-
 internal class CardLogos(
-    private val app: Application,
-    internal val transport: LogoTransport,
-    private val isolatedRepo: cz.cartkit.shared.ShoppingRepository?,
+    bundles: RecipeBundles?,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val checkRecipes: suspend () -> Unit,
 ) {
-    private val cacheDir = File(CardStorage.mediaRoot(app), "logos")
-    private val repo get() = isolatedRepo ?: CardStorage.repository(app)
-    private val changes = MutableStateFlow(0L)
-    val version = changes.asStateFlow()
-    fun file(chain: String?) = if (ChainCatalog.entries.any { it.id == chain }) File(cacheDir, "$chain.png") else null
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val chainIds = ChainCatalog.entries.map { it.id }.toSet()
+    private var checkJob: Job? = null
+    val edition = bundles?.activations?.map {
+        (bundles.state() as? BundleResult.Ok)?.value?.content?.let(::LogoEdition)
+    }?.stateIn(scope, SharingStarted.Eagerly, null) ?: MutableStateFlow<LogoEdition?>(null)
 
-    private inline fun <T> withCacheLock(action: () -> T): T = synchronized(CardStorage) {
-        try { action() }
-        catch (e: android.database.SQLException) { throw java.io.IOException("Logo storage", e) }
+    suspend fun checkWhileCardsOpen(rows: Flow<List<StoreCard>>) {
+        rows.distinctUntilChanged().map { cards -> cards.any { it.store.chainId in chainIds } }
+            .distinctUntilChanged()
+            .collect { hasKnownCard -> if (hasKnownCard) requestCheck() }
     }
 
-    private val cache = object : LogoCache {
-        override fun attempt(chain: String) = withCacheLock {
-            repo.logoRecord(chain)?.let { LogoAttempt(it.nextAttemptAt, it.connectionFailures, it.notFoundStreak) } ?: LogoAttempt()
-        }
-        override fun record(chain: String, attempt: LogoAttempt) = withCacheLock {
-            repo.recordLogo(chain, repo.logoRecord(chain)?.path, attempt.next, attempt.failures, attempt.notFound)
-        }
-        override fun store(chain: String, bytes: ByteArray) = withCacheLock {
-            Files.createDirectories(cacheDir.toPath())
-            val temporary = File.createTempFile("download-", ".tmp", cacheDir)
-            try {
-                try { TransferPhotoCodec.logo(bytes, temporary) }
-                catch (e: android.graphics.ImageDecoder.DecodeException) { throw IllegalArgumentException("Invalid logo", e) }
-                Files.move(temporary.toPath(), requireNotNull(file(chain)).toPath(), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING)
-                updatePath(chain, "logos/$chain.png")
-            } finally { temporary.delete() }
-            Unit
-        }
-        override fun remove(chain: String) = withCacheLock {
-            removeLogoFile(requireNotNull(file(chain))) { updatePath(chain, null) }
-        }
-        private fun updatePath(chain: String, path: String?) {
-            val prior = attempt(chain)
-            repo.recordLogo(chain, path, prior.next, prior.failures, prior.notFound)
-            changes.update { it + 1 }
-        }
-        override fun clear() = withCacheLock {
-            val database = repo
-            check(cacheDir.deleteRecursively())
-            database.clearLogoPaths()
-            changes.update { it + 1 }
+    // Při zapnutých logách sleduje karty obrazovka. Běžící kontrolu drží CardStorage i po odchodu.
+    // O termínu dalšího kontaktu rozhoduje společný plánovač Karet a Letáků.
+    @Synchronized private fun requestCheck() {
+        if (checkJob?.isActive == true) return
+        checkJob = scope.launch {
+            try { checkRecipes() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Dlaždice dál používají aktivní sadu. */ }
         }
     }
 
-    private val recipes = CardStorage.recipes(app)
-    private val logoSources = if (isolatedRepo == null)
-        app.getSharedPreferences("recipe-logo-sources", Context.MODE_PRIVATE) else null
-    private val sessionSources = mutableMapOf<String, String>()
-
-    private var currentRecipes: RecipeSet? = null
-
-    private fun updateLogoSources(chains: List<String>) {
-        currentRecipes = null
-        if (chains.isEmpty()) return
-        val bundles = recipes.bundles() ?: return
-        val active = (bundles.state() as? BundleResult.Ok)?.value?.content ?: return
-        currentRecipes = active
-        withCacheLock {
-            val edit = logoSources?.edit()
-            for (chain in chains) {
-                val url = active.chain(chain)?.logoUrl.orEmpty()
-                val previous = logoSources?.getString(chain, null) ?: sessionSources[chain]
-                    ?: bundles.bundledContent.chain(chain)?.logoUrl.orEmpty()
-                resetChangedLogo(chain, previous, url, cache)
-                if (edit == null) sessionSources[chain] = url
-                else if (previous != url || !logoSources.contains(chain)) edit.putString(chain, url)
-            }
-            if (edit != null) check(edit.commit())
-        }
-    }
-
-    private val service = LogoService(
-        chains = ChainCatalog.entries.map { it.id }.toSet(),
-        source = RecipeLogoSource { currentRecipes },
-        hosts = ::logoHosts, transport = transport, cache = cache, clock = Clock.System
-    )
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     fun close() = scope.cancel()
+}
 
-    init {
-        scope.launch {
-            app.appearanceStore.data.map { readAppearance(it).logos }
-                .catch { if (it is java.io.IOException) emit(false) else throw it }
-                .distinctUntilChanged().collectLatest { enabled ->
-                try {
-                    service.configure(enabled)
-                    if (enabled) {
-                        val activations = recipes.bundles()?.activations?.filterNotNull()?.map { false } ?: emptyFlow()
-                        collectLogoChanges(activations) { refresh ->
-                            val chains = if (refresh) synchronized(CardStorage) {
-                                val active = repo.cards().map { it.storeId }.toSet()
-                                repo.stores().filter { it.id in active }.mapNotNull { it.chainId }.distinct()
-                            } else ChainCatalog.entries.map { it.id }
-                            updateLogoSources(chains)
-                            if (refresh) {
-                                service.refreshAll(chains)
-                                changes.update { it + 1 }
-                            }
-                        }
-                    }
-                    changes.update { it + 1 }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Storage or decode failure. Tiles retain the color fallback. */ }
-            }
-        }
+/** One bounded bitmap cache per active edition. Old entries disappear with their edition. */
+internal class LogoEdition(private val set: RecipeSet) {
+    private data class Key(val chain: String, val pixels: Int)
+    private val cache = object : LruCache<Key, Bitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: Bitmap) = value.allocationByteCount
+    }
+
+    fun hasLogo(chain: String) = set.chain(chain)?.logo != null
+
+    @Synchronized fun bitmap(chain: String, pixels: Int): Bitmap? {
+        val key = Key(chain, pixels)
+        cache.get(key)?.let { return it }
+        val bytes = set.logoBytes(chain) ?: return null
+        return try {
+            PhotoCodec.readLogo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), pixels).also { cache.put(key, it) }
+        } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
+    }
+
+}
+
+@Composable
+internal fun bundleLogo(logos: CardLogos?, chain: String?, enabled: Boolean, edge: Dp): ImageBitmap? {
+    if (!enabled || logos == null || chain == null) return null
+    val edition = logos.edition.collectAsState().value ?: return null
+    if (!edition.hasLogo(chain)) return null
+    val pixels = with(LocalDensity.current) { edge.roundToPx().coerceIn(1, 1024) }
+    return key(edition, chain, pixels) {
+        produceState<ImageBitmap?>(null) {
+            value = withContext(Dispatchers.IO) { edition.bitmap(chain, pixels)?.asImageBitmap() }
+        }.value
     }
 }

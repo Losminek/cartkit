@@ -1,5 +1,7 @@
 package cz.cartkit.shared.backup
 
+import cz.cartkit.shared.chain.chainsByName
+import cz.cartkit.shared.chain.normalizedChainName
 import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.flyer.storeId
 import cz.cartkit.shared.flyer.validStoreLabel
@@ -159,10 +161,10 @@ internal fun DataSnapshot.redactTombstones(now: Long) = copy(
     stores = stores.map { if (it.deletedAt == null) it else it.copy(createdAt = 0, name = "", chainId = null, colorArgb = 0,
         position = 0, favorite = false, latitude = null, longitude = null) },
     cards = cards.map { if (it.deletedAt == null) it else it.copy(createdAt = 0, number = "", barcodeValue = "", barcodeFormat = "NONE",
-        note = null, frontPhotoPath = null, backPhotoPath = null, customImagePath = null, lastUsedAt = null,
+        customerNumber = null, note = null, frontPhotoPath = null, backPhotoPath = null, customImagePath = null, lastUsedAt = null,
         validUntil = null, favorite = false, position = 0, barcodeEncoding = null, tileStyle = "AUTO") },
     lists = lists.map { if (it.deletedAt == null) it else it.copy(createdAt = 0, name = "", kind = ListKind.FREE, storeId = null,
-        date = null, archived = false) },
+        date = null, archived = false, branchId = null) },
     watchTerms = watchTerms.map { if (it.deletedAt == null) it else it.copy(text = DELETED_WATCH_TEXT) },
     items = items.map {
         val deleted = it.deletedAt ?: return@map it
@@ -174,6 +176,13 @@ internal fun DataSnapshot.redactTombstones(now: Long) = copy(
             photoSource = null, flyerChainId = null, flyerBranchId = null, offerPriceMinor = null, offerValidTo = null)
     },
 )
+
+// A repeat import must derive the same successor from the same store revision.
+internal fun Store.identifyChain(chainId: String, now: Long): Store? = when {
+    rev < MAX_REV -> copy(chainId = chainId, rev = rev + 1)
+    updatedAt < latestSyncTime(now) -> copy(chainId = chainId, updatedAt = updatedAt + 1)
+    else -> null
+}
 
 fun planRestore(local: DataSnapshot, remote: DataSnapshot, replace: Boolean, now: Long): RestorePlan {
     remote.validate(now)
@@ -237,7 +246,13 @@ fun planRestore(local: DataSnapshot, remote: DataSnapshot, replace: Boolean, now
             }
         }, reminders, resolvedTerms)
     }
-    val after = merged.redactTombstones(now)
+    val incomingStores = remote.stores.associateBy { it.id }
+    val identified = merged.stores.map { store ->
+        if (store.chainId != null || store.deletedAt != null || store != incomingStores[store.id]) return@map store
+        val chain = chainsByName[normalizedChainName(store.name)] ?: return@map store
+        store.identifyChain(chain.id, now) ?: store
+    }
+    val after = merged.copy(stores = identified).redactTombstones(now)
     after.validate(now)
     fun <T> changes(before: List<T>, end: List<T>, id: (T) -> Uuid, deleted: (T) -> Long?): Changes {
         val left = before.associateBy(id)

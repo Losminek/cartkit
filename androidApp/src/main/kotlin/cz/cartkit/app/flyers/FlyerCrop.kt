@@ -9,6 +9,7 @@ import cz.cartkit.app.media.MAX_IMAGE_PIXELS
 import cz.cartkit.shared.chain.LogoPolicy
 import cz.cartkit.shared.flyer.NormRect
 import cz.cartkit.shared.flyer.PAGE_IMAGE_BYTES
+import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -71,3 +72,9 @@ internal fun decodeCrop(bytes: ByteArray, area: NormRect): Bitmap {
     val decoder = requireNotNull(BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false))
     return try { requireNotNull(decoder.decodeRegion(rect, options)) } finally { decoder.recycle() }
 }
+
+/** A cancelled viewer transfer can fall back while the editor is still active.
+ * Cancellation of the editor itself must propagate, so a dismissed draft stays dismissed. */
+internal suspend fun <T> optionalHd(read: suspend () -> T?): T? = try { read() }
+catch (e: kotlinx.coroutines.CancellationException) { kotlinx.coroutines.currentCoroutineContext().ensureActive(); null }
+catch (_: Exception) { null }

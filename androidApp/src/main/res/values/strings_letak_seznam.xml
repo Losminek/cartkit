@@ -20,10 +20,10 @@
     <string name="fs_thumbnail">Výřez ze stránky letáku</string>
     <string name="fs_manual">Doplňte název nebo cenu ručně.</string>
     <string name="fs_price">Cena (Kč)</string>
-    <string name="fs_target">Seznam · %1$s</string>
+    <string name="fs_target">%1$s · %2$s</string>
     <string name="fs_add">Přidat do seznamu</string>
     <string name="fs_added">Přidáno do %1$s</string>
-    <string name="fs_show">Zobrazit</string>
+    <string name="fs_show">Otevřít</string>
     <string name="fs_small">Vyberte větší oblast</string>
     <string name="fs_preparing">Připravuji položku…</string>
     <string name="fs_backlink">Otevřít v letáku</string>
@@ -35,4 +35,14 @@
     <string name="fs_valid">%1$s · %2$s</string>
     <string name="fs_on_page">Zobrazit na stránce</string>
     <string name="fs_no_products">V tomto letáku nejsou žádné produkty v akci. Můžete vybrat oblast stránky.</string>
+    <string name="fs_loading_hd">Načítám ostřejší výřez…</string>
+    <string name="fs_shop_price">Cena z e-shopu</string>
+    <string name="shared_screenshot">Přidat ze snímku obrazovky</string>
+    <string name="shared_image_error">Obrázek nelze načíst. Vyberte PNG, JPEG nebo WebP do 20 MiB.</string>
+    <string name="shared_as_item">Přidat jako položku</string>
+    <string name="shared_as_list">Importovat jako seznam</string>
+    <string name="shared_image_title">Přidat ze sdíleného obrázku</string>
+    <string name="shared_recognize">Rozpoznat text výřezu</string>
+    <string name="shared_no_store">Bez obchodu</string>
+    <string name="shared_crop_hint">Tahem vyberte oblast, nebo použijte celý obrázek.</string>
 </resources>

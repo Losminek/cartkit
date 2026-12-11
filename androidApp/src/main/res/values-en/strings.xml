@@ -58,6 +58,13 @@
     <string name="photo_back">Back photo</string>
     <string name="photo_custom">Custom image</string>
     <string name="photo_item">Item photo</string>
+    <string name="customer_number_optional">Customer number (optional)</string>
+    <string name="customer_number">Customer number</string>
+    <string name="customer_number_invalid">Enter up to 64 characters on one line.</string>
+    <string name="card_copy">Copy</string>
+    <string name="copy_card_number">Copy card number</string>
+    <string name="copy_customer_number">Copy customer number</string>
+    <string name="number_copied">Copied</string>
     <string name="card_number">Card number</string>
     <string name="card_format">Barcode format</string>
     <string name="card_format_auto_hint">The format is detected from the card number or barcode value. If the code cannot be scanned at checkout, choose the format on the original card.</string>
@@ -92,7 +99,7 @@
     <string name="swatch_gold">Gold</string>
     <string name="swatch_gray">Gray</string>
     <string name="swatch_store">Store color</string>
-    <string name="web_logos">Store logos from the web</string>
+    <string name="web_logos">Store logos</string>
     <string name="backups">Backups</string>
     <string name="export_backup">Export backup</string>
     <string name="restore_backup">Restore backup</string>
@@ -175,7 +182,7 @@
     <string name="item_photo_desc">Photo of %1$s</string>
     <string name="item_photo_draft">Attached photo for the new item</string>
     <string name="item_photo_remove">Remove</string>
-    <string name="item_photo_close">Close photo</string>
+    <string name="item_photo_close">Close</string>
     <string name="item_no_unit">No unit</string>
     <string name="export_too_many_files">The backup contains too many photos.</string>
     <string name="export_photo_size">A photo is too large. Each file must fit within 10 MiB.</string>
@@ -248,7 +255,8 @@
     <string name="unit_dekagram">dag</string>
     <string name="open_list">Open list</string>
     <string name="open_card">Open card</string>
-    <string name="open_photo">Open photo</string>
+    <string name="photo_unavailable">Could not load the photo.</string>
+    <string name="open_photo">Enlarge photo</string>
     <string name="archived_checked">In cart</string>
     <string name="archived_unchecked">Still to buy</string>
     <string name="expanded">Expanded</string>
@@ -270,4 +278,20 @@
     <string name="format_maxicode">MaxiCode</string>
     <string name="format_rss_14">GS1 DataBar</string>
     <string name="format_rss_expanded">GS1 DataBar Expanded</string>
+    <string name="store_search">Search stores</string>
+    <string name="store_yours">Your stores</string>
+    <string name="store_add_custom">Add “%1$s” as a custom store</string>
+    <string name="fl_logo_count">Logos in this bundle: %1$d</string>
+    <string name="store_avatar">%1$s, %2$s</string>
+    <string name="category_grocery">Groceries</string>
+    <string name="category_wholesale">Wholesale</string>
+    <string name="category_drugstore">Health and beauty</string>
+    <string name="category_pharmacy">Pharmacies</string>
+    <string name="category_sport">Sports</string>
+    <string name="category_fashion">Clothing and shoes</string>
+    <string name="category_home">Home and DIY</string>
+    <string name="category_electronics">Electronics</string>
+    <string name="category_fuel">Fuel</string>
+    <string name="category_kids">Toys and children</string>
+    <string name="category_other">Other</string>
 </resources>

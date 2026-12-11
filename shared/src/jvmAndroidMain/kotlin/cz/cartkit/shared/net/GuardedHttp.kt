@@ -1,7 +1,9 @@
 package cz.cartkit.shared.net
 
+import java.net.InetAddress
+import java.net.UnknownHostException
 import cz.cartkit.shared.chain.LogoPolicy
-import cz.cartkit.shared.chain.PublicDns
+import cz.cartkit.shared.chain.publicAddress
 import cz.cartkit.shared.flyer.HttpResult
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -203,4 +205,10 @@ class GuardedHttp internal constructor(
             }
         }
     }
+}
+
+internal class PublicDns(private val delegate: Dns = Dns.SYSTEM) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> =
+        delegate.lookup(hostname).filter { publicAddress(it.address) }
+            .ifEmpty { throw UnknownHostException() }
 }

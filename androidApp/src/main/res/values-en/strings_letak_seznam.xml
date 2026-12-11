@@ -20,10 +20,10 @@
     <string name="fs_thumbnail">Flyer page crop</string>
     <string name="fs_manual">Enter the name or price manually.</string>
     <string name="fs_price">Price (CZK)</string>
-    <string name="fs_target">List · %1$s</string>
+    <string name="fs_target">%1$s · %2$s</string>
     <string name="fs_add">Add to list</string>
     <string name="fs_added">Added to %1$s</string>
-    <string name="fs_show">View</string>
+    <string name="fs_show">Open</string>
     <string name="fs_small">Select a larger area</string>
     <string name="fs_preparing">Preparing item…</string>
     <string name="fs_backlink">Open in flyer</string>
@@ -35,4 +35,14 @@
     <string name="fs_valid">%1$s · %2$s</string>
     <string name="fs_on_page">Show on page</string>
     <string name="fs_no_products">This flyer has no product offers. You can select an area of the page.</string>
+    <string name="fs_loading_hd">Loading a sharper crop…</string>
+    <string name="fs_shop_price">Online store price</string>
+    <string name="shared_screenshot">Add from screenshot</string>
+    <string name="shared_image_error">Could not read the image. Choose a PNG, JPEG or WebP up to 20 MiB.</string>
+    <string name="shared_as_item">Add as item</string>
+    <string name="shared_as_list">Import as list</string>
+    <string name="shared_image_title">Add from shared image</string>
+    <string name="shared_recognize">Recognize crop text</string>
+    <string name="shared_no_store">No store</string>
+    <string name="shared_crop_hint">Drag to select an area, or use the whole image.</string>
 </resources>

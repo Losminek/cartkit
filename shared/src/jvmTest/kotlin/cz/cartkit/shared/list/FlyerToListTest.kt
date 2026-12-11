@@ -24,7 +24,7 @@ class FlyerToListTest : ListDb() {
     }
 
     @Test fun defaultsAndNewLists() {
-        assertEquals(list, useCase.defaultList("lidl"))
+        assertNull(useCase.defaultList("lidl"))
         val free = useCase.add(null, draft, "Lípa", "Zboží")
         assertEquals("Lípa", repo.shoppingList(free.listId)?.name)
         assertEquals(ListKind.FREE, repo.shoppingList(free.listId)?.kind)
@@ -35,14 +35,31 @@ class FlyerToListTest : ListDb() {
         val fresh = repo.shoppingList(useCase.add(null, draft, "Lípa", "Zboží").listId)!!
         assertEquals(store.id, fresh.storeId)
         millis++
-        val latest = repo.createShoppingList("Poslední")
+        repo.createShoppingList("Poslední")
+        val other = repo.createStore("Jiný obchod", 43)
+        repo.createShoppingList("Cizí seznam", ListKind.STORE, storeId = other.id)
         assertEquals(fresh, useCase.defaultList("lidl"))
         repo.setArchived(fresh, true)
         assertEquals(older, useCase.defaultList("lidl"))
         repo.deleteShoppingList(older.id)
-        assertEquals(latest, useCase.defaultList("lidl"))
+        assertNull(useCase.defaultList("lidl"))
         repo.shoppingLists().filterNot { it.archived }.forEach { repo.setArchived(it, true) }
         assertNull(useCase.defaultList("lidl"))
+    }
+
+    @Test fun emptyStoreListKeepsItsBranchAcrossChangesAndBackup() {
+        val store = repo.createStore("U Lípy", 42).let { repo.editStore(it.id) { row -> row.copy(chainId = "kaufland") } }
+        repo.selectBranch("kaufland", "3300", "Sever")
+        val north = repo.createShoppingList("Víkend", ListKind.STORE, storeId = store.id)
+        repo.selectBranch("kaufland", "3301", "Jih")
+        millis++
+        val south = repo.createShoppingList("Zítra", ListKind.STORE, storeId = store.id)
+        assertEquals(south, useCase.defaultList("kaufland"))
+        repo.selectBranch("kaufland", "3300", "Sever")
+        assertEquals(north, useCase.defaultList("kaufland"))
+        assertEquals(repo.snapshot(), decodeSnapshot(repo.snapshot().encode()))
+        repo.setArchived(north, true)
+        assertEquals(south, useCase.defaultList("kaufland"))
     }
 
     @Test fun fieldsSurviveEditsUndoAndBackup() {

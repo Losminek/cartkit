@@ -105,7 +105,7 @@ class ReminderReceiverTest {
         val rule = oldRule()
         val snapshot = storage.repo.snapshot().copy(reminders = listOf(rule))
         val zip = storage.root.resolve("rules.zip")
-        NativeZipFormat(TransferPhotoCodec, Clock.System).export(snapshot, storage.root, storage.root, zip, "test", false)
+        NativeZipFormat(TransferPhotoCodec, Clock.System).export(snapshot, storage.root, storage.root, zip, "test")
         val backup = BackupViewModel(app)
         instrumentation.runOnMainSync { backup.read(Uri.fromFile(zip), false) }
         val preview = withTimeout(10_000) { backup.state.first { !it.busy } }

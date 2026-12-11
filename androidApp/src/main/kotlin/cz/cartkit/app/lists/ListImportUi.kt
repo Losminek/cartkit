@@ -66,6 +66,10 @@ internal fun ImportOverlay(page: ImportPage?, model: ListImportViewModel, lists:
         }
         is ImportPage.Notice -> AlertDialog(onDismissRequest = close, text = { Text(stringResource(page.message)) },
             confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.form_back)) } })
+        is ImportPage.TextChoice -> AlertDialog(onDismissRequest = close, text = { Text(page.text) },
+            confirmButton = { TextButton(onClick = { model.textChoice(true) }) { Text(stringResource(R.string.shared_as_item)) } },
+            dismissButton = { TextButton(onClick = { model.textChoice(false) }) { Text(stringResource(R.string.shared_as_list)) } })
+        is ImportPage.Item -> SharedItemPanel(page.form, model, close)
         ImportPage.Camera -> {
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                 if (uri != null) model.fromPicture(uri)

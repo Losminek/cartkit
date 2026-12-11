@@ -47,7 +47,7 @@ class FlyerSettingsTest {
                     .associate { it.name to it.readBytes() }
                 BundleBytes(Envelope(assets.resolve("manifest.json").readBytes(), byteArrayOf()), files)
             }
-            val manager = RecipeBundles(BundleVerifier(BcRecipeCrypto, 1, SUPPORTED_RECIPE_SCHEMA, emptyList()),
+            val manager = RecipeBundles(BundleVerifier(BcRecipeCrypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, emptyList()),
                 FileRecipeStorage(dir.toPath()), source)
             val active = assertIs<BundleResult.Ok<ActiveRecipes>>(manager.state()).value.content
             val url = recipeWebUrl(active, "lidl")

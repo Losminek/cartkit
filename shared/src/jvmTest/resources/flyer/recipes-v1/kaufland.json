@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "chain": "kaufland",
+  "params": {
+    "store": "3300"
+  },
+  "vars": [
+    "category",
+    "group",
+    "flyer",
+    "page"
+  ],
+  "list": [
+    {
+      "op": "get",
+      "url": "https://endpoints.leaflets.schwarz/v4/overview?client_locale=kaufland/cs-CZ&store_id={store|query}",
+      "format": "json"
+    },
+    {
+      "op": "each",
+      "path": "doc.categories",
+      "as": "category"
+    },
+    {
+      "op": "each",
+      "path": "category.subcategories",
+      "as": "group"
+    },
+    {
+      "op": "each",
+      "path": "group.flyers",
+      "as": "flyer"
+    },
+    {
+      "op": "emit",
+      "id": "{flyer.id}",
+      "name": "{flyer.name} – {group.name}",
+      "from": "{flyer.offerStartDate}",
+      "to": "{flyer.offerEndDate}",
+      "region": "{flyer.regions.0.code}",
+      "detail": "{flyer.flyerJson}"
+    }
+  ],
+  "pages": [
+    {
+      "op": "get",
+      "url": "{detail}",
+      "format": "json"
+    },
+    {
+      "op": "each",
+      "path": "doc.flyer.pages",
+      "as": "page"
+    },
+    {
+      "op": "emit",
+      "number": "{page.number}",
+      "images": {
+        "1200": "{page.image}",
+        "2400": "{page.zoom}"
+      },
+      "text": "{page.keyWords}"
+    }
+  ],
+  "items": []
+}

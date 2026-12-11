@@ -68,7 +68,7 @@ class ListBackupLimitsTest : ListDb() {
 
     private fun exportFails(reason: ExportIssue, snapshot: DataSnapshot) {
         val output = dir.resolve("archive.zip")
-        val failure = assertFailsWith<ExportFailure> { format.export(snapshot, root, work, output, "test", false) }
+        val failure = assertFailsWith<ExportFailure> { format.export(snapshot, root, work, output, "test") }
         assertEquals(reason, failure.reason)
         assertTrue(work.listFiles()!!.isEmpty())
         assertFalse(output.exists())
@@ -90,7 +90,7 @@ class ListBackupLimitsTest : ListDb() {
         TestImages.image(PhotoFiles(root).thumbnail(file), "jpg")
         val output = dir.resolve("archive.zip")
         val data = repo.snapshot().copy(cards = listOf(card.copy(frontPhotoPath = path)))
-        assertEquals(1, format.export(data, root, work, output, "test", false))
+        assertEquals(1, format.export(data, root, work, output, "test"))
         val restored = format.read(output, work)
         assertEquals(card, restored.snapshot.cards.single())
         assertTrue(restored.files.isEmpty())
@@ -122,7 +122,7 @@ class ListBackupLimitsTest : ListDb() {
     private fun assertOneOmission(items: List<ListItem>) {
         val zip = dir.resolve("archive.zip")
         val snapshot = repo.snapshot().copy(items = items)
-        assertEquals(1, format.export(snapshot, root, work, zip, "test", false))
+        assertEquals(1, format.export(snapshot, root, work, zip, "test"))
         val read = format.read(zip, work)
         assertEquals(snapshot.copy(items = items.dropLast(1) + items.last().withPhoto(null)), read.snapshot)
         assertEquals(2 * (items.size - 1), read.files.size)

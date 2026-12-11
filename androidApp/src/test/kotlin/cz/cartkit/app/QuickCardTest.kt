@@ -12,7 +12,7 @@ internal fun testCard(index: Int, used: Long? = null, favorite: Boolean = false,
     return Card(id = id, createdAt = 1, updatedAt = 1, deletedAt = null, rev = 1, storeId = id,
         number = "001", barcodeFormat = "CODE_128", barcodeValue = "001", note = null,
         frontPhotoPath = null, backPhotoPath = null, lastUsedAt = used, validUntil = null,
-        favorite = favorite, position = position, barcodeEncoding = null, tileStyle = "AUTO", customImagePath = null)
+        favorite = favorite, position = position, barcodeEncoding = null, tileStyle = "AUTO", customImagePath = null, customerNumber = null)
 }
 
 class QuickCardTest {

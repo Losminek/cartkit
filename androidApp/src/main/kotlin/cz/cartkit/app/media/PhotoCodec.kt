@@ -11,9 +11,6 @@ import kotlin.math.roundToInt
 const val MAX_IMAGE_PIXELS = 40_000_000L
 const val PHOTO_EDGE = 1600
 const val THUMB_EDGE = 512
-private const val MAX_LOGO_INPUT_EDGE = 4096
-private const val MAX_LOGO_PIXELS = 16_000_000L
-
 enum class PhotoProfile(val edge: Int, val quality: Int, val thumbEdge: Int, val thumbBytes: Long) {
     CARD(PHOTO_EDGE, 90, THUMB_EDGE, Long.MAX_VALUE),
     ITEM(1600, 80, 256, 50_000),
@@ -24,8 +21,8 @@ object PhotoCodec {
     fun read(source: ImageDecoder.Source, edge: Int): Bitmap =
         decode(source, edge, Int.MAX_VALUE, MAX_IMAGE_PIXELS)
 
-    internal fun readLogo(source: ImageDecoder.Source): Bitmap =
-        decode(source, THUMB_EDGE, MAX_LOGO_INPUT_EDGE, MAX_LOGO_PIXELS)
+    internal fun readLogo(source: ImageDecoder.Source, edge: Int): Bitmap =
+        decode(source, edge, 1024, 1024L * 1024)
 
     private fun decode(source: ImageDecoder.Source, edge: Int, maxInputEdge: Int, maxPixels: Long): Bitmap =
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

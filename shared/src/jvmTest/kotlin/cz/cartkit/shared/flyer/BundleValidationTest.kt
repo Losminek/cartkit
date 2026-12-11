@@ -82,15 +82,15 @@ class BundleValidationTest {
         val good = bundle(h.a, 6)
         fun with(vararg fields: Pair<String, JsonElement>) =
             bundle(h.a, 9) { JsonObject(it + fields) }
-        h.reject(with("schemaVersion" to JsonPrimitive(2)), BundleError.NEWER_APP)
-        h.reject(with("minAppVersionCode" to JsonPrimitive(2)), BundleError.NEWER_APP)
+        h.reject(with("schemaVersion" to JsonPrimitive(SUPPORTED_RECIPE_SCHEMA + 1)), BundleError.NEWER_APP)
+        h.reject(with("minAppVersionCode" to JsonPrimitive(SCHEMA_2_MIN_APP + 1)), BundleError.NEWER_APP)
         for (candidate in listOf(
             with("format" to JsonPrimitive(2)),
             with("format" to JsonPrimitive("1")),
             with("issuedAt" to JsonPrimitive("2026-02-31T12:00:00Z")),
             with("issuedAt" to JsonPrimitive("2026-12-04T12:00:00+00:00")),
             with("new" to JsonPrimitive(1)),
-            with("minAppVersionCode" to JsonPrimitive(2)).changed(h.a) { it.replaceFirst("\"path\":", "\"extra\":0,\"path\":") },
+            with("minAppVersionCode" to JsonPrimitive(SCHEMA_2_MIN_APP + 1)).changed(h.a) { it.replaceFirst("\"path\":", "\"extra\":0,\"path\":") },
             good.changed(h.a) { it.replace("\"format\":1,", "") },
             good.changed(h.a) { it.replace("\"format\":1", "\"f\\u006frmat\":5,\"format\":1") },
             good.changed(h.a) { it.replace("\"size\":", "\"size\":0,\"size\":") },
@@ -120,36 +120,49 @@ class BundleValidationTest {
         for ((path, value) in bad) h.reject(bundle(h.a, 3, files + (path to value.encodeToByteArray())), BundleError.VALIDATION)
     }
 
-    @Test fun chainsAreExactAndLinksStayOnAllowedHosts() {
+    @Test fun currentCatalogRejectsInvalidChainsLinksAndLegacyFields() {
         val h = BundleHarness()
         val files = apkBytes().files
         val rows = Json.parseToJsonElement(files.getValue("chains.json").decodeToString()).jsonArray
         val first = rows.first().jsonObject
         fun edited(key: String, value: String) = listOf(JsonObject(first + (key to JsonPrimitive(value)))) + rows.drop(1)
-        val pennyCdn = rows.map { row ->
-            val obj = row.jsonObject
-            if (obj["chainId"]?.jsonPrimitive?.content == "penny")
-                JsonObject(obj + ("logoUrl" to JsonPrimitive("https://assets-eu-01.kc-usercontent.com/x/favicon.png")))
-            else obj
-        }
-        for (bad in listOf(pennyCdn, rows.drop(1), rows + first, edited("chainId", "unknown"),
-            edited("webUrl", "https://www.globus.cz/x"), edited("logoUrl", "https://www.dm.cz/apple-touch-icon.png"),
-            edited("logoUrl", "https://outside.invalid/x"))) {
+        for (bad in listOf(rows.drop(1), rows + first, edited("chainId", "unknown"),
+            edited("webUrl", "https://www.globus.cz/x"), edited("logoUrl", "https://www.lidl.cz/logo.png"))) {
             h.reject(bundle(h.a, 3, files + ("chains.json" to JsonArray(bad).toString().encodeToByteArray())), BundleError.VALIDATION)
         }
     }
 
-    @Test fun billaLogoMustStayInItsCdnDirectory() {
+    @Test fun signedLegacyCatalogRequiresOriginalChainsAndChainSpecificLogoUrls() {
         val h = BundleHarness()
-        val files = apkBytes().files
-        val catalog = files.getValue("chains.json").decodeToString()
-        val logo = requireNotNull(h.manager.state().ok().content.chain("billa")?.logoUrl)
-        val origin = "https://" + logoHosts("billa").single()
-        val directory = logo.removePrefix(origin).split('/')[1]
-        for (path in listOf("/other/x", "/${directory}-other/x", "/$directory/../other/x", "/$directory/%2e%2e/other/x",
-            "/other/x?next=/$directory/x")) {
-            val edited = catalog.replace(logo, origin + path).encodeToByteArray()
-            h.reject(bundle(h.a, 3, files + ("chains.json" to edited)), BundleError.VALIDATION)
+        val files = legacyApk().files
+        val rows = Json.parseToJsonElement(files.getValue("chains.json").decodeToString()).jsonArray.map { it.jsonObject }
+        fun signed(sequence: Long, catalog: List<JsonObject>) =
+            bundle(h.a, sequence, files + ("chains.json" to JsonArray(catalog).toString().encodeToByteArray())) {
+                JsonObject((it - "minAppVersionCode") + ("schemaVersion" to JsonPrimitive(1)))
+            }
+        fun reject(catalog: List<JsonObject>) = h.reject(signed(4, catalog), BundleError.VALIDATION)
+        fun logo(id: String, url: String) = rows.map { row ->
+            if (row["chainId"] == JsonPrimitive(id)) JsonObject(row + ("logoUrl" to JsonPrimitive(url))) else row
+        }
+
+        assertEquals(10, rows.size)
+        h.manager.activate(signed(3, rows)).ok()
+        // dm has no recipe or store file, so dropping it tests only the required catalog membership.
+        val withoutDm = rows.filterNot { it["chainId"] == JsonPrimitive("dm") }
+        val obi = buildJsonObject { put("chainId", "obi"); put("webUrl", "https://www.obi.cz/") }
+        reject(withoutDm)
+        reject(rows + obi)
+        reject(withoutDm + obi)
+
+        val billaUrl = rows.single { it["chainId"] == JsonPrimitive("billa") }.getValue("logoUrl").jsonPrimitive.content
+        reject(logo("penny", billaUrl))
+        reject(logo("lidl", "https://www.dm.cz/apple-touch-icon.png"))
+        reject(logo("lidl", "https://outside.invalid/x"))
+        val origin = billaUrl.substring(0, billaUrl.indexOf('/', "https://".length))
+        val directory = billaUrl.removePrefix("$origin/").substringBefore('/')
+        for (path in listOf("/other/x", "/${directory}-other/x", "/$directory/../other/x",
+            "/$directory/%2e%2e/other/x", "/other/x?next=/$directory/x")) {
+            reject(logo("billa", origin + path))
         }
     }
 
@@ -181,7 +194,7 @@ class BundleValidationTest {
                 return BcRecipeCrypto.sha256(bytes)
             }
         }
-        val verifier = BundleVerifier(counting, 1, 1, listOf(h.a.pub))
+        val verifier = BundleVerifier(counting, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(h.a.pub))
         val env = bundle(h.a, 3).envelope
         for (bad in listOf(env.copy(manifest = ByteArray(MANIFEST_BYTES + 1)), env.copy(signature = ByteArray(63)))) {
             checked { verifier.header(bad) }.refused(BundleError.LIMIT)
@@ -193,7 +206,7 @@ class BundleValidationTest {
             val header = verifier.header(bundle(h.a, 3, files).envelope)
             checked { header.files() }.refused(BundleError.LIMIT)
             hashes.clear()
-            checked { verifier.contents(valid, files) }.refused(BundleError.LIMIT)
+            checked { verifier.contents(valid, files, SUPPORTED_RECIPE_SCHEMA) }.refused(BundleError.LIMIT)
             assertTrue(hashes.isEmpty())
             h.reject(bundle(h.a, 3, files), BundleError.LIMIT)
         }
@@ -216,7 +229,7 @@ class BundleValidationTest {
             return reads
         }
         val floor = h.manager.state().ok().accepted
-        val verifier = BundleVerifier(BcRecipeCrypto, 1, 1, listOf(h.a.pub))
+        val verifier = BundleVerifier(BcRecipeCrypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(h.a.pub))
         assertEquals(ManifestPlan.Current, verifier.inspect(five.envelope, 1, floor, floor).ok())
         val needed = assertIs<ManifestPlan.NeedFiles>(verifier.inspect(bundle(h.a, 6).envelope, 1, floor, floor).ok())
         assertEquals(five.files.keys, needed.files.map { it.path }.toSet())
@@ -227,15 +240,15 @@ class BundleValidationTest {
         assertEquals(0, trySource(five.changed(h.a) { "$it " }, BundleError.EQUIVOCATION))
         assertContains(h.manager.state().ok().diagnostics, BundleError.EQUIVOCATION)
         assertEquals(0, trySource(bundle(TestSigner(), 9), BundleError.SIGNATURE))
-        assertEquals(0, trySource(bundle(h.a, 9) { JsonObject(it + ("minAppVersionCode" to JsonPrimitive(2))) }, BundleError.NEWER_APP))
-        assertEquals(11, trySource(bundle(h.a, 6), null))
-        val next = bundle(h.a, 7)
+        assertEquals(0, trySource(bundle(h.a, 9) { JsonObject(it + ("minAppVersionCode" to JsonPrimitive(SCHEMA_2_MIN_APP + 1))) }, BundleError.NEWER_APP))
+        assertEquals(0, trySource(bundle(h.a, 6), null))
+        val next = bundle(h.a, 7, five.files + ("lidl.json" to five.files.getValue("lidl.json") + 32.toByte()))
         var reads = 0
         val job = async {
             h.manager.update(object : RecipeUpdateSource {
                 override suspend fun envelope() = next.envelope
                 override suspend fun file(path: String, expectedSize: Int): ByteArray {
-                    if (++reads == next.files.size) currentCoroutineContext().cancel()
+                    if (++reads == 1) currentCoroutineContext().cancel()
                     return next.files.getValue(path)
                 }
             })

@@ -39,7 +39,8 @@ CREATE TABLE card (
     position INTEGER NOT NULL DEFAULT 0,
     barcodeEncoding TEXT,
     tileStyle TEXT NOT NULL DEFAULT 'AUTO',
-    customImagePath TEXT
+    customImagePath TEXT,
+    customerNumber TEXT
 );
 
 CREATE TABLE logoCache (
@@ -60,7 +61,8 @@ CREATE TABLE shoppingList (
     kind TEXT AS ListKind NOT NULL,
     storeId TEXT AS Uuid REFERENCES store(id),
     date TEXT,
-    archived INTEGER AS Boolean NOT NULL
+    archived INTEGER AS Boolean NOT NULL,
+    branchId TEXT
 );
 
 CREATE TABLE listItem (
@@ -205,6 +207,7 @@ UPDATE card SET
     barcodeEncoding = :barcodeEncoding,
     tileStyle = :tileStyle,
     customImagePath = :customImagePath,
+    customerNumber = :customerNumber,
     updatedAt = :updatedAt, rev = rev + 1
 WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
 
@@ -213,7 +216,7 @@ UPDATE card SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
 WHERE id = :id AND deletedAt IS NULL;
 
 scrubCard:
-UPDATE card SET createdAt = 0, number = '', barcodeFormat = 'NONE', barcodeValue = '', note = NULL,
+UPDATE card SET createdAt = 0, number = '', customerNumber = NULL, barcodeFormat = 'NONE', barcodeValue = '', note = NULL,
     frontPhotoPath = NULL, backPhotoPath = NULL, customImagePath = NULL, lastUsedAt = NULL,
     validUntil = NULL, favorite = 0, position = 0, barcodeEncoding = NULL, tileStyle = 'AUTO'
 WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
@@ -237,6 +240,7 @@ UPDATE shoppingList SET
     storeId = :storeId,
     date = :date,
     archived = :archived,
+    branchId = :branchId,
     updatedAt = :updatedAt, rev = rev + 1
 WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
 
@@ -245,7 +249,7 @@ UPDATE shoppingList SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
 WHERE id = :id AND deletedAt IS NULL;
 
 scrubShoppingList:
-UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL, date = NULL, archived = 0
+UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL, date = NULL, archived = 0, branchId = NULL
 WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
 
 insertListItem:
@@ -309,6 +313,9 @@ deleteListContents:
 UPDATE listItem SET deletedAt = :deletedAt,
     updatedAt = CASE WHEN updatedAt >= :stamp THEN updatedAt + 1 ELSE :stamp END, rev = rev + 1
 WHERE listId = :listId AND deletedAt IS NULL;
+
+listsWithBranchItems:
+SELECT DISTINCT listId FROM listItem WHERE deletedAt IS NULL AND flyerChainId = ? AND flyerBranchId = ?;
 
 itemsForList:
 SELECT * FROM listItem WHERE listId = ? AND deletedAt IS NULL ORDER BY checked, position, id;
@@ -535,7 +542,7 @@ removeFlyer:
 DELETE FROM flyerCache WHERE chainId = ? AND branchId = ? AND sourceId = ?;
 
 storedImages:
-SELECT chainId, branchId, sourceId, imagePath, viewedAt FROM flyerPageCache WHERE imagePath IS NOT NULL;
+SELECT chainId, branchId, sourceId, imagePath, images, viewedAt FROM flyerPageCache WHERE imagePath IS NOT NULL;
 
 cachedPage:
 SELECT * FROM flyerPageCache WHERE chainId = ? AND branchId = ? AND sourceId = ? AND pageNumber = ?;

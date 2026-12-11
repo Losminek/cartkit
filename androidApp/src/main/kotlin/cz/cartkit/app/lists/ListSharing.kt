@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import cz.cartkit.app.BuildConfig
 import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
@@ -19,6 +20,7 @@ import cz.cartkit.shared.card.PhotoFiles
 import cz.cartkit.shared.card.PhotoGroup
 import cz.cartkit.shared.list.ShareLimits
 import cz.cartkit.shared.list.TextExport
+import cz.cartkit.shared.list.cleanValue
 import cz.cartkit.shared.list.detailOrder
 import cz.cartkit.shared.list.exportText
 import cz.cartkit.shared.model.ListItem
@@ -26,7 +28,9 @@ import java.io.File
 import kotlin.uuid.Uuid
 
 internal sealed interface IncomingList {
-    data class Text(val value: String) : IncomingList
+    data class Image(val uri: Uri) : IncomingList
+    data object InvalidImage : IncomingList
+    data class Text(val value: String, val offerItem: Boolean = false) : IncomingList
     data class Open(val id: Uuid?, val quickAdd: Boolean = false) : IncomingList
     data object TooLong : IncomingList
     data object None : IncomingList
@@ -54,12 +58,28 @@ internal fun activityInput(action: String?, mime: String?, hasStream: () -> Bool
         val id = cz.cartkit.app.lists.widget.canonicalId(extra("listId"))
         IncomingList.Open(id, id != null && (extra("quickAdd") as? Boolean) == true)
     } catch (_: RuntimeException) { IncomingList.None }
-    return incomingList(action, mime, hasStream) { extra(Intent.EXTRA_TEXT) }
+    if (action == Intent.ACTION_SEND && mime?.startsWith("image/") == true) return try {
+        val uri = extra(Intent.EXTRA_STREAM) as? Uri
+        if (uri != null && uri.isExternalImage(BuildConfig.APPLICATION_ID)) IncomingList.Image(uri) else IncomingList.InvalidImage
+    } catch (_: RuntimeException) { IncomingList.InvalidImage }
+    val input = incomingList(action, mime, hasStream) { extra(Intent.EXTRA_TEXT) }
+    if (input !is IncomingList.Text || input.value.any { it in "\r\n\u0085\u2028\u2029" }) return input
+    val cleaned = cleanValue(input.value)
+    return if (cleaned.length in 1..120) IncomingList.Text(cleaned, offerItem = true) else input
+}
+
+internal fun Uri.isExternalImage(packageName: String): Boolean {
+    // Android also accepts a user-qualified authority, for example 0@provider.
+    val provider = authority?.substringAfterLast('@')
+    return scheme == "content" && !provider.isNullOrBlank() && provider != "$packageName.share"
 }
 
 @Suppress("DEPRECATION")
-internal fun incomingList(intent: Intent) = activityInput(intent.action, intent.type,
-    { intent.hasExtra(Intent.EXTRA_STREAM) }, { intent.extras?.get(it) })
+internal fun incomingList(intent: Intent): IncomingList = try {
+    if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true &&
+        (intent.clipData?.itemCount ?: 0) > 1) IncomingList.InvalidImage
+    else activityInput(intent.action, intent.type, { intent.hasExtra(Intent.EXTRA_STREAM) }, { intent.extras?.get(it) })
+} catch (_: RuntimeException) { IncomingList.None }
 
 internal data class SharedPhoto(val owner: Uuid, val path: String, val hash: String)
 internal data class SharePlan(val text: String, val photos: List<SharedPhoto>) {

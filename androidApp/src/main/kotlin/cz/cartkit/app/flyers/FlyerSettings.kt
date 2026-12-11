@@ -63,7 +63,7 @@ internal fun FlyerSettings(openSelection: (String) -> Unit, initiallyExpanded: B
         if (state.recipes != null) {
             Text(stringResource(R.string.fl_web_only), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
-            for (row in state.chains.filter { !it.hasRecipe }) key(row.id) {
+            for (row in state.chains.filter { !it.hasRecipe && state.recipes?.content?.chain(it.id)?.webUrl != null }) key(row.id) {
                 WebChain(model, row, state.recipes?.release?.sequence, header = true, logos = false)
             }
             val label = stringResource(R.string.fl_kupi_setting)
@@ -83,6 +83,7 @@ internal fun FlyerSettings(openSelection: (String) -> Unit, initiallyExpanded: B
             val source = stringResource(if (active.origin == RecipeOrigin.APK) R.string.fl_apk else R.string.fl_downloaded)
             Text(stringResource(R.string.fl_release, source, active.release.sequence,
                 localTime(Instant.parse(active.release.issuedAt).toEpochMilli())))
+            Text(stringResource(R.string.fl_logo_count, active.content.logoCount))
             if (active.stale) Text(stringResource(R.string.fl_old))
             for (note in active.diagnostics) Text(stringResource(R.string.fl_code, note.name))
         }

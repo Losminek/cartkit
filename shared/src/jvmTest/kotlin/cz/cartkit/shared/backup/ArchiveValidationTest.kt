@@ -60,7 +60,7 @@ class ArchiveValidationTest {
     private fun own(data: String = snapshot.encode(), extra: Map<String, File> = emptyMap(),
         change: (JsonObject) -> JsonObject = { it }): File {
         val seed = stage.resolve("seed.zip")
-        format.export(snapshot, live, stage, seed, "test", true)
+        format.export(snapshot, live, stage, seed, "test")
         val entries = unpack(seed, stage) { true }.toMutableMap()
         entries.getValue("data.json").writeText(data)
         entries.putAll(extra)
@@ -82,7 +82,7 @@ class ArchiveValidationTest {
         val incoming = format.read(own(legacy.encode()), stage).snapshot
         repo.restore(repo.preview(incoming, true), "legacy", true) { }
         val output = dir.resolve("export.zip")
-        format.export(repo.snapshot(), live, stage, output, "test", false)
+        format.export(repo.snapshot(), live, stage, output, "test")
         assertEquals(legacy, format.read(output, stage).snapshot)
     }
 
@@ -216,14 +216,11 @@ class ArchiveValidationTest {
             }
         }
     }
-    @Test fun rejectInvalidRasterAndUnexpectedFiles() {
+    @Test fun ignoresLegacyLogoAndRejectsUnexpectedFiles() {
         val key = "files/" + logoKey(knownChains.first())
         val image = stage.resolve("test.png")
-        image.writeText("<html/>")
-        rejected(ImportIssue.IMAGE) { format.read(own(extra = mapOf(key to image)), stage) }
-        javax.imageio.ImageIO.write(java.awt.image.BufferedImage(513, 10, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", image)
-        rejected(ImportIssue.IMAGE) { format.read(own(extra = mapOf(key to image)), stage) }
         TestImages.image(image)
+        assertTrue(format.read(own(extra = mapOf(key to image)), stage).files.isEmpty())
         val unknown = "files/cards/" + Uuid.random() + "/front-" + Uuid.random() + ".jpg"
         rejected(ImportIssue.PATH) { format.read(own(extra = mapOf(unknown to image)), stage) }
     }

@@ -55,6 +55,7 @@
     {
       "op": "emit",
       "number": "{page.number}",
+      "cropVariant": "2400",
       "images": {
         "1200": "{page.image}",
         "2400": "{page.zoom}"

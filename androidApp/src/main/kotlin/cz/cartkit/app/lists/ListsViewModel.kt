@@ -32,6 +32,11 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 internal data class StoreOption(val name: String, val color: Long, val id: Uuid?, val chain: String?)
+internal fun storeOptions(stores: List<Store>) =
+    stores.map { StoreOption(it.name, it.colorArgb, it.id, it.chainId) } +
+        cz.cartkit.shared.chain.ChainCatalog.entries.filter { chain -> stores.none { it.chainId == chain.id } }
+            .map { StoreOption(it.name, it.color, null, it.id) }
+
 internal data class DraftPhoto(val files: PreparedPhoto, val source: PhotoSource)
 internal data class ItemDraft(val text: String = "", val category: String? = null, val photo: DraftPhoto? = null)
 
@@ -145,6 +150,8 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
 
     private fun navigate(id: Uuid?, dialog: ListDialog? = null) {
         state.value.draft.photo?.files?.discard()
+        if (id != null && repo.shoppingList(id)?.let { !it.archived && it.deletedAt == null } == true)
+            rememberUsedList(app, id)
         val rows = id?.let { repo.itemsForList(it) }.orEmpty()
         val history = if (id == null) emptyList() else repo.itemHistory()
         mutable.update { it.copy(selected = id, items = rows, history = history, dialog = dialog, draft = ItemDraft(), undo = null, message = null, focusEntry = false) }

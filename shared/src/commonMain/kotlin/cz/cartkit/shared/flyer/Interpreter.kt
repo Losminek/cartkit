@@ -1,5 +1,6 @@
 package cz.cartkit.shared.flyer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -71,13 +72,24 @@ class Interpreter(
         val pages = mutableListOf<PageRef>()
         data class Layer(val index: Int, val url: String, val width: Int, val height: Int)
         val layers = mutableListOf<Layer>()
+        // Some recipes read the very same document for pages and positioned products.
+        // Reuse its parsed JSON once, with a transport that cannot issue further requests.
+        val pageSteps = recipe.programs.getValue("pages")
+        val itemSteps = recipe.programs.getValue("items")
+        val inlineItems = chainId in PRODUCT_CHAINS && itemSteps.isNotEmpty() &&
+            itemSteps.first() == pageSteps.firstOrNull() && itemSteps.first()["op"].string() == "get" &&
+            pageSteps.drop(1).all { it["op"].string() in setOf("each", "emit") } &&
+            itemSteps.drop(1).none { it["op"].string() in setOf("get", "paginate") }
+        var document: JsonElement? = null
         val requests = execute("pages", meta) { step, env, account ->
             val out = Output(step, env, urls)
+            if (inlineItems && document == null) document = env["doc"]
             limit(pages.size < MAX_PAGES, "Příliš mnoho stránek")
             val origin = globals["imageOrigin"].scalar()
             val images = imageUrls(step, env, urls, origin)
             val overlay = pageOverlay(step, env, urls, origin)
-            val page = PageRef(out.page("number") ?: reject("Chybí číslo stránky"), images, out.value("text"), overlay)
+            val page = PageRef(out.page("number") ?: reject("Chybí číslo stránky"), images, out.value("text"), overlay,
+                cropVariant = step["cropVariant"]?.string())
             checkRecipe(numbers.add(page.number), "Duplicitní číslo stránky")
             account()
             val spec = step["searchLayer"]?.obj()
@@ -121,7 +133,23 @@ class Interpreter(
             reader?.partial?.invoke(pages.toList())
             throw it
         }
-        pages.toList()
+        val attached = document?.let { inlineProducts(meta, it) }.orEmpty()
+        if (attached.isEmpty()) pages.toList() else pages.map { it.copy(cropItems = attached[it.number].orEmpty()) }
+    }
+
+    internal suspend fun inlineProducts(meta: FlyerMeta, doc: JsonElement): Map<Int?, List<FlyerItem>> {
+        val rows = ItemRows()
+        return try {
+            execute("items", meta, document = doc, onBadRow = { rows.invalid++ }) { step, env, account ->
+                rows.append { item(step, env).also { account() } }
+            }
+            packItems(checkedRows(rows, null).filter { it.page != null && (it.area != null || it.point != null) })
+                .actions.items.groupBy { it.page }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap() // Optional suggestions cannot make a readable page fail.
+        }
     }
 
     override suspend fun items(meta: FlyerMeta): List<FlyerItem> = items(meta, null)
@@ -190,12 +218,17 @@ class Interpreter(
 
     private suspend fun execute(
         phase: String, meta: FlyerMeta? = null, sample: ItemSample? = null, onBadRow: (() -> Unit)? = null,
-        stopBatch: () -> Boolean = { false }, emit: suspend Requests.(JsonObject, Env, () -> Unit) -> Unit
+        stopBatch: () -> Boolean = { false }, document: JsonElement? = null, emit: suspend Requests.(JsonObject, Env, () -> Unit) -> Unit
     ): Requests {
         val cap = if (phase == "list") recipe.listRequests else PHASE_REQUESTS
-        val input = if (chainId == "penny" && phase == "pages") PennyLayerPort(port) else port
+        val input = when {
+            document != null -> HttpPort { _, _, _ -> reject("Položky výřezu vyžadují další dokument") }
+            chainId == "penny" && phase == "pages" -> PennyLayerPort(port)
+            else -> port
+        }
         val requests = Requests(input, urls, refresh, cap)
         val env = globals.toMutableMap()
+        if (document != null) env["doc"] = document
         if (meta != null) {
             env["id"] = JsonPrimitive(meta.id)
             env["detail"] = JsonPrimitive(meta.detail)
@@ -205,7 +238,7 @@ class Interpreter(
         try {
             Run(recipe.programs.getValue(phase), requests, urls, phase == "items", crypto, today,
                 sample, onBadRow, stopBatch, distinctPublications = phase == "list" && recipe.platform != null,
-                emit = emit).step(0, env)
+                emit = emit).step(if (document == null) 0 else 1, env)
             return requests
         } catch (e: RecipeError) {
             if (!refresh.contacted || e.contacted) throw e

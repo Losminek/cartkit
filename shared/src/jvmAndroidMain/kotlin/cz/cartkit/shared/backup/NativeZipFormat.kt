@@ -105,7 +105,7 @@ private val fileKey = Regex("""files/(?:cards|items)/[a-f0-9-]{36}/(?:front|back
 private val logoKeys = knownChains.map { "files/" + logoKey(it) }.toSet()
 
 class NativeZipFormat(private val images: TransferImages, private val clock: Clock) : BackupFormat<File, ImportedData> {
-    override fun export(snapshot: DataSnapshot, root: File, scratch: File, output: File, appVersion: String, logos: Boolean): Int {
+    override fun export(snapshot: DataSnapshot, root: File, scratch: File, output: File, appVersion: String): Int {
         if (!snapshot.countsFit()) throw ExportFailure(ExportIssue.ENTITY_COUNT)
         val now = clock.now().toEpochMilliseconds()
         snapshot.validate(now)
@@ -155,13 +155,6 @@ class NativeZipFormat(private val images: TransferImages, private val clock: Clo
                         item else item.withPhoto(null)
                 },
             )
-            if (logos) for (chain in knownChains) {
-                val key = logoKey(chain)
-                val source = root.resolve(key)
-                if (!source.isFile) continue
-                val staged = work.resolve(key)
-                if (stageImage(source, staged, key)) include("files/$key", staged) else omitted++
-            }
             val data = work.resolve("data.json")
             var bytes = 0
             data.outputStream().buffered().use { out ->
@@ -204,12 +197,7 @@ class NativeZipFormat(private val images: TransferImages, private val clock: Clo
     }
 
     private fun inspectImage(file: File, key: String) {
-        val logo = key.startsWith("logos/")
-        val type = imageType(file)
-        val edge = if (logo || key.endsWith("-thumb.jpg")) 512 else 1600
-        verify(type != null && (!logo || file.length() <= LogoPolicy.MAX_BYTES), ImportIssue.IMAGE)
-        if (!logo || type == RasterType.JPEG) images.inspectNativeJpeg(file, edge)
-        else images.inspect(file, edge)
+        images.inspectNativeJpeg(file, if (key.endsWith("-thumb.jpg")) 512 else 1600)
     }
 
     override fun read(input: File, scratch: File, local: DataSnapshot): ImportedData = readInput {
@@ -225,13 +213,12 @@ class NativeZipFormat(private val images: TransferImages, private val clock: Clo
         verify(manifest.counts == snapshot.counts())
         val allowed = photoKeys(snapshot, scratch)
         val files = mutableMapOf<String, File>()
-        for (key in allowed + knownChains.map(::logoKey)) {
-            val file = payload["files/$key"]
-            if (file == null) { verify(key !in allowed); continue }
+        for (key in allowed) {
+            val file = payload["files/$key"] ?: throw ImportFailure(ImportIssue.FORMAT)
             inspectImage(file, key)
             files[key] = file
         }
-        verify(files.size + 1 == payload.size, ImportIssue.PATH)
+        verify(files.size + 1 + payload.keys.count { it in logoKeys } == payload.size, ImportIssue.PATH)
         for (item in snapshot.items.filter { it.deletedAt == null }) item.photoPath?.let {
             verify(files.getValue(it).sha256() == item.photoSha256, ImportIssue.HASH)
         }

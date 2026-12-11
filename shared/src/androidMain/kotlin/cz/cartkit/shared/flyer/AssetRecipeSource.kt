@@ -10,7 +10,7 @@ class AssetRecipeSource(private val assets: AssetManager) : BundledRecipeSource 
         need(names.size <= BUNDLE_FILES, BundleError.LIMIT)
         var total = 0
         val files = names.associateWith { name ->
-            checkPath(name)
+            checkPath(name, schema = 1)
             assets.open("$dir/$name").bounded(minOf(RECIPE_BYTES, BUNDLE_BYTES - total)).also { total += it.size }
         }
         return BundleBytes(Envelope(manifest, byteArrayOf()), files)

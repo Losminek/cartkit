@@ -267,7 +267,15 @@ internal class FlyersViewModel(
 
     fun activeLists() = env.repo.shoppingLists().filterNot { it.archived }
 
-    fun listTargets(chain: String) = activeLists() to FlyerToList(env.repo).defaultList(chain)?.id
+    fun listTargets(chain: String): OfferTargets {
+        val stores = env.repo.stores()
+        val cards = env.repo.cards().map { it.storeId }.toSet()
+        val matching = stores.filter { it.chainId == chain }
+        val storeIds = matching.map { it.id }.toSet()
+        val name = matching.firstOrNull { it.id in cards }?.name ?: ChainCatalog.entries.first { it.id == chain }.name
+        return OfferTargets(activeLists().sortedByDescending { it.storeId in storeIds }, FlyerToList(env.repo).defaultList(chain)?.id,
+            name, stores.associate { it.id to it.name })
+    }
 
     fun save(app: Application, target: Uuid?, draft: FlyerListDraft,
              chainName: String, fallback: String, prepared: PreparedPhoto?, generation: Long) =
@@ -277,11 +285,10 @@ internal class FlyersViewModel(
                 // The editor owns the scratch pair until success or dismissal, including retries.
                 ItemPhotos(CardStorage.mediaRoot(app)).flyerCrop(files.image, files.thumb) {}
             }
-            val listName = if (target != null) env.repo.shoppingLists().first { it.id == target }.name
-                else env.repo.stores().firstOrNull { it.chainId == draft.key.chain }?.name ?: chainName
             val row = FlyerToList(env.repo).add(target, draft, chainName, fallback, photo)
             CardStorage.changed()
-            row.listId to listName
+            cz.cartkit.app.lists.rememberUsedList(app, row.listId)
+            row.listId to requireNotNull(env.repo.shoppingList(row.listId)).name
         }
 
     suspend fun view(key: FlyerKey, cachedOnly: Boolean = false, block: suspend FlyerRefresher.Viewer.(FlyerResult<List<PageRef>>) -> Unit) =

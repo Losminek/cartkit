@@ -1,6 +1,8 @@
 package cz.cartkit.app.lists
 
 import android.content.Intent
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
@@ -48,6 +50,115 @@ class ListImportTest {
     private fun preview(): ImportPage.Preview {
         ui.waitUntil(10_000) { model.page.value is ImportPage.Preview }
         return model.page.value as ImportPage.Preview
+    }
+
+    private fun imageUri(name: String = "small.png"): Uri {
+        val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
+        return Uri.parse("content://${testPackage}.images/$name")
+    }
+
+    @Test fun listMenuPickerReturnsImageToTheSameList() {
+        val uri = imageUri()
+        val ctx = ui.activity
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != android.provider.MediaStore.ACTION_PICK_IMAGES || intent.type != "image/*") return null
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, Intent().setData(uri))
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            ui.onNode(hasText(ctx.getString(R.string.lists)) and hasClickAction()).performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(target.name).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(target.name).performClick()
+            ui.onNodeWithText(ctx.getString(R.string.list_more)).performClick()
+            ui.onNodeWithText(ctx.getString(R.string.shared_screenshot)).performClick()
+            ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+            val form = (model.page.value as ImportPage.Item).form
+            assertEquals(target.id, form.target)
+            assertNotNull(form.image)
+            ui.runOnIdle { model.close() }
+            assertTrue(storage.repo.itemsForList(target.id).isEmpty())
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    @Test fun sharedContentImageSavesManualPhotoInChosenList() {
+        val uri = imageUri()
+        val ctx = ui.activity
+        val send = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/png")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertEquals(IncomingList.Image(uri), incomingList(send))
+        val local = Intent(send).putExtra(Intent.EXTRA_STREAM, Uri.fromFile(java.io.File(ctx.cacheDir, "local.png")))
+        assertEquals(IncomingList.InvalidImage, incomingList(local))
+        ui.runOnIdle { ctx.startActivity(send) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        ui.onNode(hasSetTextAction() and hasText(ctx.getString(R.string.item_name))).performTextReplacement("Čaj")
+        ui.onNode(hasSetTextAction() and hasText(ctx.getString(R.string.fs_price))).performTextReplacement("12,90")
+        ui.onNode(hasText(ctx.getString(R.string.list_import_to), substring = true) and hasClickAction())
+            .performScrollTo().performClick()
+        ui.onNodeWithText(target.name).performClick()
+        ui.onNodeWithText(ctx.getString(R.string.card_save)).performScrollTo().performClick()
+        ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(target.id) }
+        val row = storage.repo.itemsForList(target.id).single()
+        assertEquals("Čaj", row.text)
+        assertEquals(1290L, row.offerPriceMinor)
+        assertNull(row.offerValidTo)
+        assertEquals(cz.cartkit.shared.ItemSource.MANUAL, row.source)
+        assertEquals(cz.cartkit.shared.PhotoSource.GALLERY, row.photoSource)
+        assertTrue(storage.root.resolve(requireNotNull(row.photoPath)).isFile)
+        assertTrue(storage.root.resolve(requireNotNull(row.thumbnailPath)).isFile)
+    }
+
+    @Test fun ownShareAuthorityIsRejectedByDispatchAndDecoder() = kotlinx.coroutines.runBlocking {
+        val ctx = ui.activity
+        val directory = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+        val file = java.io.File.createTempFile("own-", ".png", directory)
+        try {
+            requireNotNull(ctx.contentResolver.openInputStream(imageUri())).use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+            val own = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.share", file)
+            for (uri in listOf(own, own.buildUpon().authority("0@${own.authority}").build())) {
+                val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+                assertEquals(IncomingList.InvalidImage, incomingList(intent))
+                val failure = runCatching { readSharedImage(ctx.application, uri) }.exceptionOrNull()
+                assertTrue(failure is IllegalArgumentException)
+            }
+        } finally { file.delete() }
+        Unit
+    }
+
+    @Test fun ocrKeepsSourceDetailWithinPixelBudgetAndStorageUsesItemProfile() = kotlinx.coroutines.runBlocking {
+        val app = ui.activity.application
+        val small = readSharedImage(app, imageUri())
+        try { assertEquals(100 to 120, small.width to small.height) } finally { small.recycle() }
+        val bitmap = readSharedImage(app, imageUri("large.png"))
+        try {
+            assertTrue(bitmap.width.toLong() * bitmap.height in 3_990_000L..4_000_000L)
+            assertTrue(bitmap.width > cz.cartkit.app.media.PhotoProfile.ITEM.edge)
+            val photo = prepareSharedPhoto(app, bitmap, cz.cartkit.shared.flyer.NormRect(0.0, 0.0, 1.0, 1.0))
+            try {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(photo.image.path, bounds)
+                assertEquals(cz.cartkit.app.media.PhotoProfile.ITEM.edge, bounds.outWidth)
+            } finally { photo.discard() }
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun shortSingleTopTextOffersBothActions() {
+        val ctx = ui.activity
+        fun send() = ui.runOnIdle { ctx.startActivity(Intent(ctx, MainActivity::class.java)
+            .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Čaj")) }
+        send()
+        ui.waitUntil(10_000) { model.page.value is ImportPage.TextChoice }
+        ui.onNodeWithText(ctx.getString(R.string.shared_as_list)).performClick()
+        assertEquals("Čaj", preview().list.items.single().text)
+        send()
+        ui.waitUntil(10_000) { model.page.value is ImportPage.TextChoice }
+        ui.onNodeWithText(ctx.getString(R.string.shared_as_item)).performClick()
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        assertEquals("Čaj", (model.page.value as ImportPage.Item).form.name)
     }
 
     @Test fun styledSingleTopShareRotatesAndCancelsWithoutWriting() {

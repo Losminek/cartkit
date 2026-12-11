@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "chain": "lidl",
+  "params": {
+    "overview": "https://endpoints.leaflets.schwarz/v4/overview?client_locale=lidl/cs-CZ&region_id=0&store_id=0"
+  },
+  "vars": ["category","group","flyer","page","link","product"],
+  "list": [
+    {"op": "get", "url": "{overview}", "format": "json"},
+    {"op": "each", "path": "doc.categories", "as": "category"},
+    {"op": "each", "path": "category.subcategories", "as": "group"},
+    {"op": "each", "path": "group.flyers", "as": "flyer"},
+    {
+      "op": "emit",
+      "id": "{flyer.id}",
+      "name": "{flyer.name}",
+      "from": "{flyer.offerStartDate}",
+      "to": "{flyer.offerEndDate}",
+      "region": "{flyer.regions.0.code}",
+      "detail": "{flyer.flyerJson}"
+    }
+  ],
+  "pages": [
+    {"op": "get", "url": "{detail}", "format": "json"},
+    {"op": "each", "path": "doc.flyer.pages", "as": "page"},
+    {
+      "op": "emit",
+      "number": "{page.number}",
+      "images": {
+        "1200": "{page.image}",
+        "2400": "{page.zoom}"
+      },
+      "text": "{page.keyWords}"
+    }
+  ],
+  "items": [
+    {"op": "get", "url": "{detail}", "format": "json"},
+    {"op": "each", "path": "doc.flyer.pages", "as": "page"},
+    {"op": "each", "path": "page.links", "as": "link"},
+    {"op": "where", "value": "{link.displayType}", "equals": "product"},
+    {"op": "lookup", "path": "doc.flyer.products", "key": "{link.id}", "as": "product"},
+    {
+      "op": "emit",
+      "name": "{product.title}",
+      "price": "{product.price}",
+      "rect": "link",
+      "scale": "100",
+      "page": "{page.number}"
+    }
+  ]
+}

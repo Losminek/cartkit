@@ -66,12 +66,17 @@ CC0-1.0 se u těchto katalogů vztahuje pouze na faktické údaje o prodejně (I
 
 ## 4. Recepty a podepsaná vydání (D14, D15)
 
-Aktivní sada obsahuje deklarativní programy a šablony platforem. Katalog `chains.json` má deset
-objektů s jedinečným `chainId` podle D6, povinným `webUrl` a volitelnými `logoUrl`, `recipe`
-a `stores`. Volitelné `kupiUrl` přijímá pouze `https://www.kupi.cz/slevy/<obchod>`
-s malými písmeny ASCII, číslicemi a pomlčkou (1–40 znaků, bez query a fragmentu).
-Webové odkazy a loga mají samostatné seznamy povolených hostů v APK.
-Albert, Tesco a dm v katalogu používají výhradně web. [Pravidla hostů](../../shared/src/commonMain/kotlin/cz/cartkit/shared/flyer/BundleChains.kt).
+Katalog obchodů v APK určuje ID, jména, aliasy, barvy a kategorie. Přibalený
+`chains.json` obsahuje všech 40 ID. Podepsaná sada schématu 2 smí vynechat řetězec.
+Neznámé nebo duplicitní ID způsobí odmítnutí celé sady. Volitelné pole `webUrl` je HTTPS
+odkaz na povolený host letáku daného řetězce. `recipe` a `stores` odkazují na soubory JSON.
+`kupiUrl` přijímá pouze `https://www.kupi.cz/slevy/<obchod>` s malými písmeny ASCII,
+číslicemi a pomlčkou (1–40 znaků, bez query a fragmentu).
+
+Volitelné `logo` odkazuje na soubor PNG nebo WebP uvedený v témže manifestu. Pole `logoUrl`
+schéma 2 odmítá. JIP východočeská má barvu a iniciálu. Schéma 1 zůstává čitelné podle
+původních pravidel pro všech deset ID, povinné `webUrl` a volitelné `logoUrl`.
+Klient 1.0.2 starou URL kontroluje při validaci a zahodí ji.
 
 Volitelné `stores` odkazuje na jeden soubor vydání, u Globusu `globus-prodejny.json`. Chybějící
 pole nebo `null` znamená řetězec bez výběru prodejny. Odkaz smí mít jen řetězec s receptem.
@@ -101,7 +106,7 @@ Otevření letáku načte zvlášť `spreads.json`. Smoke vyžaduje hlavní „V
 Od verze 1.0 vyžaduje změna gramatiky nové `schemaVersion`. Volitelné kořenové pole
 `listRequests` pro samostatný recept i vazbu omezuje seznam na 1–16 kontaktů, výchozí
 hodnota je 16.
-Vydání podepsaná v datovém repozitáři mají samostatné ověření.
+Nová pole receptu lze vydat v síťové sadě pouze s `minAppVersionCode` první verze, která jim rozumí. Podle D44 má sada r2 s polem `cropVariant` schéma 2 a vyžaduje `minAppVersionCode = 10002` (CartKit 1.0.2). CartKit 1.0.1 odmítne sadu už při kontrole hlavičky a dál používá přibalené recepty.
 
 ### K7 – obrazový překryv stránky (D39)
 
@@ -116,9 +121,15 @@ zobrazení strany s vrstvou čte aplikace podklad a průhledné PNG s cenami, ce
 obrázkové požadavky před případnými přesměrováními. Strana s textem už v podkladu
 potřebuje jeden požadavek. Uloženou složenou stránku lze znovu otevřít offline.
 
+### Varianta stránky pro výřez
+
+V kroku `pages.emit` je `cropVariant` volitelný statický klíč z mapy `images`. Validátor odmítne neexistující klíč. Lidl a Kaufland uvádějí pod klíčem `2400` URL z pole `zoom`. Společná šablona Publitas pro Billu a Rossmann vybírá `at2400`. Bez pole aplikace vybere nejvyšší kladný číselný popisek (také s prefixem `at`), ostatní popisky přeskočí. Pokud vhodná varianta chybí, použije zobrazenou stránku. Pro Penny s obrazovou vrstvou použije složenou stránku včetně cen.
+
+Při listování platí dosavadní výběr podle šířky. Teprve potvrzený výřez v otevřeném prohlížeči může stáhnout větší obrázek, nejvýš jedním požadavkem na stejného hostitele, s limitem 8 MiB a pravidly D33. Opakované výřezy sdílejí cache podle URL varianty a řetězce. Výpadek sítě, blokace či chyba dekódování ponechá v panelu výřez ze zobrazené stránky.
+
 ### Formát vydání
 
-Plochý adresář obsahuje `manifest.json`, `manifest.sig`, `chains.json` a soubory receptů, šablon a prodejen.
+Plochý adresář obsahuje `manifest.json`, `manifest.sig`, `chains.json` a soubory receptů, šablon, prodejen a případných log.
 Manifest je UTF-8 JSON. Kořen má tato pole.
 
 | Pole | Typ a význam |
@@ -127,13 +138,16 @@ Manifest je UTF-8 JSON. Kořen má tato pole.
 | `sequence` | Celé číslo od 1 do maxima Long, vzestupné napříč klíči. Každé nové vydání dostane vlastní číslo. |
 | `issuedAt` | Čas vydání v UTC podle RFC 3339, s `T` a koncovým `Z`. |
 | `keyId` | Prvních osm bajtů SHA-256 z 32 B veřejného klíče, zapsaných 16 malými hex znaky. První výchozí sada používá `apk`. |
-| `schemaVersion` | Kladná celočíselná verze gramatiky receptů. Více vydání může používat stejnou gramatiku. |
-| `minAppVersionCode` | Volitelné kladné celé číslo, nejnižší podporovaná verze aplikace. |
+| `schemaVersion` | Verze schématu sady (1 nebo 2). Recepty uvnitř mají vlastní verzi gramatiky. |
+| `minAppVersionCode` | Nejnižší podporovaný versionCode. Ve schématu 2 povinný a nejméně 10002 (1.0.2). Ve schématu 1 volitelný. |
 | `files` | Pole objektů s povinnými poli `path` (řetězec), `size` (počet bajtů) a `sha256` (64 malých hex znaků). Zahrnuje povinný `chains.json`. |
 
-Povolené jméno souboru odpovídá `^[a-z0-9-]{1,48}\.json$`. Cesty jsou jedinečné,
-`manifest.json` a podpis leží mimo seznam. Manifest má nejvýše 64 KiB, seznam nejvýše 64 souborů,
-každý nejvýše 256 KiB a dohromady nejvýše 2 MiB. Podpis je přesně 64 surových bajtů Ed25519
+Manifest má nejvýše 64 KiB. Jména jsou jedinečná. `manifest.json` a podpis leží mimo seznam.
+Pro JSON platí `^[a-z0-9-]{1,48}\.json$`, nejvýše 64 souborů po 256 KiB a 2 MiB celkem.
+Schéma 2 navíc dovoluje `^logo-[a-z0-9-]{1,40}\.(png|webp)$`, nejvýše 48 log po 64 KiB
+a 3 MiB log celkem. Validátor kontroluje typ podle signatury, příponu a rozměry z hlavičky
+(1–1024 px na obou osách).
+Podpis je přesně 64 surových bajtů Ed25519
 (PureEdDSA podle RFC 8032) nad původními bajty manifestu. Změna odsazení nebo posledního konce řádku
 vyžaduje nový podpis.
 
@@ -146,8 +160,8 @@ vyžaduje nový podpis.
 5. Ověřit formát, verzi gramatiky a požadavek na verzi aplikace.
 6. Zkontrolovat UTC datum vydání.
 7. Porovnat `sequence` a otisk manifestu s nejvyšším přijatým vydáním. Vydání nejvýše rovné APK a vydání pod hranicí se odmítnou. Stejné vydání s jiným otiskem je equivokace. Identický aktivní manifest nevyvolá zápis. Při obnově po poškození obsahu lze identický manifest přijmout znovu.
-8. Ověřit cesty, limity, přesný seznam souborů, jejich velikosti a SHA-256.
-9. Ověřit všechny recepty, šablony ve spojení s jejich řetězci a všech deset položek katalogu.
+8. Ověřit cesty a limity. Shodnou cestu, délku i SHA-256 z aktivní ověřené generace včetně APK lze převzít lokálně. Zbytek klient stáhne z vydání připnutého na tag. Nad výslednými bajty znovu ověří úplnost, délky a všechny otisky.
+9. Ověřit všechny recepty, šablony ve spojení s jejich řetězci a katalog podle verze schématu a hlavičky log.
 10. Připravit celé nové vydání a atomicky je zpřístupnit.
 11. Po přepnutí dokončit samostatný soubor `accepted` mimo adresáře generací. Obsahuje
     `sequence`, SHA-256 manifestu a `issuedAt`.
@@ -174,7 +188,7 @@ aktualizace, včetně sady pro novější aplikaci, hranici neposouvá.
 
 Diagnostika rozlišuje limit, neověřený podpis, revokaci, nesoulad klíče, chybu konfigurace,
 schématu, požadavek na novější aplikaci, starší vydání, equivokaci, cestu, hash, úplnost,
-validaci a chybu úložiště. Ukazuje zdroj, číslo a podepsaný čas aktivního vydání. Stáří nad
+validaci a chybu úložiště. Ukazuje zdroj, číslo, počet log a podepsaný čas aktivního vydání. Stáří nad
 60 dní vyvolá varování a sada zůstává použitelná.
 
 ### Výchozí sada a offline vydání
@@ -182,9 +196,8 @@ validaci a chybu úložiště. Ukazuje zdroj, číslo a podepsaný čas aktivní
 Výchozí soubory jsou v APK v `assets/flyer/recipes/`. Jejich integritu chrání podpis APK
 a ověřují se také hashe a obsah. První vydání má `sequence = 1`, `keyId = "apk"` a žádný
 `manifest.sig`. Před prvním podpisem může APK změnit obsah sady při stejném `sequence = 1`.
-První podepsané vydání má `sequence` ≥ 2. Od něj se do APK kopírují **přesné bajty manifestu
-a souborů posledního vydaného podepsaného vydání**, včetně původního čísla a ID klíče.
-Tím distribuce APK a aktualizací sdílejí jednu číselnou řadu.
+První podepsané vydání má `sequence` ≥ 2. APK 1.0.2 obsahuje samostatnou sadu schématu 2 bez log.
+Podepsaná síťová sada může doplnit loga teprve po ověření všech souborů a aktivaci vydání.
 
 ### Ověření prvního veřejného klíče
 
@@ -219,8 +232,12 @@ ověří kompatibilitu s konkrétním buildem.
 
 Bez nakonfigurovaného klíče zůstává hosting bez kontaktu. V Nastavení se zobrazí „Aktualizace
 receptů nejsou nastavené“. Stejně se přenos vypne při neplatné konfiguraci klíčů.
-Při otevření podle §1 plánovač kontroluje primární zdroj nejvýše jednou za 24 h po kontaktu.
-Pokus zapíše před požadavkem, po chybě před kontaktem může zkusit znovu za 5 min.
+Kontrola probíhá při otevření Letáků nebo detailu karty podporovaného řetězce (§1).
+Kontrola se spouští i při zobrazení záložky Karty (výchozí záložka, typicky po spuštění aplikace),
+jen se zapnutou volbou „Loga obchodů“ a alespoň jednou kartou známého řetězce. Platí to i při přidání první takové karty.
+Po zapnutí log v Nastavení se podmínky vyhodnotí při dalším zobrazení Karet.
+Všechny spouštěče používají společný plánovač, který pokus zapíše před požadavkem.
+Další pokus dovolí nejdřív 24 h od kontaktu s primárním zdrojem, po chybě před kontaktem za 5 min.
 Záložní zdroj smí zkusit po chybě primárního s kontaktem, nejvýše jednou za 7 dní.
 V 06 je jediným zdrojem GitHub Releases repozitáře `Losminek/cartkit-recepty`.
 

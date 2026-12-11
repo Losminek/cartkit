@@ -28,12 +28,25 @@ interface FlyerItemPhoto {
     fun releasePrepared()
 }
 
+fun defaultFlyerTarget(lists: List<ShoppingList>, stores: Set<Uuid>, branch: String?,
+                       legacyLists: Set<Uuid> = emptySet()): ShoppingList? {
+    return lists.filter { !it.archived && it.deletedAt == null && it.kind == ListKind.STORE && it.storeId in stores }
+        .maxWithOrNull(compareBy<ShoppingList> {
+            when {
+                branch == null -> 0
+                it.branchId == branch -> 2
+                it.branchId == null && it.id in legacyLists -> 1
+                else -> 0
+            }
+        }.thenBy { it.updatedAt }.thenBy { it.id })
+}
+
 class FlyerToList(private val repo: ShoppingRepository) {
     fun defaultList(chain: String): ShoppingList? {
+        val branch = repo.branch(chain)?.branchId
+        val legacyLists = branch?.let { repo.listsWithBranchItems(chain, it) }.orEmpty()
         val stores = repo.stores().filter { it.chainId == chain }.map { it.id }.toSet()
-        return repo.shoppingLists().filterNot { it.archived }.maxWithOrNull(
-            compareBy<ShoppingList> { it.kind == ListKind.STORE && it.storeId in stores }
-                .thenBy { it.updatedAt }.thenBy { it.id })
+        return defaultFlyerTarget(repo.shoppingLists(), stores, branch, legacyLists)
     }
 
     /** Null target is the explicit New list choice. Products without a cached image can retain their page reference. */
@@ -73,7 +86,7 @@ class FlyerToList(private val repo: ShoppingRepository) {
     }
 
     private fun newList(chain: String, name: String): ShoppingList {
-        val store = repo.stores().firstOrNull { it.chainId == chain } ?: return repo.createShoppingList(name)
+        val store = repo.selectableStores().firstOrNull { it.chainId == chain } ?: return repo.createShoppingList(name)
         return repo.createShoppingList(store.name, ListKind.STORE, storeId = store.id)
     }
 }

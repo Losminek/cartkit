@@ -11,7 +11,7 @@ plugins {
 }
 
 // Stejný kontrakt pro vydání i pro parser latest.json (P2).
-val cartkitVersion = providers.gradleProperty("cartkitVersion").getOrElse("1.0.1")
+val cartkitVersion = providers.gradleProperty("cartkitVersion").getOrElse("1.0.2")
 val versionParts = Regex("""(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)""")
     .matchEntire(cartkitVersion)?.groupValues?.drop(1)?.map(String::toInt)
     ?: throw GradleException("cartkitVersion musí být X.Y.Z bez úvodních nul, Y a Z v rozsahu 0–99.")

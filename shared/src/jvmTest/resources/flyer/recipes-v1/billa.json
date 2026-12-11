@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "chain": "billa",
+  "template": "publitas",
+  "listRequests": 6,
+  "params": {
+    "listing": "https://www.billa.cz/api/content/page?slug=akcni-letaky",
+    "imageOrigin": "https://view.publitas.com",
+    "cmsSlugs": "[{\"dir\":\"\",\"slug\":\"letaky-billa\"},{\"dir\":\"akcni-letaky/\",\"slug\":\"letak-billa-klub\"}]"
+  },
+  "discover": [
+    {
+      "op": "get",
+      "url": "{listing}",
+      "format": "json"
+    },
+    {
+      "op": "parse",
+      "path": "cmsSlugs",
+      "as": "validity"
+    },
+    {
+      "op": "find",
+      "path": "doc",
+      "field": "component",
+      "equals": "teaser",
+      "as": "wrapper"
+    },
+    {
+      "op": "set",
+      "value": [
+        "{wrapper.linkPage}",
+        "{wrapper.linkUrl}"
+      ],
+      "as": "base"
+    },
+    {
+      "op": "where",
+      "value": "{base}",
+      "prefix": [
+        "/letaky-billa",
+        "/akcni-letaky/letak-billa-klub"
+      ]
+    },
+    {
+      "op": "set",
+      "value": "https://www.billa.cz{base}",
+      "as": "wrapper"
+    },
+    {
+      "op": "set",
+      "as": "wrapper",
+      "value": "{wrapper|base}"
+    },
+    {
+      "op": "set",
+      "as": "base",
+      "value": "{base|slug}"
+    },
+    {
+      "op": "each",
+      "path": "validity",
+      "as": "validity"
+    },
+    {
+      "op": "where",
+      "value": "{base}",
+      "equals": "{validity.slug}"
+    },
+    {
+      "op": "set",
+      "as": "validity",
+      "value": "{validity.dir}{base}"
+    },
+    {
+      "op": "where",
+      "value": "https://www.billa.cz/{validity}",
+      "equals": "{wrapper}"
+    },
+    {
+      "op": "get",
+      "url": "https://www.billa.cz/api/content/page?slug={validity|query}",
+      "format": "json",
+      "optional": 404
+    },
+    {
+      "op": "find",
+      "path": "doc",
+      "field": "component",
+      "equals": "publication",
+      "as": "wrapper"
+    },
+    {
+      "op": "dates",
+      "value": "{wrapper.description}"
+    },
+    {
+      "op": "set",
+      "value": "{wrapper.url|pageBase}",
+      "as": "base"
+    }
+  ]
+}

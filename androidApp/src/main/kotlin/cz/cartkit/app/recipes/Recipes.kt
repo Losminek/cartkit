@@ -21,7 +21,8 @@ internal class Recipes(private val app: Application, private val root: File, pri
     private val requestGate = Mutex()
     private var checker: RecipeCheckScheduler? = null
 
-    /** Vytvoření plánovače nic nestahuje. check() volá až otevření podporované obrazovky. */
+    /** Letáky a detail karty podporovaného řetězce kontrolují sadu při otevření.
+     *  Karty používají stejný plánovač při zapnutých logách a s alespoň jednou kartou známého řetězce. */
     @Synchronized
     fun scheduler(): RecipeCheckScheduler? {
         if (isolatedRepo != null) return null

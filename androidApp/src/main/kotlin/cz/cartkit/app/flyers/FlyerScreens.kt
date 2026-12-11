@@ -30,9 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import cz.cartkit.shared.card.opaqueStoreColor
 import cz.cartkit.app.R
-import cz.cartkit.app.cards.CardLogos
+import cz.cartkit.app.cards.bundleLogo
 import cz.cartkit.app.cards.CardStorage
-import cz.cartkit.app.cards.StoredPhoto
 import cz.cartkit.shared.card.darkInk
 import cz.cartkit.shared.card.searchKey
 import cz.cartkit.shared.chain.ChainCatalog
@@ -142,7 +141,7 @@ internal fun WebChain(model: FlyersViewModel, row: ChainView, sequence: Long?, h
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit)? = null,
-                          manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
+                          screenshot: (() -> Unit)? = null, manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
     if (all != null && chain == null) return
     if (chain != null && ChainCatalog.entries.none { it.id == chain }) return
     var source by rememberSaveable(chain) { mutableStateOf<String?>(null) }
@@ -182,8 +181,11 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
             }
         }
         val rows = state.chains.filter { it.hasRecipe && it.id in ids && (all != null || it.id in state.selected) }
-        val web = state.chains.filter { !it.hasRecipe && (if (chain != null) it.id == chain else it.hasCard || it.id in state.selected) }
-        val sections: @Composable () -> Unit = {
+        val web = state.chains.filter { !it.hasRecipe && state.recipes?.content?.chain(it.id)?.webUrl != null && (if (chain != null) it.id == chain else it.hasCard || it.id in state.selected) }
+        val kupi = chain?.takeIf { all != null && state.showKupi }?.let { state.recipes?.content?.chain(it)?.kupiUrl }
+        val sections: @Composable () -> Unit = sections@{
+            if (all != null && state.recipes != null && !state.unavailable && rows.isEmpty() && web.isEmpty() && kupi == null)
+                return@sections
             if (all != null) Text(stringResource(if (web.isEmpty()) R.string.flyers else R.string.fl_card_web_section), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
             if (chain != null && clearFilter != null) TextButton(onClick = clearFilter) { Text(stringResource(R.string.fl_all_chains)) }
@@ -219,7 +221,7 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                             row.rows.isNotEmpty() -> R.string.fl_offline_overview
                             else -> R.string.fl_offline_empty
                         }))
-                        FlyerWebButton(model, row.id)
+                        if (state.recipes?.content?.chain(row.id)?.webUrl != null) FlyerWebButton(model, row.id)
                     }
                     row.receipt?.succeededAt?.let { Text(stringResource(R.string.fl_updated, localTime(it))) }
                     if (row.rows.isEmpty() && row.failure == null && row.id !in busy && !opening) {
@@ -250,11 +252,11 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                     modifier = Modifier.semantics { heading() })
                 for (row in web) key(row.id) {
                     WebChain(model, row, state.recipes?.release?.sequence, header = all == null, logos = logos)
+                    if (screenshot != null && row.id !in IN_APP_FLYER_CHAINS)
+                        TextButton(onClick = screenshot) { Text(stringResource(R.string.shared_screenshot)) }
                 }
             }
-            if (all != null && chain != null && state.showKupi) {
-                state.recipes?.content?.chain(chain)?.kupiUrl?.let { KupiButton(it) }
-            }
+            kupi?.let { KupiButton(it) }
         }
         val listingState = Modifier.testTag(if (opening) "flyer-opening" else "flyer-list")
         if (all != null) Column(listingState.fillMaxWidth().padding(horizontal = 16.dp),
@@ -298,16 +300,13 @@ private fun ChainHeader(chain: ChainView, logos: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val color = opaqueStoreColor(chain.color)
         Box(Modifier.size(40.dp).clip(CircleShape).background(Color(color)), contentAlignment = Alignment.Center) {
-            Text(chain.name.take(1), color = if (darkInk(color)) Color.Black else Color.White)
-            if (logos) {
-                val service by produceState<CardLogos?>(null, activity) {
-                    value = withContext(Dispatchers.IO) { CardStorage.logos(activity.application) }
-                }
-                service?.let { logos ->
-                    val version by logos.version.collectAsState()
-                    key(version) { logos.file(chain.id)?.let { StoredPhoto(it, null, Modifier.fillMaxSize().padding(4.dp), Color(color)) } }
-                }
-            }
+            val service = if (logos) produceState<cz.cartkit.app.cards.CardLogos?>(null, activity) {
+                value = withContext(Dispatchers.IO) { CardStorage.logos(activity.application) }
+            }.value else null
+            val bitmap = bundleLogo(service, chain.id, logos, 40.dp)
+            if (bitmap == null) Text(chain.name.take(1), color = if (darkInk(color)) Color.Black else Color.White)
+            else androidx.compose.foundation.Image(bitmap, null, Modifier.fillMaxSize().padding(4.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
         }
         Text(chain.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
     }

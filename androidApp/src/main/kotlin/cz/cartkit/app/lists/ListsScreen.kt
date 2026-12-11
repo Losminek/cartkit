@@ -40,6 +40,7 @@ import cz.cartkit.app.displayUnit
 import androidx.compose.ui.platform.LocalResources
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardCamera
+import cz.cartkit.app.media.ZoomablePhoto
 import cz.cartkit.app.cards.StoredPhoto
 import cz.cartkit.shared.card.darkInk
 import cz.cartkit.shared.list.ListSummary
@@ -90,7 +91,7 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, ba
             } else if (current == null) {
                 ListOverview(state.overview, { model.dialog(ListDialog.New()) }, model::open, imports)
             } else key(current.list.id) {
-                ListToolbar(current.list, model, back)
+                ListToolbar(current.list, model, imports, back)
                 if (!current.list.archived) QuickEntry(state, model)
                 val rows = state.items
                 val today by produceState(java.time.Instant.now().toString()) {
@@ -175,7 +176,8 @@ internal fun SummaryRow(summary: ListSummary, modifier: Modifier = Modifier, ope
 }
 
 @Composable
-private fun ListToolbar(list: ShoppingList, model: ListsViewModel, back: () -> Unit) {
+private fun ListToolbar(list: ShoppingList, model: ListsViewModel, imports: ListImportViewModel, back: () -> Unit) {
+    val pick = screenshotPicker(imports, list.storeId, list.id)
     var options by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(list.name, Modifier.weight(1f).padding(vertical = 20.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
@@ -183,6 +185,8 @@ private fun ListToolbar(list: ShoppingList, model: ListsViewModel, back: () -> U
         Box {
             TextButton(onClick = { options = true }) { Text(stringResource(R.string.list_more)) }
             DropdownMenu(options, { options = false }) {
+                if (!list.archived) DropdownMenuItem(text = { Text(stringResource(R.string.shared_screenshot)) },
+                    onClick = { options = false; pick() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.list_share)) },
                     onClick = { options = false; model.dialog(ListDialog.Share(false)) })
                 DropdownMenuItem(text = { Text(stringResource(R.string.list_share_photos)) },
@@ -232,7 +236,8 @@ private fun QuickEntry(state: ListsState, model: ListsViewModel) {
         })
     state.draft.photo?.let { photo ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StoredPhoto(photo.files.thumb, stringResource(R.string.item_photo_draft), Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+            ZoomablePhoto(photo.files.image, photo.files.thumb, stringResource(R.string.item_photo_draft),
+                Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
             TextButton(onClick = { model.removePhoto(null) }) { Text(stringResource(R.string.item_photo_remove)) }
         }
     }
@@ -281,6 +286,8 @@ private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, tod
             val price = row.offerPriceMinor
             val until = row.offerValidTo
             if (price != null && until != null) OfferPrice(price, until, today)
+            else if (price != null) Text(cz.cartkit.app.displayCzk(java.math.BigDecimal.valueOf(price, 2),
+                LocalConfiguration.current.locales[0]))
             row.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         row.quantity?.let { quantity ->

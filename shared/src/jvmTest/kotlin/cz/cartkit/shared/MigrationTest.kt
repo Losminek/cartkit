@@ -14,6 +14,10 @@ class MigrationTest {
 
     @Test fun watchMigrationPreservesVersionSeven() = assertPhotoMigration(7)
 
+    @Test fun customerNumberMigrationPreservesVersionEightCards() = assertPhotoMigration(8)
+
+    @Test fun branchMigrationPreservesVersionNine() = assertPhotoMigration(9)
+
     private fun assertPhotoMigration(startVersion: Long) {
         val relative = "src/commonMain/sqldelight/1.db"
         val original = listOf(java.io.File(relative), java.io.File("shared", relative)).first { it.isFile }
@@ -66,6 +70,10 @@ class MigrationTest {
                         }, 0).value
                     }
                 }
+                if (startVersion == 8L) {
+                    sql("UPDATE card SET note = 'původní', barcodeEncoding = 'UTF-8', favorite = 1, position = 12")
+                    tables = tables + ("card" to 19)
+                }
                 val before = tables.mapValues { (table, count) -> rows(table, count) }
                 NakupyDatabase.Schema.migrate(driver, startVersion, NakupyDatabase.Schema.version)
                 for (table in listOf("chainBranch", "flyerRefresh", "flyerBranchRefresh", "flyerCache", "flyerPageCache", "flyerItemCache", "flyerItemLimit",
@@ -79,6 +87,7 @@ class MigrationTest {
                 assertEquals(before, tables.mapValues { (table, count) -> rows(table, count) })
 
                 val repo = ShoppingRepository(driver, Clock.System)
+                assertNull(repo.cards().single().customerNumber)
                 // M7 (11)
                 if (startVersion == 7L) {
                     val reminder = repo.reminders().single()
@@ -287,16 +296,19 @@ class MigrationTest {
             assertEquals(0L, count)
             driver.execute(null, "INSERT INTO logoCache VALUES ('test', 'logos/test.png', 12345, 2)", 0)
             NakupyDatabase.Schema.migrate(driver, 3, 4)
-            val logo = requireNotNull(db.logoRecord("test"))
-            assertEquals("test", logo.chainId)
-            assertEquals("logos/test.png", logo.path)
-            assertEquals(12345L, logo.nextAttemptAt)
-            assertEquals(2L, logo.connectionFailures)
-            assertEquals(0L, logo.notFoundStreak)
+            val preserved = driver.executeQuery(null, "SELECT path, nextAttemptAt, connectionFailures, notFoundStreak FROM logoCache WHERE chainId = 'test'", { row ->
+                row.next()
+                app.cash.sqldelight.db.QueryResult.Value(listOf(row.getString(0), row.getLong(1), row.getLong(2), row.getLong(3)))
+            }, 0).value
+            assertEquals(listOf("logos/test.png", 12345L, 2L, 0L), preserved)
             val s = db.stores(true).single()
-            val c = db.cards(true).single()
-            val l = db.shoppingLists(true).single()
             NakupyDatabase.Schema.migrate(driver, 4, NakupyDatabase.Schema.version)
+            // The current card and list queries select columns added after version 4
+            // (customerNumber in 8.sqm, branchId in 9.sqm).
+            val c = db.cards(true).single()
+            assertEquals(null, c.customerNumber)
+            val l = db.shoppingLists(true).single()
+            assertEquals(null, l.branchId)
             val i = db.listItems(true).single()
             assertEquals(ids, listOf(s.id, c.id, l.id, i.id).map { it.toString() })
             assertEquals(listOf(1L,2L,3L,4L), listOf(s.createdAt,c.createdAt,l.createdAt,i.createdAt))

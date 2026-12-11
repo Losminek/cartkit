@@ -24,7 +24,7 @@ kotlin {
         namespace = "cz.cartkit.shared"
         compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 29
-        // Přibalená sada receptů a loga sady ze src/androidMain/assets.
+        // Přibalená sada receptů v src/androidMain/assets je bez log obchodů.
         androidResources { enable = true }
         // Host test spouští i sdílené testy z commonTest.
         withHostTest {}

@@ -1,5 +1,10 @@
 # Změny v CartKitu
 
+## 1.0.2
+
+- cs: U karty můžete uložit a kopírovat číslo zákazníka a přiblížit fotky. Vybírat lze ze 40 obchodů. Loga obchodů se stáhnou s aktualizací sady dat, nejvýš jednou denně po otevření Karet, pokud máte zapnutá loga. U výřezu z letáku zvolíte cílový seznam. Když je dostupný ostřejší obrázek nebo text nabídky, CartKit ho použije. Do seznamu můžete přidat i sdílený obrázek nebo snímek obrazovky. Rozpoznání ceny z obrázku cenu často nevyplní. Zálohu z 1.0.2 nemusí jít obnovit ve verzi 1.0.1.
+- en: You can save and copy a customer number on a card, zoom in on photos and choose from 40 shops. Shop logos download with the data set update, at most once a day after you open Cards, if logos are on. When cropping a flyer, you can choose the list. CartKit uses a sharper image or offer text when available. You can also add a shared image or screenshot to a list. Reading prices from images often leaves the price blank. Backups made in 1.0.2 may not restore in 1.0.1.
+
 ## 1.0.1
 
 - cs: Když číslo karty napíšete nebo vložíte z jiné aplikace, CartKit automaticky vybere formát kódu. S ruční volbou formátu vám pomůže nápověda.

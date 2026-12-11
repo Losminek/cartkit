@@ -24,6 +24,8 @@ internal enum class ReturnTo { APP, CALLER, BACKGROUND }
 
 internal sealed interface ImportPage {
     data object Reading : ImportPage
+    data class TextChoice(val text: String) : ImportPage
+    data class Item(val form: SharedItemForm) : ImportPage
     data object Camera : ImportPage
     data class Preview(val list: ListPreview, val generation: Long) : ImportPage
     data object Saving : ImportPage
@@ -35,6 +37,7 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
     private val mutable = MutableStateFlow<ImportPage?>(null)
     val page = mutable.asStateFlow()
     private var returnTo = ReturnTo.APP
+    private var previousList: ImportPage.Opened? = null
     private var request = 0L
     private var reading: kotlinx.coroutines.Job? = null
     private var deferredShare: Pair<IncomingList, ReturnTo>? = null
@@ -47,6 +50,7 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
     }
 
     private fun begin(origin: ReturnTo): Long {
+        previousList = null
         deferredShare = null
         reading?.cancel()
         returnTo = origin
@@ -60,6 +64,12 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
             return
         }
         val id = begin(origin)
+        when (input) {
+            is IncomingList.Image -> { readItem(id, input.uri, null, null, ""); return }
+            is IncomingList.Text -> if (input.offerItem) { mutable.value = ImportPage.TextChoice(input.value); return }
+            IncomingList.InvalidImage -> { mutable.value = ImportPage.Notice(R.string.shared_image_error); return }
+            else -> Unit
+        }
         if (input !is IncomingList.Text) {
             mutable.value = ImportPage.Notice(R.string.list_text_too_long)
             return
@@ -73,6 +83,119 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
                 TextImport.Empty -> ImportPage.Notice(R.string.list_nothing_to_import)
                 TextImport.TooMany -> ImportPage.Notice(R.string.list_too_many_items)
                 TextImport.TooLong -> ImportPage.Notice(R.string.list_text_too_long)
+            }
+        }
+    }
+
+    fun textChoice(asItem: Boolean) {
+        val text = (page.value as? ImportPage.TextChoice)?.text ?: return
+        if (asItem) readItem(begin(returnTo), null, null, null, text)
+        else receive(IncomingList.Text(text), returnTo)
+    }
+
+    fun screenshot(uri: Uri, store: Uuid?, list: Uuid?) {
+        if (page.value == ImportPage.Saving) return
+        val opened = page.value as? ImportPage.Opened
+        val id = begin(if (opened != null) returnTo else ReturnTo.APP)
+        previousList = opened
+        readItem(id, uri, store, list, "")
+    }
+
+    private fun readItem(id: Long, uri: Uri?, store: Uuid?, list: Uuid?, text: String) {
+        mutable.value = ImportPage.Reading
+        reading = viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val generation = CardStorage.restoreGeneration
+                    val image = uri?.let { readSharedImage(app, it) }
+                    val repo = CardStorage.repository(app)
+                    val lists = repo.shoppingLists().filterNot { it.archived }
+                    val recent = lastUsedList(app)
+                    val initial = when {
+                        list != null -> lists.find { it.id == list }
+                        store != null -> lists.filter { it.storeId == store }.maxByOrNull { it.updatedAt }
+                        else -> lists.find { it.id.toString() == recent }
+                    }
+                    val stores = storeOptions(repo.stores())
+                    val storeId = store ?: initial?.storeId
+                    ImportPage.Item(SharedItemForm(image, lists, stores, initial?.id, stores.find { storeId != null && it.id == storeId },
+                        name = text, generation = generation))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { ImportPage.Notice(R.string.shared_image_error) }
+            if (request == id) mutable.value = result
+        }
+    }
+
+    fun editItem(change: (SharedItemForm) -> SharedItemForm) {
+        val current = (page.value as? ImportPage.Item)?.form ?: return
+        mutable.value = ImportPage.Item(change(current))
+    }
+
+    fun selectArea(area: cz.cartkit.shared.flyer.NormRect) {
+        reading?.cancel()
+        editItem { it.copy(area = area, recognizing = false, manualHint = false,
+            name = if (it.automaticName) "" else it.name, price = if (it.automaticPrice) "" else it.price,
+            automaticName = false, automaticPrice = false) }
+    }
+
+    fun recognizeItem(locale: java.util.Locale) {
+        val current = (page.value as? ImportPage.Item)?.form ?: return
+        val image = current.image ?: return
+        if (current.recognizing) return
+        val id = request
+        editItem { it.copy(recognizing = true) }
+        reading = viewModelScope.launch {
+            val suggestion = try {
+                withContext(Dispatchers.Default) { suggestSharedItem(app, image, current.area) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (id == request) editItem {
+                val name = suggestion?.name.orEmpty()
+                val price = suggestion?.priceMinor?.let { minor -> cz.cartkit.app.flyers.editPrice(minor, locale) }.orEmpty()
+                val useName = it.name.isBlank() || it.automaticName
+                val usePrice = it.price.isBlank() || it.automaticPrice
+                it.copy(recognizing = false, manualHint = name.isBlank(),
+                    name = if (useName) name else it.name, price = if (usePrice) price else it.price,
+                    automaticName = useName, automaticPrice = usePrice)
+            }
+        }
+    }
+
+    fun saveItem() {
+        val form = (page.value as? ImportPage.Item)?.form ?: return
+        val price = cz.cartkit.app.flyers.manualPrice(form.price)
+        if (form.name.isBlank() || (form.price.isNotEmpty() && price == null)) return
+        reading?.cancel()
+        val id = request
+        mutable.value = ImportPage.Saving
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val photo = form.image?.let { prepareSharedPhoto(app, it, form.area) }
+                    try {
+                        synchronized(CardStorage) {
+                            if (CardStorage.restoreGeneration != form.generation) ImportPage.Notice(R.string.import_stale)
+                            else {
+                                val repo = CardStorage.repository(app)
+                                val row = ItemPhotos(CardStorage.mediaRoot(app)).addManual(repo, form.target,
+                                    form.name.trim(), price, photo?.image, photo?.thumb) {
+                                    val store = form.store
+                                    if (store == null) repo.createShoppingList(app.getString(R.string.list_new))
+                                    else repo.createStoreList(store.name, store.id, store.chain, store.name, store.color)
+                                }
+                                rememberUsedList(app, row.listId)
+                                CardStorage.changed()
+                                ImportPage.Opened(row.listId)
+                            }
+                        }
+                    } finally { photo?.discard() }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { ImportPage.Notice(R.string.list_failed) }
+            if (request == id) {
+                if (result is ImportPage.Opened) previousList = null
+                mutable.value = result
             }
         }
     }
@@ -154,6 +277,11 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
         if (page.value == ImportPage.Saving || resumeDeferredShare()) return ReturnTo.APP
         reading?.cancel()
         request++
+        previousList?.let {
+            mutable.value = it
+            previousList = null
+            return ReturnTo.APP
+        }
         mutable.value = null
         return returnTo.also { returnTo = ReturnTo.APP }
     }

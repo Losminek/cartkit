@@ -32,7 +32,8 @@
   se zoomem dvojím klepnutím nebo dvěma prsty. Tlačítko „Otevřít v letáku“ vyhledá stránku a oblast v místní cache.
   Produkt z nestažené stránky má odkaz přímo v řádku. Pokud chybí pouze stránka, aplikace nabídne běžné otevření letáku.
 - **Úprava:** dlouhé podržení položky → Fotka → Vyfotit / Z galerie / Odebrat. Rychlé přidání
-  fotky jde i hned při psaní položky (ikona fotoaparátu v poli).
+  fotky jde i hned při psaní položky (ikona fotoaparátu v poli). Klepnutím na náhled rozepsané
+  položky lze ještě před uložením otevřít stejný prohlížeč. Po otočení obrazovky zůstane otevřený.
 - Rozepsaná položka má nejvýš jednu dočasnou fotku. Enter s názvem uloží položku i fotku.
   Prázdný název vyvolá hlášku a fotografie zůstane připravená. Nová fotografie nahradí předchozí.
   Otočení obrazovky fotku zachová. Odebrání, odchod ze seznamu, jeho smazání a obnova zálohy ji zahodí.
@@ -44,8 +45,9 @@
   V okamžiku dovršení 7 dní ochrana končí. Sloučení i nahrazení zálohy skládá adresář
   pouze z fotografií aktivních položek a může média tombstonu odstranit dřív.
   Denní úklid po sedmi dnech vymaže také text, poznámku, údaje o nabídce a odkazy na fotky smazané položky. Identita, povinná vazba na seznam a synchronizační metadata zůstávají pro sloučení.
-- **Sdílení:** textový export fotky nenese. Ve sdílení přes systémové Sdílet jde volitelně přiložit
-  fotky z fotoaparátu a galerie. Výřezy letáků se nepřikládají. QR přenáší jen text.
+- **Sdílení:** při systémovém sdílení seznamu lze k textu přiložit fotky z fotoaparátu a galerie.
+  Mezi fotky z galerie patří i výřez z obrázku přijatého přes Sdílet nebo ze snímku obrazovky vybraného
+  přes Photo Picker. Výřezy uložené přímo z prohlížeče letáků (zdroj FLYER) se vynechají. QR přenáší jen text.
 - **Widget:** bez fotek (velikost a čitelnost), jen ikonka, že fotka existuje.
 
 ## 2. Sdílení (D7)
@@ -65,6 +67,14 @@
   Při překročení lze zvolit jen nenakoupené nebo sdílet text. Prázdný výběr nemá QR.
   Sken i načtení z obrázku vedou do stejného náhledu jako sdílený text.
 - Sync přes vlastní úložiště je až po 1.0 ([sdileni-sync.md](sdileni-sync.md)).
+
+### Přidání ze sdílení a snímku obrazovky (D47)
+
+Při sdílení jednoho řádku z jiné aplikace (1–120 znaků) nabídne CartKit „Přidat jako položku“ a „Importovat jako seznam“. Více řádků nebo delší text otevře dosavadní náhled importu.
+
+Při sdílení jednoho obrázku PNG, JPEG nebo WebP lze vybrat oblast, spustit místní OCR, upravit název a cenu a zvolit obchod a seznam. Výchozí je poslední použitý aktivní seznam, jinak „Nový seznam“. Uložení přidá ruční položku s fotkou z galerie. Ruční cena může zůstat bez data konce platnosti.
+
+Akce „Přidat ze snímku obrazovky“ v menu seznamu a u odkazu na webový leták v detailu karty (Albert, Tesco, dm) otevře systémový Photo Picker. Editor převezme seznam nebo obchod z místa otevření. Zavření pickeru bez výběru ponechá původní obrazovku.
 
 ## 3. Widget
 

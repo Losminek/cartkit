@@ -5,7 +5,7 @@ import cz.cartkit.shared.model.ListItem
 import cz.cartkit.shared.model.ShoppingList
 import cz.cartkit.shared.model.Store
 
-enum class CardField { NAME, NUMBER, VALUE, NOTE, DATE }
+enum class CardField { NAME, NUMBER, CUSTOMER_NUMBER, VALUE, NOTE, DATE }
 
 /** Per-field limits also keep a complete SQLite row comfortably inside Android's CursorWindow. */
 object FieldLimits {
@@ -23,6 +23,9 @@ object FieldLimits {
     private fun fitsBytes(value: String?, bytes: Int) = value == null ||
         (value.length <= bytes && value.encodeToByteArray().size <= bytes)
 
+    fun validCustomerNumber(value: String?) = value == null ||
+        (value.trim().length <= 64 && value.none { it in "\n\r\u000B\u000C\u0085\u2028\u2029" })
+
     fun cardFields(number: String, value: String, note: String?, encoding: String?, date: String?) =
         oversizedCardField(number, value, note, encoding, date) == null
 
@@ -34,7 +37,11 @@ object FieldLimits {
         else -> null
     }
 
-    fun accepts(row: Card) = cardFields(row.number, row.barcodeValue, row.note, row.barcodeEncoding, row.validUntil) &&
+    // Stored values are already normalized by saveCard. A blank or untrimmed value from an imported
+    // backup would be exported as a key that 1.0.1 cannot read, so it is rejected here.
+    fun accepts(row: Card) = validCustomerNumber(row.customerNumber) && fits(row.customerNumber, 64) &&
+        row.customerNumber.let { it == null || (it.isNotEmpty() && it == it.trim()) } &&
+        cardFields(row.number, row.barcodeValue, row.note, row.barcodeEncoding, row.validUntil) &&
         fits(row.barcodeFormat, TAG) && fits(row.tileStyle, TAG) && fits(row.frontPhotoPath, PATH) &&
         fits(row.backPhotoPath, PATH) && fits(row.customImagePath, PATH)
 
@@ -46,13 +53,14 @@ object FieldLimits {
         if (lat == null || lon == null) return lat == null && lon == null
         return lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
     }
-    fun accepts(row: ShoppingList) = fits(row.name, NAME) && fits(row.date, DATE)
+    fun accepts(row: ShoppingList) = fits(row.name, NAME) && fits(row.date, DATE) &&
+        (row.branchId == null || (row.kind == ListKind.STORE && cz.cartkit.shared.flyer.storeId.matches(row.branchId)))
     fun itemText(text: String) = fitsBytes(text, ITEM_BYTES)
     private val flyerChain = Regex("[a-z0-9-]{1,64}")
     private fun offerFields(row: ListItem) =
         (row.flyerChainId?.matches(flyerChain) != false) && fits(row.flyerBranchId, 64) &&
         (row.offerValidTo == null || cz.cartkit.shared.list.listDate(row.offerValidTo) != null) &&
-        (row.offerPriceMinor == null || (row.offerPriceMinor in 0L..9_999_999L && row.offerValidTo != null))
+        (row.offerPriceMinor == null || (row.offerPriceMinor in 0L..9_999_999L && (row.offerValidTo != null || row.source == ItemSource.MANUAL)))
 
     fun accepts(row: ListItem) = offerFields(row) && itemText(row.text) && fitsBytes(row.note, NOTE_BYTES) &&
         fits(row.quantity, TAG) && fits(row.unit, TAG) && fits(row.category, NAME) && fits(row.flyerId, NAME) &&

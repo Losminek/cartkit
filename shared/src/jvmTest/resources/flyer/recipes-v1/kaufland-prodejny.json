@@ -1,0 +1,757 @@
+{
+  "schemaVersion": 1,
+  "chain": "kaufland",
+  "param": "store",
+  "stores": [
+    {
+      "id": "1000",
+      "name": "Ostrava - Zábřeh",
+      "city": "Ostrava"
+    },
+    {
+      "id": "1010",
+      "name": "Ostrava - Vítkovice",
+      "city": "Ostrava"
+    },
+    {
+      "id": "1050",
+      "name": "Prachatice",
+      "city": "Prachatice"
+    },
+    {
+      "id": "1100",
+      "name": "Cheb",
+      "city": "Cheb"
+    },
+    {
+      "id": "1110",
+      "name": "Litoměřice",
+      "city": "Litoměřice"
+    },
+    {
+      "id": "1150",
+      "name": "Lanškroun",
+      "city": "Lanškroun"
+    },
+    {
+      "id": "1210",
+      "name": "Louny",
+      "city": "Louny"
+    },
+    {
+      "id": "1250",
+      "name": "Ostrov",
+      "city": "Ostrov"
+    },
+    {
+      "id": "1300",
+      "name": "Pardubice - Rosice",
+      "city": "Pardubice"
+    },
+    {
+      "id": "1310",
+      "name": "Mariánské Lázně",
+      "city": "Mariánské Lázně"
+    },
+    {
+      "id": "1400",
+      "name": "Chomutov - Otvice",
+      "city": "Chomutov"
+    },
+    {
+      "id": "1410",
+      "name": "Náchod",
+      "city": "Náchod"
+    },
+    {
+      "id": "1450",
+      "name": "Třeboň",
+      "city": "Třeboň"
+    },
+    {
+      "id": "1500",
+      "name": "Děčín",
+      "city": "Děčín"
+    },
+    {
+      "id": "1510",
+      "name": "Plzeň - Bory",
+      "city": "Plzeň Bory"
+    },
+    {
+      "id": "1550",
+      "name": "Vrchlabí",
+      "city": "Vrchlabí"
+    },
+    {
+      "id": "1600",
+      "name": "Most",
+      "city": "Most"
+    },
+    {
+      "id": "1700",
+      "name": "Ostrava - Mariánské Hory",
+      "city": "Ostrava"
+    },
+    {
+      "id": "1750",
+      "name": "Varnsdorf",
+      "city": "Varnsdorf"
+    },
+    {
+      "id": "1800",
+      "name": "Kladno",
+      "city": "Kladno"
+    },
+    {
+      "id": "1810",
+      "name": "Praha 8 - Kobylisy",
+      "city": "Praha"
+    },
+    {
+      "id": "1850",
+      "name": "Jaroměř",
+      "city": "Jaroměř"
+    },
+    {
+      "id": "1900",
+      "name": "Mladá Boleslav",
+      "city": "Mladá Boleslav"
+    },
+    {
+      "id": "1950",
+      "name": "Brno - Slatina",
+      "city": "Brno"
+    },
+    {
+      "id": "2000",
+      "name": "Zlín - Vršava",
+      "city": "Zlín"
+    },
+    {
+      "id": "2010",
+      "name": "Uherské Hradiště",
+      "city": "Uherské Hradiště"
+    },
+    {
+      "id": "2050",
+      "name": "Praha 15 - Horní Měcholupy",
+      "city": "Praha"
+    },
+    {
+      "id": "2100",
+      "name": "Liberec - Staré Pavlovice",
+      "city": "Liberec"
+    },
+    {
+      "id": "2110",
+      "name": "Hranice na Moravě",
+      "city": "Hranice na Moravě"
+    },
+    {
+      "id": "2200",
+      "name": "Plzeň - Roudná",
+      "city": "Plzeň"
+    },
+    {
+      "id": "2210",
+      "name": "Beroun",
+      "city": "Beroun"
+    },
+    {
+      "id": "2250",
+      "name": "Třebíč - Horka-Domky",
+      "city": "Třebíč"
+    },
+    {
+      "id": "2300",
+      "name": "České Budějovice",
+      "city": "České Budějovice"
+    },
+    {
+      "id": "2310",
+      "name": "Mělník",
+      "city": "Mělník"
+    },
+    {
+      "id": "2350",
+      "name": "Třinec",
+      "city": "Třinec"
+    },
+    {
+      "id": "2400",
+      "name": "Šumperk",
+      "city": "Šumperk"
+    },
+    {
+      "id": "2410",
+      "name": "Písek",
+      "city": "Písek"
+    },
+    {
+      "id": "2450",
+      "name": "Teplice - Centrum",
+      "city": "Teplice"
+    },
+    {
+      "id": "2500",
+      "name": "Frýdek Místek",
+      "city": "Frýdek Místek"
+    },
+    {
+      "id": "2510",
+      "name": "Zlín - Čepkov",
+      "city": "Zlín"
+    },
+    {
+      "id": "2550",
+      "name": "Přerov 2 - Želatovská",
+      "city": "Přerov"
+    },
+    {
+      "id": "2600",
+      "name": "Sokolov",
+      "city": "Sokolov"
+    },
+    {
+      "id": "2610",
+      "name": "Chrudim",
+      "city": "Chrudim"
+    },
+    {
+      "id": "2650",
+      "name": "Kuřim",
+      "city": "Kuřim"
+    },
+    {
+      "id": "2700",
+      "name": "Teplice - Trnovany",
+      "city": "Teplice"
+    },
+    {
+      "id": "2710",
+      "name": "Praha 6 - Podbaba",
+      "city": "Praha"
+    },
+    {
+      "id": "2800",
+      "name": "Znojmo - Dukelských bojovníků",
+      "city": "Znojmo"
+    },
+    {
+      "id": "2810",
+      "name": "Znojmo - Jarošova",
+      "city": "Znojmo"
+    },
+    {
+      "id": "2900",
+      "name": "Ústí nad Labem - Klíše",
+      "city": "Ústí nad Labem"
+    },
+    {
+      "id": "2910",
+      "name": "Praha 9 - Jarov",
+      "city": "Praha"
+    },
+    {
+      "id": "3000",
+      "name": "Prostějov - Okružní",
+      "city": "Prostějov"
+    },
+    {
+      "id": "3010",
+      "name": "Pelhřimov",
+      "city": "Pelhřimov"
+    },
+    {
+      "id": "3100",
+      "name": "Karlovy Vary",
+      "city": "Karlovy Vary"
+    },
+    {
+      "id": "3110",
+      "name": "Brno - Židenice",
+      "city": "Brno"
+    },
+    {
+      "id": "3150",
+      "name": "Poděbrady",
+      "city": "Poděbrady"
+    },
+    {
+      "id": "3200",
+      "name": "Havířov - Prostřední Suchá",
+      "city": "Havířov"
+    },
+    {
+      "id": "3210",
+      "name": "Domažlice",
+      "city": "Domažlice"
+    },
+    {
+      "id": "3300",
+      "name": "Praha 6 - Vypich",
+      "city": "Praha"
+    },
+    {
+      "id": "3350",
+      "name": "Olomouc II Neředín",
+      "city": "Olomouc"
+    },
+    {
+      "id": "3400",
+      "name": "Tábor",
+      "city": "Tábor"
+    },
+    {
+      "id": "3410",
+      "name": "Liberec - Rochlice",
+      "city": "Liberec"
+    },
+    {
+      "id": "3500",
+      "name": "Jihlava - R. Havelky",
+      "city": "Jihlava"
+    },
+    {
+      "id": "3510",
+      "name": "Žatec",
+      "city": "Žatec"
+    },
+    {
+      "id": "3550",
+      "name": "Praha - Čestlice",
+      "city": "Praha"
+    },
+    {
+      "id": "3600",
+      "name": "Opava - Kateřinky",
+      "city": "Opava"
+    },
+    {
+      "id": "3610",
+      "name": "Svitavy",
+      "city": "Svitavy"
+    },
+    {
+      "id": "3650",
+      "name": "Šternberk",
+      "city": "Šternberk"
+    },
+    {
+      "id": "3700",
+      "name": "Jablonec nad Nisou - U Kostela",
+      "city": "Jablonec nad Nisou"
+    },
+    {
+      "id": "3710",
+      "name": "Benešov",
+      "city": "Benešov"
+    },
+    {
+      "id": "3750",
+      "name": "Rakovník",
+      "city": "Rakovník"
+    },
+    {
+      "id": "3800",
+      "name": "Karviná",
+      "city": "Karviná"
+    },
+    {
+      "id": "3850",
+      "name": "Praha 5 - Barrandov",
+      "city": "Praha"
+    },
+    {
+      "id": "3900",
+      "name": "Kolín",
+      "city": "Kolín"
+    },
+    {
+      "id": "3910",
+      "name": "Praha 4 - Modřany",
+      "city": "Praha"
+    },
+    {
+      "id": "4050",
+      "name": "České Budějovice II",
+      "city": "České Budějovice"
+    },
+    {
+      "id": "4100",
+      "name": "Třebíč - Brněnská",
+      "city": "Třebíč"
+    },
+    {
+      "id": "4110",
+      "name": "Rokycany",
+      "city": "Rokycany"
+    },
+    {
+      "id": "4150",
+      "name": "Strakonice",
+      "city": "Strakonice"
+    },
+    {
+      "id": "4200",
+      "name": "Havířov - Bludovice",
+      "city": "Havířov"
+    },
+    {
+      "id": "4210",
+      "name": "Slaný",
+      "city": "Slaný"
+    },
+    {
+      "id": "4310",
+      "name": "Brno - Ponava",
+      "city": "Brno"
+    },
+    {
+      "id": "4350",
+      "name": "Humpolec",
+      "city": "Humpolec"
+    },
+    {
+      "id": "4400",
+      "name": "Trutnov",
+      "city": "Trutnov"
+    },
+    {
+      "id": "4410",
+      "name": "Dvůr Králové",
+      "city": "Dvůr Králové"
+    },
+    {
+      "id": "4500",
+      "name": "Praha 4 - Michle",
+      "city": "Praha"
+    },
+    {
+      "id": "4510",
+      "name": "Rožnov pod Radhoštěm",
+      "city": "Rožnov pod Radhoštěm"
+    },
+    {
+      "id": "4600",
+      "name": "Hradec Králové",
+      "city": "Hradec Králové"
+    },
+    {
+      "id": "4610",
+      "name": "Uherský Brod",
+      "city": "Uherský Brod"
+    },
+    {
+      "id": "4650",
+      "name": "Turnov",
+      "city": "Turnov"
+    },
+    {
+      "id": "4700",
+      "name": "Kroměříž",
+      "city": "Kroměříž"
+    },
+    {
+      "id": "4710",
+      "name": "Hodonín - Dvořákova",
+      "city": "Hodonín"
+    },
+    {
+      "id": "4750",
+      "name": "Moravská Třebová",
+      "city": "Moravská Třebová"
+    },
+    {
+      "id": "4850",
+      "name": "Hustopeče",
+      "city": "Hustopeče"
+    },
+    {
+      "id": "4900",
+      "name": "Vsetín",
+      "city": "Vsetín"
+    },
+    {
+      "id": "4910",
+      "name": "Bohumín",
+      "city": "Bohumín"
+    },
+    {
+      "id": "4950",
+      "name": "Lovosice",
+      "city": "Lovosice"
+    },
+    {
+      "id": "5000",
+      "name": "Příbram",
+      "city": "Příbram"
+    },
+    {
+      "id": "5010",
+      "name": "Nymburk",
+      "city": "Nymburk"
+    },
+    {
+      "id": "5050",
+      "name": "Plzeň - Košutka",
+      "city": "Plzeň"
+    },
+    {
+      "id": "5100",
+      "name": "Přerov - Lipnická",
+      "city": "Přerov"
+    },
+    {
+      "id": "5110",
+      "name": "Brandýs n. Labem",
+      "city": "Brandýs n. Labem"
+    },
+    {
+      "id": "5200",
+      "name": "Nový Jičín",
+      "city": "Nový Jičín"
+    },
+    {
+      "id": "5210",
+      "name": "Vyškov",
+      "city": "Vyškov"
+    },
+    {
+      "id": "5300",
+      "name": "Hodonín - Konečná",
+      "city": "Hodonín"
+    },
+    {
+      "id": "5400",
+      "name": "Ostrava - Poruba",
+      "city": "Ostrava"
+    },
+    {
+      "id": "5410",
+      "name": "Jeseník",
+      "city": "Jeseník"
+    },
+    {
+      "id": "5500",
+      "name": "Praha 5 - Stodůlky",
+      "city": "Praha"
+    },
+    {
+      "id": "5600",
+      "name": "Česká Lípa",
+      "city": "Česká Lípa"
+    },
+    {
+      "id": "5610",
+      "name": "Orlová",
+      "city": "Orlová"
+    },
+    {
+      "id": "5650",
+      "name": "Jihlava - Pelhřimovská",
+      "city": "Jihlava"
+    },
+    {
+      "id": "5700",
+      "name": "Blansko",
+      "city": "Blansko"
+    },
+    {
+      "id": "5710",
+      "name": "Bruntál",
+      "city": "Bruntál"
+    },
+    {
+      "id": "5750",
+      "name": "Dačice",
+      "city": "Dačice"
+    },
+    {
+      "id": "5800",
+      "name": "Kopřivnice",
+      "city": "Kopřivnice"
+    },
+    {
+      "id": "5810",
+      "name": "Praha 8 - Palmovka",
+      "city": "Praha"
+    },
+    {
+      "id": "5850",
+      "name": "Veselí nad Lužnicí",
+      "city": "Veselí nad Lužnicí"
+    },
+    {
+      "id": "5900",
+      "name": "Olomouc Hodolany",
+      "city": "Olomouc"
+    },
+    {
+      "id": "5910",
+      "name": "Jičín",
+      "city": "Jičín"
+    },
+    {
+      "id": "5950",
+      "name": "Hořovice",
+      "city": "Hořovice"
+    },
+    {
+      "id": "6000",
+      "name": "Žďár nad Sázavou",
+      "city": "Žďár nad Sázavou"
+    },
+    {
+      "id": "6010",
+      "name": "Český Krumlov",
+      "city": "Český Krumlov"
+    },
+    {
+      "id": "6100",
+      "name": "Brno - Bohunice",
+      "city": "Brno"
+    },
+    {
+      "id": "6110",
+      "name": "Česká Třebová",
+      "city": "Česká Třebová"
+    },
+    {
+      "id": "6210",
+      "name": "Zábřeh na Moravě",
+      "city": "Zábřeh na Moravě"
+    },
+    {
+      "id": "6310",
+      "name": "Kyjov",
+      "city": "Kyjov"
+    },
+    {
+      "id": "6400",
+      "name": "Český Těšín",
+      "city": "Český Těšín"
+    },
+    {
+      "id": "6410",
+      "name": "Pardubice - Centrum",
+      "city": "Pardubice"
+    },
+    {
+      "id": "6500",
+      "name": "Havlíčkův Brod",
+      "city": "Havlíčkův Brod"
+    },
+    {
+      "id": "6510",
+      "name": "Ústí nad Labem - Všebořice",
+      "city": "Ústí nad Labem"
+    },
+    {
+      "id": "6600",
+      "name": "Jindřichův Hradec",
+      "city": "Jindřichův Hradec"
+    },
+    {
+      "id": "6700",
+      "name": "Klatovy",
+      "city": "Klatovy"
+    },
+    {
+      "id": "6710",
+      "name": "Roudnice nad Labem",
+      "city": "Roudnice nad Labem"
+    },
+    {
+      "id": "6800",
+      "name": "Krnov",
+      "city": "Krnov"
+    },
+    {
+      "id": "6810",
+      "name": "Jablonec nad Nisou - Turnovská",
+      "city": "Jablonec nad Nisou"
+    },
+    {
+      "id": "6900",
+      "name": "Kutná Hora",
+      "city": "Kutná Hora"
+    },
+    {
+      "id": "6910",
+      "name": "Veselí nad Moravou",
+      "city": "Veselí nad Moravou"
+    },
+    {
+      "id": "7000",
+      "name": "Boskovice",
+      "city": "Boskovice"
+    },
+    {
+      "id": "7010",
+      "name": "Nový Bor",
+      "city": "Nový Bor"
+    },
+    {
+      "id": "7100",
+      "name": "Litvínov",
+      "city": "Litvínov"
+    },
+    {
+      "id": "7110",
+      "name": "Chomutov - Centrum",
+      "city": "Chomutov"
+    },
+    {
+      "id": "7200",
+      "name": "Otrokovice",
+      "city": "Otrokovice"
+    },
+    {
+      "id": "7210",
+      "name": "Opava - Předměstí",
+      "city": "Opava"
+    },
+    {
+      "id": "7300",
+      "name": "Čáslav",
+      "city": "Čáslav"
+    },
+    {
+      "id": "7410",
+      "name": "Prostějov - Konečná",
+      "city": "Prostějov"
+    },
+    {
+      "id": "7500",
+      "name": "Velké Meziříčí",
+      "city": "Velké Meziříčí"
+    },
+    {
+      "id": "7600",
+      "name": "Valašské Meziříčí",
+      "city": "Valašské Meziříčí"
+    },
+    {
+      "id": "7610",
+      "name": "Rychnov nad Kněžnou",
+      "city": "Rychnov nad Kněžnou"
+    },
+    {
+      "id": "7700",
+      "name": "Kadaň",
+      "city": "Kadaň"
+    },
+    {
+      "id": "7800",
+      "name": "Mohelnice",
+      "city": "Mohelnice"
+    },
+    {
+      "id": "7810",
+      "name": "Praha 14 - Hloubětín",
+      "city": "Praha"
+    }
+  ]
+}

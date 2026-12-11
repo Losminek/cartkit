@@ -1,5 +1,6 @@
 package cz.cartkit.app.flyers
 
+import cz.cartkit.app.media.PageZoom
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import kotlin.test.assertEquals

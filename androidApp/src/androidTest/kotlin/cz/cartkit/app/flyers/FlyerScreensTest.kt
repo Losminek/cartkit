@@ -90,7 +90,11 @@ class FlyerScreensTest {
     }
 
     private fun label(id: Int, vararg args: Any) = ui.activity.getString(id, *args)
-    private fun click(id: Int) = ui.onNode(hasText(label(id)) and hasClickAction()).performClick()
+    private fun click(id: Int) {
+        val button = ui.onNode(hasText(label(id)) and hasClickAction())
+        if (!button.isDisplayed()) button.performScrollTo()
+        button.performClick()
+    }
     private fun tab(id: Int) {
         val matcher = hasText(label(id)) and hasClickAction()
         waitFor { ui.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
@@ -153,13 +157,38 @@ class FlyerScreensTest {
         assertEquals(2350L, manualPrice(draft.price))
     }
 
+    @Test fun cropUsesProductNameAndPrintedPriceWithoutOpeningActions() {
+        val printed = cz.cartkit.shared.ocr.OcrLine("12,90", cz.cartkit.shared.flyer.NormRect(.1, .1, .3, .2), 95, .2)
+        env.testOcr = OcrPort { OcrOutcome.Success(cz.cartkit.shared.ocr.OcrResult(listOf(printed), 1)) }
+        val page = openSyntheticPage()
+        val before = env.requests.toList()
+        wholePage(page)
+        waitFor { model.editor.preview.value?.let { manualPrice(it.price) == 1290L } == true }
+        val result = requireNotNull(model.editor.preview.value)
+        assertEquals(env.productName, result.name)
+        assertFalse(result.shopPrice)
+        assertEquals(before, env.requests.toList())
+        click(R.string.card_cancel)
+    }
+
+    @Test fun cropMarksCatalogPriceWhenPrintedPriceIsUnreadable() {
+        env.testOcr = OcrPort { OcrOutcome.Failure(OcrFailure.TIMEOUT) }
+        wholePage(openSyntheticPage())
+        expect(label(R.string.fs_shop_price))
+        val result = requireNotNull(model.editor.preview.value)
+        assertEquals(env.productName, result.name)
+        assertEquals(2350L, manualPrice(result.price))
+    }
+
     @Test fun dragUsesLocalTextAndCancelDiscardsPreparedPhoto() {
+        env.productPage = 4
         val page = openSyntheticPage()
         val requests = env.requests.toList()
         val logStart = "local-recognition-" + System.nanoTime()
         android.util.Log.i("CartKitTest", logStart)
         area(page, longPress = true)
         expect(label(R.string.fs_add))
+        waitFor { model.editor.preview.value?.name?.contains("sušenka", ignoreCase = true) == true }
         val recognized = model.editor.preview.value?.name.orEmpty()
         assertTrue("Expected synthetic product in the OCR preview", recognized.contains("sušenka", ignoreCase = true))
         assertPrivateLog(logStart, listOf(recognized, env.productName, "imgproxy.leaflets.schwarz"))
@@ -194,6 +223,7 @@ class FlyerScreensTest {
                 }
             } else OcrOutcome.Failure(OcrFailure.TIMEOUT)
         }
+        env.productPage = 4 // Exercise the OCR-only page.
         val page = openSyntheticPage()
         ui.onNodeWithContentDescription(label(R.string.fs_select)).performClick()
         page.performTouchInput {
@@ -205,6 +235,8 @@ class FlyerScreensTest {
         assertEquals(0, calls.get())
         area(page)
         waitFor { calls.get() == 1 }
+        expect(label(R.string.fs_add))
+        assertFalse(cancelled.isCompleted)
         area(page)
         expect(label(R.string.fs_manual))
         assertTrue(cancelled.isCompleted)
@@ -227,14 +259,15 @@ class FlyerScreensTest {
     }
 
     @Test fun failedCropSaveRetainsEditablePreviewAndRetriesOnce() {
-        val target = storage.repo.createShoppingList("Zkušební seznam")
+        val target = storage.repo.createShoppingList("Zkušební seznam", cz.cartkit.shared.ListKind.STORE,
+            storeId = storage.repo.stores().single { it.name == "Sadová" }.id)
         env.testOcr = OcrPort { OcrOutcome.Failure(OcrFailure.TIMEOUT) }
         wholePage(openSyntheticPage())
         expect(label(R.string.fs_add))
         fun field(id: Int) = ui.onNode(hasSetTextAction() and hasText(label(id)))
         field(R.string.item_name).performTextReplacement("Zachovaný výřez")
         field(R.string.fs_price).performTextReplacement("23,50")
-        expect(label(R.string.fs_target, target.name))
+        expect(label(R.string.fs_target, "Sadová", target.name))
         val photo = requireNotNull(model.editor.preview.value?.photo)
         storage.repo.deleteShoppingList(target.id)
         val replacement = storage.repo.createShoppingList("Náhradní seznam")
@@ -254,7 +287,8 @@ class FlyerScreensTest {
         ui.onNode(choose).performScrollTo().performClick()
         ui.onNodeWithText(target.name).assertDoesNotExist()
         ui.onNodeWithText(replacement.name).performClick()
-        expect(label(R.string.fs_target, replacement.name))
+        expect(replacement.name)
+        ui.onNodeWithText(label(R.string.fs_target, "Sadová", replacement.name)).assertDoesNotExist()
         add.performScrollTo().assertIsEnabled().performClick()
         expect(label(R.string.fs_added, replacement.name))
         val item = storage.repo.listItems().single()
@@ -286,11 +320,11 @@ class FlyerScreensTest {
         field(R.string.item_name).performTextReplacement(itemName)
         field(R.string.fs_price).performTextReplacement("19,90")
         val current = requireNotNull(model.editor.preview.value)
-        val initial = current.lists.single { it.id == current.target }.name
-        ui.onNodeWithText(label(R.string.fs_target, initial)).performClick()
+        assertNull(current.target)
+        ui.onNodeWithText(label(R.string.list_new_for, "Sadová")).performScrollTo().performClick()
         ui.onNodeWithText(target.name).performClick()
         ui.activityRule.scenario.recreate()
-        expect(label(R.string.fs_target, target.name))
+        expect(target.name)
         field(R.string.item_name).assertTextContains(itemName)
         field(R.string.fs_price).assertTextContains("19,90")
         // Two activation callbacks before recomposition exercise the synchronous write guard.
@@ -311,6 +345,12 @@ class FlyerScreensTest {
         val photo = ui.onNodeWithContentDescription(label(R.string.item_photo_desc, itemName))
         assertEquals(label(R.string.open_photo), photo.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label)
         photo.performClick()
+        val inViewer = hasContentDescription(label(R.string.item_photo_desc, itemName)) and hasAnyAncestor(isDialog())
+        waitFor { ui.onAllNodes(inViewer).fetchSemanticsNodes().isNotEmpty() }
+        val image = ui.onNode(inViewer)
+        val origin = image.fetchSemanticsNode().positionInRoot
+        image.performTouchInput { doubleClick(center / 2f) }
+        waitFor { image.fetchSemanticsNode().positionInRoot.x < origin.x }
         click(R.string.fs_backlink)
         waitFor { ui.onAllNodesWithContentDescription(second).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before, env.requests.toList())
@@ -434,6 +474,7 @@ class FlyerScreensTest {
     }
 
     @Test fun rotationDuringRecognitionKeepsTheCropAndOneCalculation() {
+        env.productPage = 4
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val calls = java.util.concurrent.atomic.AtomicInteger()

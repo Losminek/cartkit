@@ -34,7 +34,7 @@ class GitHubRecipeSource : RecipeUpdateSource {
 
     override suspend fun file(path: String, expectedSize: Int): ByteArray {
         checkPath(path)
-        need(expectedSize in 0..RECIPE_BYTES, BundleError.LIMIT)
+        need(expectedSize in 0..fileLimit(path), BundleError.LIMIT)
         val bytes = asset(path, expectedSize, BundleError.COMPLETENESS)
         need(bytes.size == expectedSize, BundleError.COMPLETENESS)
         return bytes

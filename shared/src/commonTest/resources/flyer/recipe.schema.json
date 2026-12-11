@@ -402,6 +402,7 @@
           "dependentRequired": { "value": ["equals"], "equals": ["value"] },
           "additionalProperties": false
         },
+        "cropVariant": { "type": "string", "pattern": "^[A-Za-z0-9]{1,16}$" },
         "images": {
           "propertyNames": { "pattern": "^[A-Za-z0-9]{1,16}$" },
           "type": "object",
@@ -436,6 +437,7 @@
         "op",
         "number"
       ],
+      "dependentRequired": { "cropVariant": ["images"] },
       "additionalProperties": false,
       "oneOf": [
         {

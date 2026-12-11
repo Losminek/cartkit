@@ -10,8 +10,56 @@ import kotlinx.coroutines.flow.*
 import org.testng.annotations.Test
 
 class FlyerViewerStateTest {
+    @Test fun defaultChoosesTheBranchThenChainThenANewListWhenEmpty() {
+        val store = Uuid.random()
+        val north = ShoppingList(Uuid.random(), 1, 1, null, 1, "Sever", ListKind.STORE, store, null, false, "001")
+        val south = north.copy(id = Uuid.random(), updatedAt = 2, branchId = "002")
+        fun target(lists: List<ShoppingList>, branch: String?) =
+            cz.cartkit.shared.list.defaultFlyerTarget(lists, setOf(store), branch)
+        assertEquals(north, target(listOf(south, north), "001"))
+        assertEquals(south, target(listOf(south, north), null))
+        assertNull(target(listOf(north.copy(archived = true)), "001"))
+    }
+
+    @Test fun pennyKeepsTheLabelAndExcludesAmbiguousCurrencyBlocks() {
+        val crop = NormRect(0.0, 0.0, 1.0, 1.0)
+        val label = PennyTextBlock("Máslo", NormRect(.1, .2, .2, .1))
+        assertEquals("Měkčený", pennySuggestion(listOf(label.copy(text = "Měkčený")), crop)?.name)
+        val price = NormRect(.4, .2, .2, .1)
+        val split = listOf(label, PennyTextBlock("1990", price), PennyTextBlock("Kč", NormRect(.61, .2, .08, .1)))
+        assertEquals(cz.cartkit.shared.ocr.OcrSuggestion("Máslo", null), pennySuggestion(split, crop))
+        for (text in listOf("1990 Kč", "Kč1990", "19⁹⁰ Kč")) {
+            val result = assertNotNull(pennySuggestion(listOf(label, PennyTextBlock(text, price)), crop))
+            assertEquals("Máslo", result.name)
+            assertEquals(if (text == "19⁹⁰ Kč") 1990L else null, result.priceMinor)
+        }
+    }
+
+    @Test fun viewerChoiceSurvivesMultipleCropsUntilClose() {
+        val choice = ViewerTarget()
+        val default = Uuid.random()
+        val other = Uuid.random()
+        assertEquals(default, choice.resolve(default))
+        choice.choose(other)
+        assertEquals(other, choice.resolve(default))
+        choice.choose(null)
+        assertNull(choice.resolve(default))
+        choice.reset()
+        assertEquals(default, choice.resolve(default))
+    }
+
+    @Test fun failedHdTransferLeavesDisplayedBytesAvailable() = runBlocking {
+        val displayed = byteArrayOf(1)
+        suspend fun crop(read: suspend () -> ByteArray?) = optionalHd(read) ?: displayed
+        assertSame(displayed, crop { throw java.io.IOException() })
+        assertSame(displayed, crop { throw CancellationException() })
+        assertSame(displayed, crop { null })
+        val hd = byteArrayOf(2)
+        assertSame(hd, crop { hd })
+    }
+
     @Test fun failedTargetReloadHidesStaleOptionsAndAllowsASecondLookup() {
-        val list = ShoppingList(Uuid.random(), 1, 1, null, 1, "Košík", ListKind.FREE, null, null, false)
+        val list = ShoppingList(Uuid.random(), 1, 1, null, 1, "Košík", ListKind.FREE, null, null, false, null)
         val draft = OfferPreview(OfferSelection(null, null), "2026-12-10", listOf(list), list.id,
             "Čaj", "19,90", null, false)
         val failed = draft.withTargets(null)

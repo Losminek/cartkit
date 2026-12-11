@@ -75,6 +75,7 @@ internal data class CardData(
     val barcodeEncoding: String?,
     val tileStyle: String,
     val customImagePath: String?,
+    val customerNumber: String? = null,
 ) {
     fun row() = Card(
         id = uuid(id),
@@ -96,6 +97,8 @@ internal data class CardData(
         barcodeEncoding = barcodeEncoding,
         tileStyle = tileStyle,
         customImagePath = customImagePath,
+        // A blank or padded value from a foreign backup is stored like saveCard would store it.
+        customerNumber = customerNumber?.trim()?.takeIf { it.isNotEmpty() },
     )
 }
 
@@ -119,6 +122,7 @@ private fun Card.data() = CardData(
     barcodeEncoding = barcodeEncoding,
     tileStyle = tileStyle,
     customImagePath = customImagePath,
+    customerNumber = customerNumber,
 )
 
 @Serializable
@@ -133,6 +137,7 @@ internal data class ShoppingListData(
     val storeId: String?,
     val date: String?,
     val archived: Boolean,
+    val branchId: String? = null,
 ) {
     fun row() = ShoppingList(
         id = uuid(id),
@@ -145,6 +150,7 @@ internal data class ShoppingListData(
         storeId = storeId?.let(::uuid),
         date = date,
         archived = archived,
+        branchId = branchId,
     )
 }
 
@@ -159,6 +165,7 @@ private fun ShoppingList.data() = ShoppingListData(
     storeId = storeId?.toString(),
     date = date,
     archived = archived,
+    branchId = branchId,
 )
 
 @Serializable

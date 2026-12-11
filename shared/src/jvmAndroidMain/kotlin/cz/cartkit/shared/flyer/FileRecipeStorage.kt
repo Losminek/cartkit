@@ -33,15 +33,14 @@ internal fun Path.bounded(max: Int): ByteArray {
 
 internal fun directoryFiles(dir: Path): Map<String, ByteArray> {
     val result = mutableMapOf<String, ByteArray>()
-    var total = 0
+    val budget = BundleBudget()
     Files.newDirectoryStream(dir).use { paths ->
         for (path in paths) {
             val name = path.fileName.toString()
             if (name == "manifest.json" || name == "manifest.sig") continue
             checkPath(name)
-            need(result.size < BUNDLE_FILES, BundleError.LIMIT)
-            val bytes = path.bounded(minOf(RECIPE_BYTES, BUNDLE_BYTES - total))
-            total += bytes.size
+            val bytes = path.bounded(budget.remaining(name))
+            budget.add(name, bytes.size.toLong())
             result[name] = bytes
         }
     }

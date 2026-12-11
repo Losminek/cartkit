@@ -9,7 +9,7 @@ import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.flyer.FlyerWebLinks
 
 internal fun recipeWebUrl(active: FlyerWebLinks, chain: String) =
-    if (ChainCatalog.entries.any { it.id == chain }) active.webUrl(chain) else null
+    if (ChainCatalog.entries.any { it.id == chain }) active.webUrl(chain).takeIf { it.isNotBlank() } else null
 
 internal fun launchFlyerWeb(url: String?, tab: (String) -> Unit, browser: (String) -> Unit): Boolean {
     if (url == null) return false

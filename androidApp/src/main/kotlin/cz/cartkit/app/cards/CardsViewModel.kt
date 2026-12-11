@@ -41,11 +41,17 @@ data class Draft(
     val id: Uuid = Uuid.random(), val original: Card? = null, val originalStore: Store? = null,
     val chain: String? = null, val name: String = "", val color: Long = 0xff317567,
     val number: String = "", val value: String = "", val format: BarcodeFormat = BarcodeFormat.EAN_13,
-    val encoding: String? = null, val note: String = "", val date: String = "",
+    val customerNumber: String = "", val encoding: String? = null, val note: String = "", val date: String = "",
     val tile: TileStyle = TileStyle.AUTO, val paths: Map<PhotoSlot,String> = emptyMap(),
     val prepared: Map<PhotoSlot,PreparedPhoto> = emptyMap(),
     val barcodeInputMode: BarcodeInputMode = if (original == null) BarcodeInputMode.AUTO else BarcodeInputMode.VERBATIM,
 ) {
+    internal fun writeFields(card: Card, photos: Map<PhotoSlot, String>) = card.copy(
+        customerNumber = customerNumber, note = note.ifBlank { null }, validUntil = date.ifBlank { null },
+        tileStyle = tile.name, barcodeEncoding = encoding, frontPhotoPath = photos[PhotoSlot.FRONT],
+        backPhotoPath = photos[PhotoSlot.BACK], customImagePath = photos[PhotoSlot.CUSTOM],
+    )
+
     val autoFormat get() = barcodeInputMode == BarcodeInputMode.AUTO
     val rawBarcodeValue get() = value.ifEmpty { number }
     val effectiveBarcodeValue get() = when (barcodeInputMode) {
@@ -58,6 +64,7 @@ data class CardFieldError(val field: CardField, val message: Int)
 
 data class CardsState(
     val rows: List<StoreCard> = emptyList(), val page: Page = Page.GRID,
+    val favoriteChains: Set<String> = emptySet(),
     val selected: Uuid? = null, val draft: Draft? = null, val error: Int? = null,
     val invalidCode: BarcodeError? = null, val fieldError: CardFieldError? = null, val validationAttempt: Long = 0,
     val busy: Boolean = false,
@@ -89,7 +96,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
             var first = true
             changes.collect {
                 try {
-                    val (latest, cleanupFailed) = io {
+                    val (latest, favorites, cleanupFailed) = io {
                         val rows = rows()
                         var failed = false
                         if (first) {
@@ -98,12 +105,12 @@ class CardsViewModel internal constructor(private val app: Application, changes:
                             failed = runCatching { cleanPhotos() }.isFailure
                             first = false
                         }
-                        rows to failed
+                        Triple(rows, repo.stores().filter { it.favorite }.mapNotNull { it.chainId }.toSet(), failed)
                     }
                     mutable.update { state ->
                         if (state.page == Page.DETAIL && latest.none { it.card.id == state.selected })
-                            state.copy(rows = latest, page = Page.GRID, selected = null)
-                        else state.copy(rows = latest, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
+                            state.copy(rows = latest, favoriteChains = favorites, page = Page.GRID, selected = null)
+                        else state.copy(rows = latest, favoriteChains = favorites, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
@@ -141,10 +148,10 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     }
 
     fun begin() { mutable.update { it.copy(page = Page.STORES, draft = Draft(), error = null) } }
-    fun choose(chain: Chain?) = action {
+    fun choose(chain: Chain?, customName: String = "") = action {
         val existing = chain?.let { c -> io { repo.stores().firstOrNull { it.chainId == c.id } } }
         mutable.update { it.copy(page = Page.METHOD, draft = Draft(originalStore = existing, chain = chain?.id,
-            name = existing?.name ?: chain?.name.orEmpty(), color = existing?.colorArgb ?: chain?.color ?: 0xff317567)) }
+            name = existing?.name ?: chain?.name ?: customName, color = existing?.colorArgb ?: chain?.color ?: 0xff317567)) }
     }
     fun form() { mutable.update { it.copy(page = Page.FORM, choices = emptyList()) } }
     fun camera(slot: PhotoSlot?) { mutable.update { it.copy(page = Page.CAMERA, cameraSlot = slot, error = null) } }
@@ -258,7 +265,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
         // derived from a grouped number could silently rewrite an imported card's separate code.
         val draft = Draft(
             id = card.id, original = card, originalStore = store, chain = store.chainId,
-            name = store.name, color = store.colorArgb, number = card.number,
+            name = store.name, color = store.colorArgb, number = card.number, customerNumber = card.customerNumber.orEmpty(),
             value = card.barcodeValue.takeUnless { it == card.number }.orEmpty(),
             format = BarcodeFormat.entries.find { it.name == card.barcodeFormat } ?: BarcodeFormat.NONE,
             encoding = card.barcodeEncoding, note = card.note.orEmpty(), date = card.validUntil.orEmpty(),
@@ -273,6 +280,8 @@ class CardsViewModel internal constructor(private val app: Application, changes:
             FieldLimits.oversizedCardField(draft.number, draft.value, draft.note, draft.encoding, draft.date)
         val issue = when {
             oversized != null -> CardFieldError(oversized, R.string.card_field_limit)
+            !FieldLimits.validCustomerNumber(draft.customerNumber) ->
+                CardFieldError(CardField.CUSTOMER_NUMBER, R.string.customer_number_invalid)
             draft.name.isBlank() -> CardFieldError(CardField.NAME, R.string.card_required)
             draft.number.isBlank() -> CardFieldError(CardField.NUMBER, R.string.card_required)
             draft.date.isNotBlank() && runCatching { LocalDate.parse(draft.date).toString() }.getOrNull() != draft.date ->
@@ -319,10 +328,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
             }
             repo.saveCard(draft.id, draft.original, draft.originalStore?.id, draft.chain, draft.name.trim(),
                 draft.color, draft.number, draft.format.name, value, draft.originalStore) { card ->
-                card.copy(note = draft.note.ifBlank { null }, validUntil = draft.date.ifBlank { null },
-                    tileStyle = draft.tile.name, barcodeEncoding = draft.encoding,
-                    frontPhotoPath = paths[PhotoSlot.FRONT], backPhotoPath = paths[PhotoSlot.BACK],
-                    customImagePath = paths[PhotoSlot.CUSTOM])
+                draft.writeFields(card, paths)
             }
         } catch (failure: Exception) {
             try { cleanPhotos() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }

@@ -37,7 +37,7 @@ class ReminderBackupPreviewTest {
         val incoming = local.copy(stores = listOf(removed, newStore), reminders = listOf(
             local.reminders.single().copy(id = Uuid.random(), storeId = newStore.id)))
         val file = storage.root.resolve("reminders.zip")
-        NativeZipFormat(TransferPhotoCodec, Clock.System).export(incoming, storage.root, storage.root, file, "test", false)
+        NativeZipFormat(TransferPhotoCodec, Clock.System).export(incoming, storage.root, storage.root, file, "test")
         val settings = hasClickAction() and hasText(ui.activity.getString(R.string.settings))
         ui.waitUntil(10_000) { ui.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(settings).performClick()

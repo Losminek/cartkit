@@ -9,6 +9,8 @@ import cz.cartkit.shared.openShoppingRepository
 import cz.cartkit.shared.list.ItemPhotos
 import cz.cartkit.shared.list.itemCleanupDue
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** The UI can have overlapping activity instances. Publication and garbage collection share a lock. */
 internal object CardStorage {
@@ -45,11 +47,11 @@ internal object CardStorage {
         testRoot?.let { checkNotNull(instance) }).also { recipeServices = it }
 
     private var logoService: CardLogos? = null
-    @Synchronized fun logos(app: Application) = logoService ?: (if (testRoot == null) {
-        CardLogos(app, cz.cartkit.shared.chain.OkLogoTransport(cz.cartkit.app.recipes.Recipes.http), null)
-    } else {
-        CardLogos(app, IsolatedLogoTransport(), checkNotNull(instance))
-    }).also { logoService = it }
+    @Synchronized fun logos(app: Application): CardLogos {
+        logoService?.let { return it }
+        val recipes = recipes(app)
+        return CardLogos(recipes.bundles()) { recipes.scheduler()?.check() }.also { logoService = it }
+    }
     private var instance: ShoppingRepository? = null
     private var recovered = false
     private val scratchLock = Any()
@@ -68,6 +70,18 @@ internal object CardStorage {
         val database = instance ?: openShoppingRepository(app).also { instance = it }
         if (!recovered) {
             cz.cartkit.shared.backup.RestoreFiles(mediaRoot(app), database).recover()
+            val legacy = mediaRoot(app).toPath().resolve("logos")
+            try {
+                if (Files.isDirectory(legacy, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.newDirectoryStream(legacy).use { paths -> paths.forEach(Files::deleteIfExists) }
+                }
+                Files.deleteIfExists(legacy)
+            } catch (_: java.io.IOException) {
+                android.util.Log.w("CardStorage", "Legacy logo cleanup incomplete")
+            } catch (_: java.nio.file.DirectoryIteratorException) {
+                android.util.Log.w("CardStorage", "Legacy logo directory unreadable")
+            }
+            if (testRoot == null) app.deleteSharedPreferences("recipe-logo-sources")
             recovered = true
         }
         return database

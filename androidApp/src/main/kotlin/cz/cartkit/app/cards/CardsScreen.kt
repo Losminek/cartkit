@@ -27,18 +27,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.cartkit.app.R
 import cz.cartkit.shared.card.*
-import cz.cartkit.shared.chain.ChainCatalog
+import cz.cartkit.shared.chain.Chain
+import cz.cartkit.shared.chain.ChainCategory
+import cz.cartkit.shared.chain.searchChains
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.*
 import cz.cartkit.shared.chain.TileImage
 import cz.cartkit.shared.chain.tileImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+
+@Composable
+internal fun CardRecipeCheckEffect(logos: CardLogos?, model: CardsViewModel, webLogos: Boolean) {
+    LaunchedEffect(logos, model, webLogos) {
+        if (webLogos) logos?.checkWhileCardsOpen(model.state.map { it.rows })
+    }
+}
 
 @Composable
 fun CardsScreen(model: CardsViewModel, boost: Boolean, webLogos: Boolean,
                 storeLists: @Composable (cz.cartkit.shared.model.Store) -> Unit = {}) {
     val state by model.state.collectAsState()
     val media by model.media.collectAsState()
+    CardRecipeCheckEffect(media?.logos, model, webLogos)
     var pickerSlot by rememberSaveable { mutableStateOf<PhotoSlot?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null && state.draft != null) {
@@ -81,13 +95,7 @@ fun CardsScreen(model: CardsViewModel, boost: Boolean, webLogos: Boolean,
                     }
                 }
             }
-            Page.STORES -> CardColumn {
-                Text(stringResource(R.string.choose_store), style = MaterialTheme.typography.titleMedium)
-                Button(onClick = { model.choose(null) }) { Text(stringResource(R.string.other_store)) }
-                ChainCatalog.entries.forEach { chain ->
-                    OutlinedButton(onClick = { model.choose(chain) }, Modifier.fillMaxWidth()) { Text(chain.name) }
-                }
-            }
+            Page.STORES -> StorePicker(state, media?.logos, webLogos, model::choose)
             Page.METHOD -> state.draft?.let { draft -> CardColumn {
                 StoreFields(draft, model)
                 Button(onClick = { model.camera(null) }) { Text(stringResource(R.string.card_scan)) }
@@ -135,7 +143,7 @@ internal fun <T> Choice(label: String, current: T, options: List<T>, title: @Com
 })
 
 @Composable
-private fun StoreTile(row: StoreCard, files: PhotoFiles, logos: CardLogos, enabled: Boolean, open: () -> Unit) {
+internal fun StoreTile(row: StoreCard, files: PhotoFiles, logos: CardLogos, enabled: Boolean, open: () -> Unit) {
     val (card, store) = row
     val path = when (card.tileStyle) {
         TileStyle.PHOTO.name -> card.frontPhotoPath
@@ -147,21 +155,17 @@ private fun StoreTile(row: StoreCard, files: PhotoFiles, logos: CardLogos, enabl
     } }
     val color = opaqueStoreColor(store.colorArgb)
     val ink = if (darkInk(color)) Color.Black else Color.White
-    val version by logos.version.collectAsState()
-    val logo = remember(store.chainId, version, enabled) { if (enabled) logos.file(store.chainId) else null }
-    val cached by produceState(false, logo, version) {
-        value = logo != null && withContext(Dispatchers.IO) { logo.isFile }
-    }
-    val source = tileImage(card.tileStyle, logo != null, enabled, cached,
+    val logo = bundleLogo(logos, store.chainId, enabled && card.tileStyle == TileStyle.AUTO.name, 128.dp)
+    val source = tileImage(card.tileStyle, store.chainId != null, enabled, logo != null,
         card.frontPhotoPath != null, card.customImagePath != null)
     Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Color(color))
         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = stringResource(R.string.open_card), onClick = open).padding(12.dp)) {
         Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
-            Text(store.name.take(1), style = MaterialTheme.typography.headlineMedium, color = ink)
+            if (source != TileImage.LOGO) Text(store.name.take(1), style = MaterialTheme.typography.headlineMedium, color = ink)
             if (source in setOf(TileImage.FRONT, TileImage.CUSTOM) && image != null)
                 StoredPhoto(image, null, Modifier.fillMaxSize(), Color(color))
-            if (source == TileImage.LOGO && logo != null) key(version, store.chainId) {
-                StoredPhoto(logo, null, Modifier.fillMaxSize(), Color(color))
+            if (source == TileImage.LOGO && logo != null) {
+                Image(logo, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
             }
         }
         Text(store.name, style = MaterialTheme.typography.titleMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -175,4 +179,69 @@ internal fun StoredPhoto(file: File, description: String?, modifier: Modifier, b
         value = withContext(Dispatchers.IO) { if (file.isFile) BitmapFactory.decodeFile(file.path)?.asImageBitmap() else null }
     }
     pixels?.let { Image(it, description, modifier.background(background), contentScale = ContentScale.Fit) }
+}
+
+@Composable
+private fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean, choose: (Chain?, String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val matches = remember(query) { searchChains(query) }
+    val personal = remember(state.rows, state.favoriteChains) {
+        state.favoriteChains + state.rows.mapNotNull { it.store.chainId }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(stringResource(R.string.choose_store), style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() })
+        OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.store_search)) })
+        LazyVerticalGrid(GridCells.Adaptive(96.dp), contentPadding = PaddingValues(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = { choose(null, "") }) { Text(stringResource(R.string.other_store)) }
+            }
+            if (matches.isEmpty() && query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = { choose(null, query.trim()) }) {
+                    Text(stringResource(R.string.store_add_custom, query.trim()))
+                }
+            }
+            fun section(title: Int, chains: List<Chain>) {
+                if (chains.isEmpty()) return
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(stringResource(title), style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(vertical = 6.dp).semantics { heading() })
+                }
+                items(chains, key = { it.id }) { chain ->
+                    val category = stringResource(categoryLabel(chain.category))
+                    val description = stringResource(R.string.store_avatar, chain.name, category)
+                    val bitmap = bundleLogo(logos, chain.id, enabled, 48.dp)
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(chain, "") }
+                        .clearAndSetSemantics { contentDescription = description }
+                        .padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(48.dp).clip(CircleShape).background(Color(chain.color)), contentAlignment = Alignment.Center) {
+                            if (bitmap == null) Text(chain.name.take(1), color = if (darkInk(chain.color)) Color.Black else Color.White)
+                            else Image(bitmap, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit)
+                        }
+                        Text(chain.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                }
+            }
+            section(R.string.store_yours, matches.filter { it.id in personal })
+            val remaining = matches.filterNot { it.id in personal }.groupBy { it.category }
+            for (category in ChainCategory.entries) section(categoryLabel(category), remaining[category].orEmpty())
+        }
+    }
+}
+
+private fun categoryLabel(category: ChainCategory) = when (category) {
+    ChainCategory.GROCERY -> R.string.category_grocery
+    ChainCategory.WHOLESALE -> R.string.category_wholesale
+    ChainCategory.DRUGSTORE -> R.string.category_drugstore
+    ChainCategory.PHARMACY -> R.string.category_pharmacy
+    ChainCategory.SPORT -> R.string.category_sport
+    ChainCategory.FASHION -> R.string.category_fashion
+    ChainCategory.HOME -> R.string.category_home
+    ChainCategory.ELECTRONICS -> R.string.category_electronics
+    ChainCategory.FUEL -> R.string.category_fuel
+    ChainCategory.KIDS -> R.string.category_kids
+    ChainCategory.OTHER -> R.string.category_other
 }

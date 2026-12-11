@@ -9,6 +9,12 @@
   (číslo a formát).
 - Otevře kartu → kód přes celou šířku na bílém pozadí, **plný jas** (`screenBrightness = 1f` jen
   po dobu zobrazení), pod kódem číslo čitelné pro ruční zadání. 1D kódy volitelně na šířku.
+- Pokud obchod vydává také číslo zákazníka, lze ho vyplnit pod hodnotou kódu. Pole přijímá jeden
+  řádek textu do 64 znaků a zachovává počáteční nuly. Vyplněné číslo se v detailu objeví pod číslem
+  karty. U každého čísla je tlačítko „Kopírovat“. Hledání najde i část čísla zákazníka bez diakritiky.
+  Vlastní záloha číslo zákazníka uchová. Formát Catima ho při importu i exportu vynechává.
+- Klepnutím na přední či zadní fotku v detailu nebo na libovolný náhled fotky ve formuláři se otevře
+  prohlížeč. Dvojklep přiblíží místo klepnutí, dvěma prsty lze měnit měřítko až do 5×.
 - Pod kódem jsou **letáky obchodu** (náhledy aktuálních a příštích), pak „Seznamy pro tento obchod“.
 - Seznam karet je řazený podle oblíbených, posledního použití nebo ručně a jde v něm vyhledávat.
 
@@ -45,9 +51,15 @@ U těchto variant i u neznámého typu nabídne přečtené číslo a možnost p
   ručním přidání upozorní textem u známých řetězců. Statický zákaznický kód (např. Lidl Plus ID)
   funkční být může, ověří fyzický test u pokladny ([testování](../testovani.md)).
 - Laserové čtečky displej nepřečtou → číslo pod kódem.
-- **Vzhled dlaždice (D20):** u známého řetězce primárně logo stažené z webu obchodu (podmínky
+- **Vzhled dlaždice (D44):** u známého řetězce primárně logo z aktivní ověřené sady (podmínky
   v [bezpečnostním modelu](../bezpecnost.md) §4). Záloha je barva řetězce + iniciála. Uživatel může u karty zvolit
   „Logo / Barva / Fotka karty / Vlastní obrázek“. Loga se nepřibalují.
+  Kontrola sady při zobrazení záložky Karty (výchozí záložka, typicky po spuštění aplikace)
+  vyžaduje zapnutou volbu „Loga obchodů“ a alespoň jednu kartu známého řetězce. Platí to i při přidání první takové karty.
+  Plánovač dovolí další pokus nejdřív 24 h od posledního kontaktu, po chybě před kontaktem za 5 min.
+  Po zapnutí log v Nastavení se podmínky vyhodnotí při dalším zobrazení Karet. Po vypnutí log už běžící kontrola doběhne.
+  Po aktivaci sady se
+  dostupná loga na zobrazených dlaždicích v režimu AUTO objeví i bez restartu.
 - **Sken (D18):** CameraX + zxing-cpp, z galerie a screenshotu přes zxing-cpp nad bitmapou.
 - Při skenu, ručním zadání a změně kódu se kontroluje celá délka EAN nebo UPC včetně kontrolní číslice.
   Jen při importu z Catimy aplikace dopočte kontrolní číslici, pokud je hodnota právě o jednu číslici kratší.

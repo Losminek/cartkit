@@ -1,6 +1,10 @@
 package cz.cartkit.app
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
@@ -19,6 +23,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cz.cartkit.app.media.PhotoCodec
+import cz.cartkit.app.media.PhotoProfile
+import cz.cartkit.shared.card.PhotoSlot
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.CardsViewModel
 import cz.cartkit.app.cards.Page
@@ -69,6 +76,9 @@ class CardDraftTest {
             field(R.string.barcode_value).performTextReplacement("123")
             saveAndCheck(R.string.barcode_value, R.string.barcode_length)
             field(R.string.barcode_value).performTextReplacement("5901234123457")
+            field(R.string.customer_number_optional).performScrollTo().performTextReplacement("X".repeat(65))
+            saveAndCheck(R.string.customer_number_optional, R.string.customer_number_invalid)
+            field(R.string.customer_number_optional).performTextReplacement("")
             field(R.string.card_date).performScrollTo().performTextReplacement("2026-02-31")
             saveAndCheck(R.string.card_date, R.string.card_date_invalid)
         }
@@ -87,6 +97,7 @@ class CardDraftTest {
             fun field(id: Int) = ui.onNode(hasSetTextAction() and hasText(app.getString(id)))
             field(R.string.store_name).performTextReplacement("Zahrada")
             field(R.string.card_number).performTextReplacement(number)
+            field(R.string.customer_number_optional).performScrollTo().performTextReplacement("C-0007")
             ui.onNodeWithText(app.getString(R.string.card_format_auto_hint)).performScrollTo().assertIsDisplayed()
             ui.onNodeWithText(app.getString(R.string.card_save)).performScrollTo().performClick()
             val saved = runBlocking {
@@ -99,6 +110,69 @@ class CardDraftTest {
             ui.waitUntil(5_000) { ui.onAllNodes(barcode).fetchSemanticsNodes().isNotEmpty() }
             ui.onNode(barcode).assertIsDisplayed()
             ui.onNodeWithText(number).assertIsDisplayed()
+            assertEquals("C-0007", saved.customerNumber)
+            ui.onNodeWithText("C-0007").performScrollTo().assertIsDisplayed()
+            for ((action, expected) in listOf(R.string.copy_customer_number to "C-0007", R.string.copy_card_number to number)) {
+                ui.onNodeWithContentDescription(app.getString(action)).performScrollTo().performClick()
+                scenario.onActivity { activity ->
+                    val manager = requireNotNull(activity.getSystemService(ClipboardManager::class.java))
+                    val clip = requireNotNull(manager.primaryClip)
+                    assertEquals(expected, clip.getItemAt(0).text.toString())
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        assertTrue(clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun draftAndSavedCardPhotosOpenAndSurviveRecreation() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val slots = mapOf(PhotoSlot.FRONT to R.string.photo_front, PhotoSlot.BACK to R.string.photo_back,
+            PhotoSlot.CUSTOM to R.string.photo_custom)
+        val bitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+        val photos = try {
+            slots.keys.associateWith { PhotoCodec.prepare(bitmap, CardStorage.photoScratch(app), PhotoProfile.CARD) }
+        } finally { bitmap.recycle() }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: CardsViewModel
+            scenario.onActivity { activity ->
+                model = ViewModelProvider(activity)[CardsViewModel::class.java]
+                model.begin()
+                model.field { it.copy(name = "Sad", number = "0007", prepared = photos) }
+                model.form()
+            }
+            fun showAndClose(label: Int, recreate: Boolean = false) {
+                val description = hasContentDescription(app.getString(label))
+                val thumbnail = description and hasClickAction()
+                ui.waitUntil(5_000) { ui.onAllNodes(thumbnail).fetchSemanticsNodes().isNotEmpty() }
+                val preview = ui.onNode(thumbnail)
+                assertEquals(app.getString(R.string.open_photo),
+                    preview.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label)
+                preview.performScrollTo().performClick()
+                val image = description and hasAnyAncestor(isDialog())
+                fun expectImage() {
+                    ui.waitUntil(5_000) { ui.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() }
+                    ui.onNode(image).assertIsDisplayed()
+                }
+                expectImage()
+                if (recreate) {
+                    scenario.recreate()
+                    expectImage()
+                }
+                ui.onNodeWithText(app.getString(R.string.item_photo_close)).performClick()
+                ui.onNode(isDialog()).assertDoesNotExist()
+            }
+
+            slots.values.forEach { showAndClose(it, recreate = it == R.string.photo_custom) }
+            ui.onNodeWithText(app.getString(R.string.card_save)).performScrollTo().performClick()
+            val saved = runBlocking {
+                withTimeout(10_000) { model.state.first { it.page == Page.GRID && it.draft == null } }
+            }.rows.single { it.store.name == "Sad" }
+            scenario.onActivity { model.open(saved.card.id) }
+            showAndClose(R.string.photo_front, recreate = true)
+            showAndClose(R.string.photo_back)
+            ui.onNodeWithText(app.getString(R.string.customer_number)).assertDoesNotExist()
         }
     }
 

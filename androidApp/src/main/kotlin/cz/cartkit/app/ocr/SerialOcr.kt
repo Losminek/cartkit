@@ -10,9 +10,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** The worker unregisters the JNI callback before clearing/recycling the native object. */
-internal class OcrCall {
+internal class OcrCall(private val deadline: TimeMark) {
+    @Volatile var best: OcrResult? = null
+        private set
+
+    fun completedPass(result: OcrResult) { best = result }
+
+    fun canRepeat(previousPass: Duration) = !cancelled && -deadline.elapsedNow() > previousPass
+
     @Volatile var cancelled = false
         private set
     private var stop: (() -> Unit)? = null
@@ -53,10 +64,11 @@ internal class SerialOcr(
 
     override suspend fun recognize(image: OcrImage): OcrOutcome {
         image.failure()?.let { return OcrOutcome.Failure(it) }
+        // The native worker and the caller share one deadline, including time queued at the gate.
+        val call = OcrCall(TimeSource.Monotonic.markNow() + timeoutMillis.milliseconds)
         return try {
             withTimeoutOrNull(timeoutMillis) {
                 gate.lock()
-                val call = OcrCall()
                 val result = CompletableDeferred<OcrOutcome>()
                 synchronized(this@SerialOcr) {
                     if (closed) {
@@ -88,7 +100,7 @@ internal class SerialOcr(
                     call.cancel()
                     throw e
                 }
-            } ?: OcrOutcome.Failure(OcrFailure.TIMEOUT)
+            } ?: call.best?.let { OcrOutcome.Success(it) } ?: OcrOutcome.Failure(OcrFailure.TIMEOUT)
         } catch (_: CancellationException) {
             OcrOutcome.Failure(OcrFailure.CANCELLED)
         }

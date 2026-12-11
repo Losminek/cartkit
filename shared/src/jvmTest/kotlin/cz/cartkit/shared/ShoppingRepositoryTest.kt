@@ -1,6 +1,7 @@
 package cz.cartkit.shared
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import cz.cartkit.shared.card.CustomerNumberRepositoryTest
 import cz.cartkit.shared.db.NakupyDatabase
 import java.nio.file.Files
 import java.sql.SQLException
@@ -15,13 +16,13 @@ import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.Test
 
-class ShoppingRepositoryTest {
+class ShoppingRepositoryTest : CustomerNumberRepositoryTest() {
     private var millis = 0L
     private val clock = object : Clock {
         override fun now() = Instant.fromEpochMilliseconds(millis)
     }
     private lateinit var driver: JdbcSqliteDriver
-    private lateinit var repo: ShoppingRepository
+    protected override lateinit var repo: ShoppingRepository
 
     private fun connect(url: String) = JdbcSqliteDriver(
         url, Properties().apply { setProperty("foreign_keys", "true") },

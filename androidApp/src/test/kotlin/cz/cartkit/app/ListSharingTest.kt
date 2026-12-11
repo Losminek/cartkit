@@ -45,6 +45,26 @@ class ListSharingTest {
         assertEquals(IncomingList.None, incomingList(Intent.ACTION_SEND, "text/plain", { false }, { error("bad parcel") }))
     }
 
+    @Test fun activityDispatchLimitsChoiceToSingleShortExternalText() {
+        fun text(input: String) = activityInput(Intent.ACTION_SEND, "text/plain", { false }) { input }
+        assertEquals(IncomingList.Text("Čaj", offerItem = true), text("Čaj"))
+        assertTrue(assertIs<IncomingList.Text>(text("a".repeat(120))).offerItem)
+        assertEquals(IncomingList.Text("Čaj", offerItem = true), text("\u200b".repeat(150) + "Čaj\ufeff"))
+        assertEquals(IncomingList.Text("\u200b\ufeff"), text("\u200b\ufeff"))
+        for (long in listOf("a".repeat(121), "a\r\nb", "a\u2028b")) assertEquals(IncomingList.Text(long), text(long))
+        assertEquals(IncomingList.InvalidImage, activityInput(Intent.ACTION_SEND, "image/png", { true }) { "file://fake" })
+        assertEquals(IncomingList.None, activityInput(Intent.ACTION_SEND_MULTIPLE, "image/png", { true }) { error("unused") })
+    }
+
+    @Test fun boundedImageStreamRequiresMatchingMimeAndSignature() {
+        val png = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10) + ByteArray(72)
+        assertContentEquals(png, sharedImageBytes(png.inputStream(), "image/png", limit = png.size))
+        for (mime in listOf("image/jpeg", "image/gif", null))
+            assertFailsWith<IllegalArgumentException> { sharedImageBytes(png.inputStream(), mime) }
+        assertFailsWith<IllegalArgumentException> { sharedImageBytes("invalid".byteInputStream(), "image/png") }
+        assertFailsWith<IllegalArgumentException> { sharedImageBytes(png.inputStream(), "image/png", limit = png.size - 1) }
+    }
+
     @Test fun emptyTextHasNoPreview() {
         val incoming = assertIs<IncomingList.Text>(send(" \r\n\t"))
         assertEquals(TextImport.Empty, importText(incoming.value))

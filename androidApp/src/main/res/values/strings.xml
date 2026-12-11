@@ -59,6 +59,13 @@
     <string name="photo_back">Zadní strana</string>
     <string name="photo_custom">Vlastní obrázek</string>
     <string name="photo_item">Fotka položky</string>
+    <string name="customer_number_optional">Číslo zákazníka (nepovinné)</string>
+    <string name="customer_number">Číslo zákazníka</string>
+    <string name="customer_number_invalid">Zadejte nejvýše 64 znaků na jednom řádku.</string>
+    <string name="card_copy">Kopírovat</string>
+    <string name="copy_card_number">Kopírovat číslo karty</string>
+    <string name="copy_customer_number">Kopírovat číslo zákazníka</string>
+    <string name="number_copied">Zkopírováno</string>
     <string name="card_number">Číslo karty</string>
     <string name="card_format">Formát kódu</string>
     <string name="card_format_auto_hint">Formát se rozpozná z čísla nebo hodnoty kódu. Pokud kód u pokladny nepůjde načíst, zvol formát podle původní karty.</string>
@@ -93,7 +100,7 @@
     <string name="swatch_gold">Zlatá</string>
     <string name="swatch_gray">Šedá</string>
     <string name="swatch_store">Barva obchodu</string>
-    <string name="web_logos">Loga obchodů z webu</string>
+    <string name="web_logos">Loga obchodů</string>
     <string name="backups">Zálohy</string>
     <string name="export_backup">Exportovat zálohu</string>
     <string name="restore_backup">Obnovit ze zálohy</string>
@@ -178,7 +185,7 @@
     <string name="item_photo_desc">Fotka položky %1$s</string>
     <string name="item_photo_draft">Přiložená fotka nové položky</string>
     <string name="item_photo_remove">Odebrat</string>
-    <string name="item_photo_close">Zavřít fotku</string>
+    <string name="item_photo_close">Zavřít</string>
     <string name="item_no_unit">Bez jednotky</string>
     <string name="export_too_many_files">Záloha obsahuje příliš mnoho fotek.</string>
     <string name="export_photo_size">Fotka je příliš velká. Limit je 10 MiB na soubor.</string>
@@ -261,7 +268,8 @@
     <string name="unit_dekagram">dkg</string>
     <string name="open_list">Otevřít seznam</string>
     <string name="open_card">Otevřít kartu</string>
-    <string name="open_photo">Otevřít fotku</string>
+    <string name="photo_unavailable">Fotku se nepodařilo načíst.</string>
+    <string name="open_photo">Zvětšit fotku</string>
     <string name="archived_checked">V košíku</string>
     <string name="archived_unchecked">Zbývá koupit</string>
     <string name="expanded">Rozbaleno</string>
@@ -283,4 +291,20 @@
     <string name="format_maxicode">MaxiCode</string>
     <string name="format_rss_14">GS1 DataBar</string>
     <string name="format_rss_expanded">GS1 DataBar Expanded</string>
+    <string name="store_search">Hledat obchod</string>
+    <string name="store_yours">Vaše obchody</string>
+    <string name="store_add_custom">Přidat jako vlastní obchod „%1$s“</string>
+    <string name="fl_logo_count">Loga v sadě: %1$d</string>
+    <string name="store_avatar">%1$s, %2$s</string>
+    <string name="category_grocery">Potraviny</string>
+    <string name="category_wholesale">Velkoobchod</string>
+    <string name="category_drugstore">Drogerie a parfumerie</string>
+    <string name="category_pharmacy">Lékárny</string>
+    <string name="category_sport">Sport</string>
+    <string name="category_fashion">Móda a obuv</string>
+    <string name="category_home">Nábytek a hobby</string>
+    <string name="category_electronics">Elektro</string>
+    <string name="category_fuel">Čerpací stanice</string>
+    <string name="category_kids">Hračky a děti</string>
+    <string name="category_other">Ostatní</string>
 </resources>

@@ -469,7 +469,7 @@ class FlyerRefresher(
     suspend fun <T> withViewer(key: FlyerKey, cachedOnly: Boolean, allowNetwork: suspend () -> Boolean, block: suspend Viewer.(FlyerResult<List<PageRef>>) -> T): T =
         viewerLock.withLock {
             supervisorScope {
-                val session = Viewer(key, this, allowNetwork)
+                val session = Viewer(key, this, allowNetwork, cachedOnly)
                 cacheLock.withLock { viewer = session }
                 try {
                     val pages = if (cachedOnly) cacheLock.withLock {
@@ -538,7 +538,61 @@ class FlyerRefresher(
     }
 
     inner class Viewer internal constructor(val key: FlyerKey, private val scope: CoroutineScope,
-                                            internal val allowNetwork: suspend () -> Boolean) {
+                                            internal val allowNetwork: suspend () -> Boolean, private val cachedOnly: Boolean) {
+        private val cropLock = Mutex()
+        // Only accessed under cacheLock. A displayed image need not have fitted on disk.
+        internal val displayedUrls = mutableMapOf<Int, String>()
+
+        /** One contact at most. Cache hits and layered pages need no network access. */
+        suspend fun cropImage(number: Int): ByteArray? {
+            val job = scope.async { cropLock.withLock { transfers.withPermit { fetchCrop(number) } } }
+            return try { job.await() } finally { withContext(NonCancellable) { job.cancelAndJoin() } }
+        }
+
+        private suspend fun fetchCrop(number: Int): ByteArray? {
+            val url = cacheLock.withLock {
+                if (viewer !== this) return null
+                val row = cache.page(key, number) ?: return null
+                val options = decodePageImages(row.images)
+                val target = options.cropUrl() ?: return null
+                val path = files.path(key.chain, target)
+                if (path == row.imagePath || displayedUrls[number] == target) return null
+                // Compare against the actual displayed base, including cached variants.
+                val base = displayedUrls[number] ?: row.imagePath?.let { files.storedBase(key.chain, it, options) } ?: return null
+                if (target.substringAfter("://").substringBefore('/') != base.substringAfter("://").substringBefore('/')) return null
+                files.read(path)?.let { return it }
+                if (cachedOnly) return null
+                target
+            }
+            val port = policyPort(key, images, before = {
+                validate(allowNetwork() && branchAllowed(active(), key) && serverRestriction(cache.state(key.chain), now()).allowed,
+                    "Stažení výřezu není povoleno")
+            }, contact = { cache.recordContact(key.chain, now()) },
+                throttle = { cache.mediaFailure(key, it, now(), image = true, reportBranch = false) })
+            val bytes = try { pageImage(port, key.chain, url, redirects = 0) }
+            catch (_: RecipeError) { return null }
+            cacheLock.withLock {
+                if (viewer !== this) return null
+                val room = FLYER_CACHE_BYTES - bytes.size
+                if (files.sizes().values.sum() > room) cache.clean(files, today(), key, key.chain, limit = room)
+                if (files.sizes().values.sum() <= room) files.write(files.path(key.chain, url), bytes)
+            }
+            return bytes
+        }
+
+        suspend fun discardCrop(number: Int, bytes: ByteArray) = cacheLock.withLock {
+            if (viewer !== this) return@withLock
+            val row = cache.page(key, number) ?: return@withLock
+            val url = decodePageImages(row.images).cropUrl() ?: return@withLock
+            val path = files.path(key.chain, url)
+            if (files.read(path)?.contentEquals(bytes) == true) {
+                files.remove(path)
+                cache.forgetImage(path)
+            }
+        }
+
+        fun cachedProducts(): List<FlyerItem> = metadata()?.let { cache.cachedItems(key, it.token)?.items }.orEmpty()
+
         fun metadata(): FlyerMeta? = cachedMetadata(key)
 
         suspend fun cachedPage(number: Int): ByteArray? = cacheLock.withLock {
@@ -587,6 +641,7 @@ class FlyerRefresher(
             val storedBase = if (cached == null || stored == null) null else files.storedBase(key.chain, stored, options)
             // A cached base may have been downloaded at a different viewport width.
             val baseUrl = storedBase ?: imageVariant(options.images, width) ?: return failure(key, FailureKind.DATA)
+            session.displayedUrls[number] = baseUrl
             val overlayPath = if (composer == null) null else files.compositePath(key.chain, baseUrl, options.overlay)
             val isComposite = cached != null && storedBase == null
             val time = now()

@@ -41,7 +41,6 @@ class BackupViewModel(private val app: Application) : AndroidViewModel(app) {
     private val mutable = MutableStateFlow(TransferState())
     internal val state = mutable.asStateFlow()
     private fun scratch() = Files.createTempDirectory(CardStorage.photoScratch(app).toPath(), "saf-").toFile()
-    private suspend fun allowLogos() = readAppearance(app.appearanceStore.data.first()).logos
 
     private var transferJob: Job? = null
 
@@ -75,11 +74,10 @@ class BackupViewModel(private val app: Application) : AndroidViewModel(app) {
         val dir = scratch()
         try {
             val zip = dir.resolve("export.zip")
-            val logos = allowLogos()
             val omitted = synchronized(CardStorage) {
                 val snapshot = repo.snapshot()
                 val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
-                format(forCatima).export(snapshot, CardStorage.mediaRoot(app), dir, zip, version, logos)
+                format(forCatima).export(snapshot, CardStorage.mediaRoot(app), dir, zip, version)
             }
             val descriptor = app.contentResolver.openFileDescriptor(uri, "wt") ?: throw IOException()
             ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
@@ -183,9 +181,8 @@ class BackupViewModel(private val app: Application) : AndroidViewModel(app) {
             val cleaned = synchronized(CardStorage) {
                 // Cache clearing takes this same lock. A toggle cannot clear the cache and then
                 // have an older preference snapshot put the images back.
-                val logos = runBlocking { allowLogos() }
                 val plan = requireNotNull(if (replace) preview.replacement else preview.merged)
-                RestoreFiles(CardStorage.mediaRoot(app), repo).apply(plan, preview.data, replace, logos).also { CardStorage.restored() }
+                RestoreFiles(CardStorage.mediaRoot(app), repo).apply(plan, preview.data, replace).also { CardStorage.restored() }
             }
             mutable.update { it.copy(message = if (cleaned) R.string.import_complete else R.string.import_cleanup) }
         } finally {

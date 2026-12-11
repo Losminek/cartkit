@@ -12,13 +12,13 @@ class OcrCoreTest {
         assertEquals(2000, big.width)
         assertEquals(2000, big.height)
         val small = Preprocessing.apply(OcrImage(100, 40, ByteArray(4000)), OcrConfig.PRE)
-        assertEquals(300, small.width)
-        assertEquals(120, small.height)
+        assertEquals(2250, small.width)
+        assertEquals(900, small.height)
     }
 
     @Test fun luminanceAndOtsu() {
         assertEquals(77, Preprocessing.grayscale(0xffff0000.toInt()).toInt())
-        val input = OcrImage(400, 400, ByteArray(160000) { if (it % 2 == 0) 30 else 190.toByte() })
+        val input = OcrImage(900, 900, ByteArray(810000) { if (it % 2 == 0) 30 else 190.toByte() })
         assertSame(input, Preprocessing.apply(input, OcrConfig.RAW))
         val output = Preprocessing.apply(input, OcrConfig.PRE_BIN)
         assertTrue(output.gray.indices.all { output.gray[it].toInt() == if (it % 2 == 0) 0 else -1 })
@@ -39,12 +39,12 @@ class OcrCoreTest {
 
     @Test fun priceFormsAndRejections() {
         val cases = listOf(
-            "1299 Kč" to 1299L, "do 10.12" to null, "10.12." to null, "od 3. 12." to null, "platí 12.09" to null,
+            "1299 Kč" to null, "do 10.12" to null, "10.12." to null, "od 3. 12." to null, "platí 12.09" to null,
             "19,90" to 1990L, "19,90 Kč" to 1990L, "19.90" to 1990L, "19,-" to 1900L,
             "19.-" to 1900L, "1 299,90" to 129990L, "1\u00a0299,90" to 129990L,
-            "1\u202f299,90" to 129990L, "Kč 19,90" to 1990L, "1990 Kč" to 1990L,
-            "Kč1990" to 1990L, "1990" to null, "−19,90" to null, "- 19,90" to null,
-            "19⁹⁰ Kč" to 1990L, "19⁹⁰" to null,
+            "1\u202f299,90" to 129990L, "Kč 19,90" to 1990L, "1990 Kč" to null,
+            "Kč1990" to null, "1990" to null, "−19,90" to null, "- 19,90" to null,
+            "19⁹⁰ Kč" to 1990L, "Kč1⁹⁰" to 190L, "19⁹⁰" to null,
             "-Kč 19,90" to null, "99 999,99" to 9999999L, "100 000,00" to null, "100000.00" to null,
             "1 kg = 39,80" to null, "39,80/kg" to null, "30 %" to null, "19,90 %" to null,
             "1000 000,00" to null, "12 34,90" to null, "12345 678,90" to null,
@@ -62,11 +62,15 @@ class OcrCoreTest {
             line("10,50", 0.2), line("-30 %", 0.3))))
     }
 
-    @Test fun flattenedPriceRequiresAdjacentCurrency() {
+    @Test fun flattenedPriceRequiresGeometryEvenBesideCurrency() {
         val digits = OcrLine("1990", NormRect(0.1, 0.2, 0.2, 0.1), 90, 0.1)
         val currency = OcrLine("Kč", NormRect(0.32, 0.21, 0.08, 0.08), 90, 0.08)
-        assertEquals(1990L, PriceText.parse(listOf(digits, currency)))
-        assertEquals(1990L, PriceText.parse(listOf(digits.copy(text = "19⁹⁰"), currency)))
+        assertNull(PriceText.parse(listOf(digits, currency)))
+        val raised = digits.copy(text = "19⁹⁰")
+        assertEquals(1990L, PriceText.parse(listOf(raised, currency)))
+        assertNull(PriceText.parse(listOf(raised, currency.copy(box = currency.box.copy(top = 0.7)))))
+        assertEquals(1990L, OcrSuggestion.from(OcrResult(listOf(raised, currency), 1)).priceMinor)
+        assertEquals(1990L, OcrSuggestion.from(OcrResult(listOf(raised.copy(text = "19⁹⁰ Kč")), 1)).priceMinor)
         assertEquals(19900L, PriceText.parse(listOf(digits.copy(text = "199"), currency)))
         assertNull(PriceText.parse(listOf(digits, currency.copy(box = currency.box.copy(top = 0.7)))))
     }

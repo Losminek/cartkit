@@ -350,7 +350,8 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
             if (tab == Tab.CARDS) {
                 CardsScreen(cards, appearance.cardBrightness, appearance.logos) { store ->
                     store.chainId?.let { chain ->
-                        FlyerListing(chain, appearance.logos, all = {
+                        val pick = cz.cartkit.app.lists.screenshotPicker(imports, store.id, null)
+                        FlyerListing(chain, appearance.logos, screenshot = pick, all = {
                             flyerFilter = it
                             manualSelection = false
                             tab = Tab.FLYERS

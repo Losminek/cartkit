@@ -1,9 +1,6 @@
 package cz.cartkit.app.lists
 
 import android.app.DatePickerDialog
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,26 +11,20 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cz.cartkit.app.displayUnit
 import androidx.compose.ui.platform.LocalResources
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.Choice
-import cz.cartkit.app.cards.StoredPhoto
+import cz.cartkit.app.media.PhotoViewer
+import cz.cartkit.app.flyers.FlyerPhotoLink
 import cz.cartkit.shared.FieldLimits
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.card.searchKey
-import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.list.canonicalQuantity
 import cz.cartkit.shared.list.listDate
 import cz.cartkit.shared.list.quantityUnits
@@ -95,7 +86,11 @@ internal fun ListDialogs(state: ListsState, model: ListsViewModel, pick: (ListDi
             }
             is ListDialog.Qr -> state.current?.let { ExportQr(it.list, state.items, dialog, model) }
             is ListDialog.Zoom -> resolvedPhoto(dialog.original, model, false)?.let { file ->
-                FullPhoto(file, stringResource(R.string.item_photo_desc, dialog.original.text), close, dialog.original)
+                PhotoViewer(file, stringResource(R.string.item_photo_desc, dialog.original.text), close) {
+                    Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp)) {
+                        FlyerPhotoLink(dialog.original)
+                    }
+                }
             }
         }
     }
@@ -143,9 +138,7 @@ private fun ListForm(state: ListsState, model: ListsViewModel, dialog: ListDialo
     val source: ShoppingList? = (dialog as? ListDialog.Reuse)?.original
     val initialStore = (dialog as? ListDialog.New)?.store
     val options = remember(state.stores) {
-        state.stores.map { StoreOption(it.name, it.colorArgb, it.id, it.chainId) } +
-            ChainCatalog.entries.filter { chain -> state.stores.none { it.chainId == chain.id } }
-                .map { StoreOption(it.name, it.color, null, it.id) }
+        storeOptions(state.stores)
     }
     fun storeKey(store: StoreOption) = store.id?.toString() ?: store.chain
     var storeId by rememberSaveable { mutableStateOf(initialStore?.id?.toString()) }
@@ -236,38 +229,5 @@ private fun ItemEditor(row: ListItem, state: ListsState, model: ListsViewModel) 
             categories.forEach { SuggestionChip(onClick = { category = it }, label = { Text(it) }) }
         }
         OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.card_note)) })
-    }
-}
-
-@Composable
-private fun FullPhoto(file: java.io.File, description: String, close: () -> Unit, row: ListItem) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        var zoom by remember { mutableFloatStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            Box(Modifier.fillMaxSize().pointerInput(file) {
-                detectTapGestures(onDoubleTap = {
-                    zoom = if (zoom == 1f) 2f else 1f
-                    offset = Offset.Zero
-                })
-            }.pointerInput(file) {
-                detectTransformGestures { _, pan, scale, _ ->
-                    zoom = (zoom * scale).coerceIn(1f, 5f)
-                    val x = size.width * (zoom - 1f) / 2
-                    val y = size.height * (zoom - 1f) / 2
-                    offset = Offset((offset.x + pan.x).coerceIn(-x, x), (offset.y + pan.y).coerceIn(-y, y))
-                }
-            }) {
-                StoredPhoto(file, description, Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
-                })
-            }
-            Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp)) {
-                cz.cartkit.app.flyers.FlyerPhotoLink(row)
-            }
-            FilledTonalButton(onClick = close, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {
-                Text(stringResource(R.string.item_photo_close))
-            }
-        }
     }
 }

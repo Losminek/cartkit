@@ -22,6 +22,7 @@
     {
       "op": "emit",
       "number": "{page.number}",
+      "cropVariant": "at2400",
       "images": {
         "at200": "{page.images.at200}",
         "at600": "{page.images.at600}",

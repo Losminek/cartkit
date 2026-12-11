@@ -11,14 +11,39 @@ object Preprocessing {
         return ((77 * r + 150 * g + 29 * b + 128) ushr 8).toByte()
     }
 
+    /** Two tails of the luminance histogram. Midtones alone give no polarity evidence. */
+    fun polarities(image: OcrImage): List<Boolean> {
+        var dark = 0
+        var light = 0
+        for (byte in image.gray) {
+            when (byte.toInt() and 255) {
+                in 0..95 -> dark++
+                in 160..255 -> light++
+            }
+        }
+        return when {
+            dark >= image.gray.size * .60 && light > 0 -> listOf(true)
+            light >= image.gray.size * .60 && dark > 0 -> listOf(false)
+            else -> listOf(false, true)
+        }
+    }
+
+    fun inverted(image: OcrImage) = image.copy(gray = ByteArray(image.gray.size) {
+        image.gray[it].toInt().inv().toByte()
+    })
+
     /** Caller validates the input with OcrImage.failure() before preprocessing. */
     fun apply(image: OcrImage, config: OcrConfig): OcrImage {
         require(image.failure() == null)
         if (config == OcrConfig.RAW) return image
-        val upscale = (400.0 / min(image.width, image.height)).coerceIn(1.0, 3.0)
+        val upscale = (900.0 / min(image.width, image.height)).coerceAtLeast(1.0)
         val scale = min(upscale, sqrt(4_000_000.0 / image.gray.size))
-        val width = (image.width * scale).toInt().coerceAtLeast(1)
-        val height = (image.height * scale).toInt().coerceAtLeast(1)
+        fun size(side: Int): Int {
+            if (scale == upscale && upscale > 1 && side == min(image.width, image.height)) return 900
+            return (side * scale).toInt().coerceAtLeast(1)
+        }
+        val width = size(image.width)
+        val height = size(image.height)
         val resized = if (width == image.width && height == image.height) image else {
             // Centre-to-centre bilinear interpolation keeps antialiased glyph edges.
             val pixels = ByteArray(width * height)

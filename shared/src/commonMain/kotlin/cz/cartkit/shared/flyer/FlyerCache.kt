@@ -44,7 +44,7 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
     internal fun page(k: FlyerKey, number: Int) = q.cachedPage(k.chain, k.branch, k.source, number.toLong()).executeAsOneOrNull()
     internal fun refs(k: FlyerKey) = pages(k).map { row ->
         val options = decodePageImages(row.images)
-        PageRef(row.pageNumber.toInt(), options.images, row.pageText, options.overlay, options.blocks, options.searchChecked)
+        PageRef(row.pageNumber.toInt(), options.images, row.pageText, options.overlay, options.blocks, options.searchChecked, options.cropVariant, options.cropItems)
     }
 
     internal fun success(chain: String, branch: String, rows: List<FlyerMeta>, now: Long,
@@ -109,14 +109,14 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
         record(edit(state(chain)))
     }
     internal fun mediaFailure(key: FlyerKey, error: FlyerResult.Failure, now: Long,
-                              image: Boolean = false, missingPages: Boolean = false) = db.transaction {
+                              image: Boolean = false, missingPages: Boolean = false, reportBranch: Boolean = true) = db.transaction {
         if (missingPages && !error.contacted) {
             // Shorten the provisional 15-minute reservation to five minutes from this failure.
             startPages(key, now + OFFLINE_INTERVAL - CONTACT_INTERVAL)
         }
         val prior = state(key.chain)
         val next = prior.failed(now, error)
-        recordBranchError(key.branch, next)
+        if (reportBranch) recordBranchError(key.branch, next)
         if (image && error.status != 429 && error.status != 503) return@transaction
         // A second in-flight image must not clear a throttle imposed by the first one.
         if (error.status == 429 || error.status == 503 || serverRestriction(prior, now).allowed) {
@@ -170,8 +170,12 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
             if (row.key() != open && (row.listed == 0L || daysBetween(row.validTo, today) >= 1))
                 q.removeFlyer(row.chainId, row.branchId, row.sourceId)
         }
-        val refs = q.storedImages().executeAsList().groupBy { requireNotNull(it.imagePath) }
         val sizes = files.sizes()
+        val refs = q.storedImages().executeAsList().flatMap { row ->
+            val display = requireNotNull(row.imagePath)
+            val hd = decodePageImages(row.images, includeText = false).cropUrl()?.let { files.path(row.chainId, it) }?.takeIf { it in sizes }
+            listOfNotNull(display, hd).distinct().map { it to row }
+        }.groupBy({ it.first }, { it.second })
         for (missing in refs.keys - sizes.keys) q.forgetImage(missing)
         var bytes = sizes.values.sum()
         val byAge = compareBy<String>({ refs[it]?.any { row -> row.chainId == preferred } == true },

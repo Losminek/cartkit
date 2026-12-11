@@ -60,7 +60,8 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
         val entries = JSONArray()
         for ((path, bytes) in contents) entries.put(JSONObject().put("path", path).put("size", bytes.size)
             .put("sha256", BcRecipeCrypto.sha256(bytes).toHexString()))
-        val manifest = JSONObject().put("format", 1).put("sequence", sequence).put("schemaVersion", 1)
+        val manifest = JSONObject().put("format", 1).put("sequence", sequence).put("schemaVersion", SUPPORTED_RECIPE_SCHEMA)
+            .put("minAppVersionCode", SCHEMA_2_MIN_APP)
             .put("issuedAt", Instant.ofEpochMilli(now.get()).toString()).put("files", entries)
             .put("keyId", if (sequence == 1) "apk" else BcRecipeCrypto.keyId(publicBytes)).toString().encodeToByteArray()
         val signature = if (sequence == 1) byteArrayOf() else Signature.getInstance("Ed25519", provider).run {
@@ -71,7 +72,7 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
         return BundleBytes(Envelope(manifest, signature), contents)
     }
 
-    val bundles = RecipeBundles(BundleVerifier(BcRecipeCrypto, 1, SUPPORTED_RECIPE_SCHEMA, listOf(publicBytes)),
+    val bundles = RecipeBundles(BundleVerifier(BcRecipeCrypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(publicBytes)),
         FileRecipeStorage(root.resolve("recipes").toPath()), BundledRecipeSource { bundle(1) })
     private val checkFile = FileRecipeCheckStore(root.resolve("checks").toPath())
     private var configured = false
@@ -85,6 +86,25 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
                 return CheckResult(CheckStatus.SUCCESS)
             }
         }
+    }
+
+    fun activateWithTestLogo() {
+        val catalog = JSONArray(files.getValue("chains.json").decodeToString())
+        for (i in 0 until catalog.length()) {
+            val row = catalog.getJSONObject(i)
+            if (row.getString("chainId") == "decathlon") row.put("logo", "logo-test.webp")
+        }
+        val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.MAGENTA)
+        val image = try {
+            ByteArrayOutputStream().use { out ->
+                @Suppress("DEPRECATION")
+                check(bitmap.compress(Bitmap.CompressFormat.WEBP, 100, out))
+                out.toByteArray()
+            }
+        } finally { bitmap.recycle() }
+        val payload = files + mapOf("chains.json" to catalog.toString().encodeToByteArray(), "logo-test.webp" to image)
+        check(bundles.activate(bundle(2, payload)) is BundleResult.Ok)
     }
 
     fun activateWithoutTeta() {

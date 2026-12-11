@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "chain": "penny",
+  "params": {
+    "listing": "https://www.penny.cz/api/content/page?slug=letaky"
+  },
+  "vars": ["tile","number","padded","pageInfo","textLayer"],
+  "list": [
+    {"op": "get", "url": "{listing}", "format": "json"},
+    {"op": "each", "path": "doc.content.content.0.content.1.content", "as": "tile"},
+    {"op": "dates", "value": "{tile.content.1.text}"},
+    {
+      "op": "emit",
+      "id": "{tile.content.0.kontentId}",
+      "name": "Penny leták {tile.content.1.text}",
+      "from": "{dayFrom}",
+      "to": "{dayTo}",
+      "detail": "{tile.content.0.linkUrl|base}",
+      "region": "CZ"
+    }
+  ],
+  "pages": [
+    {"op": "get", "url": "{detail}/files/assets/pager.js", "format": "json"},
+    {"op": "each", "path": "doc.pages.structure", "as": "number"},
+    {"op": "lookup", "as": "pageInfo", "path": "doc.pages", "key": "{number}"},
+    {"op": "set", "as": "textLayer", "value": ["{pageInfo.textLayer}", "{doc.pages.defaults.textLayer}"]},
+    {"op": "set", "as": "padded", "value": "{number|pad4}"},
+    {
+      "op": "emit",
+      "number": "{number}",
+      "searchLayer": {
+        "format": "flippingbook-search",
+        "url": "{detail}/files/assets/mobile/search/search{padded|query}.xml",
+        "width": "{doc.bookSize.width}",
+        "height": "{doc.bookSize.height}"
+      },
+      "overlay": {
+        "url": "{detail}/files/assets/common/page-textlayers/page{padded|query}_1.png",
+        "value": "{textLayer}",
+        "equals": "true"
+      },
+      "images": {
+        "368": "{detail}/files/assets/common/page-html5-substrates/page{padded|query}_1.jpg",
+        "543": "{detail}/files/assets/common/page-html5-substrates/page{padded|query}_2.jpg",
+        "764": "{detail}/files/assets/common/page-html5-substrates/page{padded|query}_3.jpg",
+        "1160": "{detail}/files/assets/common/page-html5-substrates/page{padded|query}_4.jpg"
+      }
+    }
+  ],
+  "items": []
+}

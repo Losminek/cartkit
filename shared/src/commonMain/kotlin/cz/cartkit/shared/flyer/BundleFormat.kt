@@ -54,8 +54,43 @@ interface RecipeUpdateSource {
 fun interface BundledRecipeSource { fun read(): BundleBytes }
 
 internal val fileName = Regex("[a-z0-9-]{1,48}\\.json")
+internal val logoName = Regex("""logo-[a-z0-9-]{1,40}\.(png|webp)""")
+internal const val LOGO_BYTES = 64 * 1024
+private const val LOGO_FILES = 48
+private const val LOGO_TOTAL = 3 * 1024 * 1024
+
+internal fun fileLimit(path: String) = if (logoName.matches(path)) LOGO_BYTES else RECIPE_BYTES
+
+/** Check count and remaining bytes before allocating the next file. */
+internal class BundleBudget {
+    private var logos = 0
+    private var logoBytes = 0
+    private var jsonFiles = 0
+    private var jsonBytes = 0
+
+    fun remaining(path: String): Int = if (logoName.matches(path)) {
+        need(logos < LOGO_FILES, BundleError.LIMIT)
+        minOf(LOGO_BYTES, LOGO_TOTAL - logoBytes)
+    } else {
+        need(jsonFiles < BUNDLE_FILES, BundleError.LIMIT)
+        minOf(RECIPE_BYTES, BUNDLE_BYTES - jsonBytes)
+    }
+
+    fun add(path: String, size: Long) {
+        need(size in 0..remaining(path).toLong(), BundleError.LIMIT)
+        if (logoName.matches(path)) {
+            logos++
+            logoBytes += size.toInt()
+        } else {
+            jsonFiles++
+            jsonBytes += size.toInt()
+        }
+    }
+}
+
 internal val digestPattern = Regex("[0-9a-f]{64}")
-internal fun checkPath(path: String) = need(fileName.matches(path) && path != "manifest.json", BundleError.PATH)
+internal fun checkPath(path: String, schema: Int = SUPPORTED_RECIPE_SCHEMA) =
+    need((fileName.matches(path) && path != "manifest.json") || (schema == 2 && logoName.matches(path)), BundleError.PATH)
 
 // Úzká gramatika manifestu a chains.json. Stromový parser může duplicitní klíče přepsat.
 // Povolené skaláry jsou řetězec, celé číslo a null. Porovnáváme dekódovaná jména.

@@ -44,6 +44,38 @@ class PageGeometry(
     }
 
     companion object {
+        fun inCrop(items: List<FlyerItem>, page: Int, crop: NormRect): FlyerItem? {
+            var best: FlyerItem? = null
+            var bestCoverage = -1.0
+            var bestIou = -1.0
+            val epsilon = 1e-14
+            for (item in items) {
+                if (item.page != page || item.name.isBlank()) continue
+                val area = item.area
+                val intersection = if (area != null && area.width > 0 && area.height > 0) {
+                    val width = minOf(crop.left + crop.width, area.left + area.width) - maxOf(crop.left, area.left)
+                    val height = minOf(crop.top + crop.height, area.top + area.height) - maxOf(crop.top, area.top)
+                    width.coerceAtLeast(0.0) * height.coerceAtLeast(0.0)
+                } else 0.0
+                val productArea = area?.let { it.width * it.height } ?: 0.0
+                val coverage = if (productArea > 0) intersection / productArea else 0.0
+                val inside = item.point?.let { it.x in crop.left..crop.left + crop.width &&
+                    it.y in crop.top..crop.top + crop.height } == true
+                if (coverage + epsilon < .5 && !inside) continue
+                val union = crop.width * crop.height + productArea - intersection
+                val iou = if (union > 0) intersection / union else 0.0
+                val sameCoverage = kotlin.math.abs(coverage - bestCoverage) <= epsilon
+                if (coverage > bestCoverage + epsilon || (sameCoverage && iou > bestIou + epsilon)) {
+                    best = item
+                    bestCoverage = coverage
+                    bestIou = iou
+                } else if (sameCoverage && kotlin.math.abs(iou - bestIou) <= epsilon) {
+                    best = null
+                }
+            }
+            return best
+        }
+
         fun hit(items: List<FlyerItem>, page: Int, point: NormPoint): FlyerItem? {
             if (point.x !in 0.0..1.0 || point.y !in 0.0..1.0) return null
             val candidates = items.filter { it.page == page }

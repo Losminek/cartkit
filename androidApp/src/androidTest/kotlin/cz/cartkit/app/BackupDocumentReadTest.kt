@@ -39,7 +39,7 @@ class BackupDocumentReadTest {
     private fun archive(): ByteArray {
         val zip = storage.root.resolve("backup.zip")
         NativeZipFormat(TransferPhotoCodec, Clock.System).export(storage.repo.snapshot(), storage.root,
-            storage.root, zip, "test", false)
+            storage.root, zip, "test")
         return zip.readBytes()
     }
 

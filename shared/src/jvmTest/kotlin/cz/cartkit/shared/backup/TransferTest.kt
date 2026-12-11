@@ -131,9 +131,9 @@ class TransferTest {
         val logo = logoKey(data.stores.mapNotNull { it.chainId }.single())
         root.resolve(logo).writeText("broken")
         val output = dir.resolve("cards.zip")
-        val omitted = backup.export(data, root, scratch(), output, "test", true)
+        val omitted = backup.export(data, root, scratch(), output, "test")
         val restored = backup.read(output, scratch())
-        assertEquals(3, omitted)
+        assertEquals(2, omitted)
         assertEquals(data.cards.map { if (it.id == card.id) it.copy(frontPhotoPath = null, backPhotoPath = null) else it },
             restored.snapshot.cards)
         assertTrue(requireNotNull(card.customImagePath) in restored.files)
@@ -145,7 +145,7 @@ class TransferTest {
         driver.execute(null, "UPDATE watchTerm SET deletedAt = updatedAt", 0)
         val old = repo.snapshot()
         val zip = dir.resolve("old.zip")
-        backup.export(old, root, scratch(), zip, "test", false)
+        backup.export(old, root, scratch(), zip, "test")
         val restored = backup.read(zip, scratch()).snapshot.watchTerms.single()
         assertNotEquals(term.text, restored.text)
         assertEquals(old.watchTerms.single().copy(text = restored.text), restored)
@@ -172,13 +172,13 @@ class TransferTest {
 
     @Test fun watchTermsZipUsesSevenCountsAndValidatesBeforeRestore() {
         val zip = dir.resolve("watch.zip")
-        backup.export(repo.snapshot(), root, scratch(), zip, "test", false)
+        backup.export(repo.snapshot(), root, scratch(), zip, "test")
         assertTrue(backup.read(zip, scratch()).snapshot.watchTerms.isEmpty())
         val term = repo.watch.createTerm("Máslo", listOf("lidl"))
         val dead = repo.watch.createTerm("Jacobs")
         repo.watch.deleteTerm(dead.id)
         val snapshot = repo.snapshot()
-        backup.export(snapshot, root, scratch(), zip, "test", false)
+        backup.export(snapshot, root, scratch(), zip, "test")
         assertEquals(snapshot, backup.read(zip, scratch()).snapshot)
         val files = unpack(zip, scratch()) { true }
         assertEquals(setOf("data.json", "manifest.json"), files.keys)
@@ -226,6 +226,7 @@ class TransferTest {
             val back = photo(PhotoSlot.BACK)
             val custom = if (style == TileStyle.CUSTOM) photo(PhotoSlot.CUSTOM) else null
             repo.editCard(card.id) { it.copy(frontPhotoPath = front, backPhotoPath = back, customImagePath = custom,
+                customerNumber = if (style == TileStyle.CUSTOM) "CUSTOMER-008" else null,
                 favorite = true, tileStyle = style.name, note = "A,\"B\"\r\nC") }
         }
         val dead = repo.createCard(store.id, "099", "NONE", "099")
@@ -243,7 +244,7 @@ class TransferTest {
         val store = repo.createStore("U dubu", 42)
         val zip = dir.resolve("reminders.zip")
         val legacy = repo.snapshot()
-        backup.export(legacy, root, scratch(), zip, "test", false)
+        backup.export(legacy, root, scratch(), zip, "test")
         val legacyFiles = unpack(zip, scratch()) { true }
         assertFalse("reminders" in legacyFiles.getValue("data.json").readText())
         assertEquals(legacy, backup.read(zip, scratch()).snapshot)
@@ -251,7 +252,7 @@ class TransferTest {
         repo.deleteReminder(removed.id)
         repo.createReminder(store.id, 33, 540)
         val expected = repo.snapshot()
-        backup.export(expected, root, scratch(), zip, "test", false)
+        backup.export(expected, root, scratch(), zip, "test")
         assertEquals(expected, backup.read(zip, scratch()).snapshot)
         val files = unpack(zip, scratch()) { true }
         assertEquals(expected.encode(), files.getValue("data.json").readText())
@@ -267,7 +268,7 @@ class TransferTest {
         assertEquals(expected, repo.snapshot())
         repo.selectBranch("globus", "9001", "Testov")
         val both = repo.snapshot()
-        backup.export(both, root, scratch(), zip, "test", false)
+        backup.export(both, root, scratch(), zip, "test")
         assertTrue("[1,0,0,0,1,2]" in unpack(zip, scratch()) { true }.getValue("manifest.json").readText())
         assertEquals(both, backup.read(zip, scratch()).snapshot)
     }
@@ -299,7 +300,7 @@ class TransferTest {
         val many = before.copy(reminders = List(count) { rule })
         assertEquals(ImportIssue.LIMIT, assertFailsWith<ImportFailure> { many.validate() }.issue)
         assertEquals(ExportIssue.ENTITY_COUNT, assertFailsWith<ExportFailure> {
-            backup.export(many, root, scratch(), dir.resolve("too-many.zip"), "test", false)
+            backup.export(many, root, scratch(), dir.resolve("too-many.zip"), "test")
         }.reason)
         val json = dir.resolve("limit.json")
         json.writeText("""{"reminders":[""" + List(count) { "{}" }.joinToString(",") + "]}")
@@ -501,7 +502,7 @@ class TransferTest {
         val zip = dir.resolve("branches.zip")
         root.resolve("flyers/globus").mkdirs()
         root.resolve("flyers/globus/page.img").writeBytes(byteArrayOf(1))
-        backup.export(repo.snapshot(), root, scratch(), zip, "test", true)
+        backup.export(repo.snapshot(), root, scratch(), zip, "test")
         ZipFile(zip).use { assertEquals(setOf("data.json", "manifest.json"), it.entries().asSequence().map { e -> e.name }.toSet()) }
         val imported = backup.read(zip, scratch()).snapshot
         repo.restore(repo.preview(DataSnapshot(), true), "clear", true) { }
@@ -543,29 +544,31 @@ class TransferTest {
 
     @Test fun ownRoundTripAndRollback() {
         val expected = fixture()
-        val originalFiles = hashes(root)
+        val originalFiles = hashes(root).filterKeys { !it.startsWith("logos/") }
         val zip = dir.resolve("backup.zip")
-        backup.export(expected, root, scratch(), zip, "test", true)
+        backup.export(expected, root, scratch(), zip, "test")
+        java.util.zip.ZipFile(zip).use { archive -> assertFalse(archive.entries().asSequence().any { it.name.startsWith("files/logos/") }) }
+        root.resolve("logos").deleteRecursively() // Simulate startup migration before restore.
         val incoming = backup.read(zip, scratch())
         val empty = DataSnapshot()
         val files = RestoreFiles(root, repo)
-        files.apply(repo.preview(empty, true), ImportedData(empty, emptyMap()), true, true)
+        files.apply(repo.preview(empty, true), ImportedData(empty, emptyMap()), true)
         assertEquals(empty, repo.snapshot())
         val plan = repo.preview(incoming.snapshot, true)
         assertFailsWith<IllegalStateException> {
-            files.apply(plan, incoming, true, true) { error("injected before commit") }
+            files.apply(plan, incoming, true) { error("injected before commit") }
         }
         assertEquals(empty, repo.snapshot())
         assertTrue(hashes(root).isEmpty())
-        files.apply(plan, incoming, true, true)
+        files.apply(plan, incoming, true)
         assertEquals(expected, repo.snapshot())
         assertEquals(originalFiles, hashes(root))
         assertFailsWith<IllegalStateException> {
-            files.apply(repo.preview(empty, true), ImportedData(empty, emptyMap()), true, true) { error("injected") }
+            files.apply(repo.preview(empty, true), ImportedData(empty, emptyMap()), true) { error("injected") }
         }
         assertEquals(expected, repo.snapshot())
         assertEquals(originalFiles, hashes(root))
-        files.apply(repo.preview(expected, true), incoming, true, false)
+        files.apply(repo.preview(expected, true), incoming, true)
         assertFalse(root.resolve("logos").walk().any { it.isFile })
     }
 
@@ -601,8 +604,9 @@ class TransferTest {
     @Test fun catimaPngRoundTripPreservesValuesAndNotes() {
         val before = fixture()
         val zip = dir.resolve("catima.zip")
-        catima.export(before, root, scratch(), zip, "test", true)
+        catima.export(before, root, scratch(), zip, "test")
         ZipFile(zip).use { archive ->
+            assertFalse(archive.getInputStream(archive.getEntry("catima.csv")).bufferedReader().use { "CUSTOMER-008" in it.readText() })
             assertTrue(archive.entries().asSequence().all { it.name == "catima.csv" || it.name.matches(Regex("""card_\d+_(front|back|icon)\.png""")) })
         }
         val restored = catima.read(zip, scratch(), DataSnapshot())
@@ -610,6 +614,7 @@ class TransferTest {
             listOf(s.stores.single { it.id == c.storeId }.name, c.number, c.barcodeFormat, c.barcodeValue, c.note, c.favorite)
         }
         assertEquals(rows(before), rows(restored.snapshot))
+        assertTrue(restored.snapshot.cards.all { it.customerNumber == null })
         assertEquals(1, restored.snapshot.cards.count { it.tileStyle == "CUSTOM" })
         assertEquals(before.cards.count { it.deletedAt == null } * 4 + 2, restored.files.size)
     }
@@ -632,7 +637,7 @@ class TransferTest {
         val card = repo.createCard(store.id, "001", "NONE", "001")
         val saved = repo.editCard(card.id) { it.copy(validUntil = "2025-03-30", lastUsedAt = 1730493938000L) }
         val file = dir.resolve("dates.zip")
-        catima.export(repo.snapshot(), root, scratch(), file, "test", true)
+        catima.export(repo.snapshot(), root, scratch(), file, "test")
         ZipFile(file).use { zip ->
             val csv = zip.getInputStream(zip.getEntry("catima.csv")).bufferedReader().use { it.readText() }
             val table = csvSections(csv)[2]
@@ -666,7 +671,7 @@ class TransferTest {
         val work = scratch()
         val target = dir.resolve("too-large.zip")
         val failure = assertFailsWith<ImportFailure> {
-            CatimaFormat(encoder, clock, ZoneId.of("Europe/Prague")).export(repo.snapshot(), root, work, target, "test", true)
+            CatimaFormat(encoder, clock, ZoneId.of("Europe/Prague")).export(repo.snapshot(), root, work, target, "test")
         }
         assertEquals(ImportIssue.LIMIT, failure.issue)
         assertTrue(converted in 1 until 13)
@@ -680,7 +685,7 @@ class TransferTest {
         val incoming = before.copy(stores = before.stores.map { it.copy(name = it.name + " II", rev = it.rev + 1) },
             cards = emptyList(), lists = emptyList(), items = emptyList())
         val plan = repo.preview(incoming, false)
-        RestoreFiles(root, repo).apply(plan, ImportedData(incoming, emptyMap()), false, true)
+        RestoreFiles(root, repo).apply(plan, ImportedData(incoming, emptyMap()), false)
         assertEquals(before.copy(stores = incoming.stores), repo.snapshot())
         assertEquals(originalFiles, hashes(root))
     }
@@ -693,7 +698,7 @@ class TransferTest {
         val winner = draft.copy(updatedAt = draft.updatedAt + 1, frontPhotoPath = path)
         val incoming = repo.snapshot().copy(cards = listOf(winner))
         val files = mapOf(path to source, path.removeSuffix(".jpg") + "-thumb.jpg" to source)
-        RestoreFiles(root, repo).apply(repo.preview(incoming, false), ImportedData(incoming, files), false, true)
+        RestoreFiles(root, repo).apply(repo.preview(incoming, false), ImportedData(incoming, files), false)
         val before = hashes(root)
         assertFailsWith<StaleCardDraft> {
             repo.saveCard(draft.id, draft, store.id, null, store.name, store.colorArgb, draft.number,
@@ -771,6 +776,80 @@ class TransferTest {
         assertEquals(current, catima.read(csv, scratch(), repo.snapshot()).snapshot.cards.single().storeId)
     }
 
+    @Test fun catimaMatchesAliasesAndKeepsUnknownStoresCustom() {
+        val csv = dir.resolve("aliases.csv")
+        csv.writeText("2\n\n_id\n\n_id,store,cardid,barcodetype\n" +
+            "1,H&M,1,NONE\n2,Hm,2,NONE\n3,Hm Zahrada,3,NONE\n\ncardId,groupId\n")
+        val previous = repo.createStore("h & m", 42)
+        val removed = repo.createStore("H&M", 43)
+        repo.deleteStore(removed.id)
+        val data = catima.read(csv, scratch(), repo.snapshot()).snapshot
+        assertEquals(previous.id, data.cards.first().storeId)
+        assertEquals(listOf("hm", null), data.stores.map { it.chainId })
+        assertEquals(data.cards[0].storeId, data.cards[1].storeId)
+        assertNotEquals(data.cards[0].storeId, data.cards[2].storeId)
+        val merge = repo.preview(data, false)
+        val identified = previous.copy(chainId = "hm", rev = previous.rev + 1)
+        assertEquals(identified, merge.after.stores.single { it.chainId == "hm" })
+        assertEquals(2, merge.after.stores.count { it.deletedAt == null })
+        repo.restore(merge, "catima") {}
+        assertEquals(identified, catima.read(csv, scratch(), repo.snapshot()).snapshot.stores.first())
+    }
+
+    @Test fun catimaReusesUniqueCustomStoreEvenWhenAnotherAliasComesFirst() {
+        val csv = dir.resolve("aliases.csv")
+        csv.writeText("2\n\n_id\n\n_id,store,cardid,barcodetype\n1,Clubcard,1,NONE\n2,Tesco,2,NONE\n\ncardId,groupId\n")
+        val previous = repo.createStore("Tésco", 42)
+        fun read() = catima.read(csv, scratch(), repo.snapshot()).snapshot
+        val unique = read()
+        assertEquals(previous.copy(chainId = "tesco", rev = previous.rev + 1), unique.stores.single())
+        assertEquals(listOf(previous.id, previous.id), unique.cards.map { it.storeId })
+
+        val second = repo.createStore("TESCO", 43)
+        val ambiguous = read()
+        val newStore = ambiguous.stores.single()
+        assertEquals("tesco", newStore.chainId)
+        assertTrue(newStore.id !in setOf(previous.id, second.id))
+        assertEquals(listOf(newStore.id, newStore.id), ambiguous.cards.map { it.storeId })
+
+        repo.editStore(second.id) { it.copy(chainId = "tesco") }
+        assertEquals(second.id, read().stores.single().id)
+    }
+
+    @Test fun catimaVersionsAReusedStoreAtTheRevisionLimit() {
+        val previous = repo.createStore("Lutz", 42).copy(rev = MAX_REV)
+        val csv = dir.resolve("lutz.csv")
+        csv.writeText("2\n\n_id\n\n_id,store,cardid,barcodetype\n1,Lutz,1,NONE\n\ncardId,groupId\n")
+        fun read(store: cz.cartkit.shared.model.Store) =
+            catima.read(csv, scratch(), DataSnapshot(stores = listOf(store))).snapshot
+        assertEquals(previous.copy(chainId = "xxxlutz", updatedAt = previous.updatedAt + 1), read(previous).stores.single())
+        val exhausted = previous.copy(updatedAt = latestSyncTime(clock.now().toEpochMilliseconds()))
+        assertEquals(ImportIssue.SYNC_RANGE, assertFailsWith<ImportFailure> { read(exhausted) }.issue)
+    }
+
+    @Test fun nativeRestoreRecognizesNormalizedChainNameAndPreservesUuid() {
+        val original = repo.createStore("Tésco", 42)
+        val zip = dir.resolve("name.zip")
+        backup.export(repo.snapshot(), root, scratch(), zip, "test")
+        val raw = backup.read(zip, scratch()).snapshot
+        val expected = original.copy(chainId = "tesco", rev = original.rev + 1)
+        val merge = repo.preview(raw, false)
+        assertEquals(expected, merge.after.stores.single())
+        assertEquals(expected, repo.preview(raw, true).after.stores.single())
+        repo.restore(merge, "identify") {}
+        assertEquals(expected, repo.preview(raw, false).after.stores.single())
+        repo.editStore(original.id) { it.copy(name = "Přejmenováno", chainId = null) }
+        assertNull(repo.preview(raw, false).after.stores.single().chainId)
+    }
+
+    @Test fun nativeRestoreKeepsAliasOnlyAndLocalOnlyStoresCustom() {
+        val local = repo.createStore("Tesco", 42)
+        val aliases = listOf("Tip", "Lutz", "Clubcard").map { repo.createStore(it, 43) }
+        val incoming = DataSnapshot(stores = aliases)
+        assertEquals(aliases, repo.preview(incoming, true).after.stores)
+        assertEquals((aliases + local).toSet(), repo.preview(incoming, false).after.stores.toSet())
+    }
+
     @Test fun catimaNormalizesGtinAndPreviewsInvalidCodes() {
         val csv = dir.resolve("codes.csv")
         csv.writeText("2\n\n_id\n\n_id,store,cardid,barcodetype\n" +
@@ -788,7 +867,7 @@ class TransferTest {
         val invalid = cards.last()
         assertNull(barcodeEditError(invalid, BarcodeFormat.EAN_13, invalid.barcodeValue, null))
         assertEquals(BarcodeError.CHECKSUM, barcodeEditError(invalid, BarcodeFormat.EAN_13, "5901234123459", null))
-        RestoreFiles(root, repo).apply(repo.preview(imported.snapshot, false), imported, false, false)
+        RestoreFiles(root, repo).apply(repo.preview(imported.snapshot, false), imported, false)
         val store = repo.stores().single()
         repo.saveCard(invalid.id, invalid, store.id, store.chainId, store.name, store.colorArgb,
             invalid.number, invalid.barcodeFormat, invalid.barcodeValue, store) { it.copy(note = "Updated") }

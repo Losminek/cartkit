@@ -5,6 +5,7 @@ import com.googlecode.tesseract.android.TessBaseAPI
 import cz.cartkit.shared.flyer.NormRect
 import cz.cartkit.shared.ocr.*
 import kotlin.math.roundToInt
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 class TesseractOcr(context: Context, config: OcrConfig = OcrConfig.PRE_SPARSE) : OcrPort, AutoCloseable {
@@ -32,21 +33,28 @@ private class TesseractEngine(private val directory: java.io.File, private val m
         if (call.cancelled) return cancelled
         engine.setPageSegMode(if (config == OcrConfig.PRE_SPARSE) TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
             else TessBaseAPI.PageSegMode.PSM_AUTO)
+        val passes = if (config == OcrConfig.RAW) listOf(false) else Preprocessing.polarities(image)
+        return recognizePasses(passes, call, start) { invert ->
+            recognizePass(engine, if (invert) Preprocessing.inverted(pixels) else pixels, call)
+        }
+    }
+
+    private fun recognizePass(engine: TessBaseAPI, pixels: OcrImage, call: OcrCall): OcrResult? {
         try {
             engine.setImage(pixels.gray, pixels.width, pixels.height, 1, pixels.width)
-            if (!call.register(engine::stop)) return cancelled
+            if (!call.register(engine::stop)) return null
             // This call runs recognition. A blank page has no line to position an iterator on.
             val hasText = !engine.getUTF8Text().isNullOrBlank()
-            if (call.cancelled) return cancelled
+            if (call.cancelled) return null
             val lines = OcrLineCollector()
-            if (!hasText) return OcrOutcome.Success(lines.result(start.elapsedNow().inWholeMilliseconds))
+            if (!hasText) return lines.result(0)
             val iterator = engine.getResultIterator()
             if (iterator != null) {
                 val level = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
                 try {
                     iterator.begin()
                     do {
-                        if (call.cancelled) return cancelled
+                        if (call.cancelled) return null
                         val text = iterator.getUTF8Text(level)?.trim().orEmpty()
                         if (text.isEmpty()) continue
                         val rect = iterator.getBoundingRect(level) ?: continue
@@ -56,17 +64,42 @@ private class TesseractEngine(private val directory: java.io.File, private val m
                         val bottom = rect.bottom.coerceIn(y, pixels.height)
                         val box = NormRect(x.toDouble() / pixels.width, y.toDouble() / pixels.height,
                             (right - x).toDouble() / pixels.width, (bottom - y).toDouble() / pixels.height)
-                        lines.add(text, box, iterator.confidence(level).roundToInt())
+                        val confidence = iterator.confidence(level).roundToInt()
+                        val price = if (compactDigits.matches(text)) raisedPrice(iterator, text) else null
+                        lines.add(price ?: text, box, confidence)
                     } while (!lines.full && iterator.next(level))
                 } finally {
                     iterator.delete()
                 }
             }
-            return OcrOutcome.Success(lines.result(start.elapsedNow().inWholeMilliseconds))
+            return lines.result(0)
         } finally {
             call.unregister()
             engine.clear()
         }
+    }
+
+    // A single text-line box gives no evidence about superscripts. Inspect the glyphs within it.
+    private val compactDigits = Regex("[0-9⁰¹²³⁴⁵⁶⁷⁸⁹]{1,5} ?[0-9⁰¹²³⁴⁵⁶⁷⁸⁹]{2}")
+
+    private fun raisedPrice(iterator: com.googlecode.tesseract.android.ResultIterator, text: String): String? {
+        val digits = text.filterNot { it == ' ' }.map {
+            val raised = "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(it)
+            if (raised < 0) it else '0' + raised
+        }.joinToString("")
+        val symbol = TessBaseAPI.PageIteratorLevel.RIL_SYMBOL
+        val line = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+        val boxes = mutableListOf<android.graphics.Rect>()
+        do {
+            boxes += iterator.getBoundingRect(symbol) ?: return null
+            if (iterator.isAtFinalElement(line, symbol)) break
+        } while (boxes.size < digits.length && iterator.next(symbol))
+        if (boxes.size != digits.length) return null
+        val crowns = boxes.dropLast(2)
+        val height = crowns.minOf { it.height() }
+        val baseline = crowns.minOf { it.bottom }
+        if (boxes.takeLast(2).any { it.height() > height * .68 || it.bottom > baseline - height * .15 }) return null
+        return digits.dropLast(2) + "," + digits.takeLast(2)
     }
 
     private fun initialize(): TessBaseAPI? {
@@ -90,4 +123,23 @@ private class TesseractEngine(private val directory: java.io.File, private val m
         api = null
         if (owner === this) owner = null
     }
+}
+
+internal fun recognizePasses(passes: List<Boolean>, call: OcrCall, start: TimeMark,
+                             read: (invert: Boolean) -> OcrResult?): OcrOutcome {
+    val cancelled = OcrOutcome.Failure(OcrFailure.CANCELLED)
+    var bestScore = -1.0
+    for (invert in passes) {
+        if (call.cancelled) return cancelled
+        val before = start.elapsedNow()
+        val result = read(invert) ?: return cancelled
+        val score = if (result.lines.isEmpty()) 0.0 else result.lines.map { it.confidence }.average() *
+            result.lines.sumOf { it.text.count(Char::isLetter) }
+        if (score > bestScore) {
+            call.completedPass(result.copy(millis = start.elapsedNow().inWholeMilliseconds))
+            bestScore = score
+        }
+        if (!call.canRepeat(start.elapsedNow() - before)) break
+    }
+    return OcrOutcome.Success(requireNotNull(call.best).copy(millis = start.elapsedNow().inWholeMilliseconds))
 }

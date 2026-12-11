@@ -44,11 +44,11 @@ class RecipeBundles(
     private val verifier: BundleVerifier, private val storage: RecipeStorage,
     private val bundled: BundledRecipeSource, private val now: () -> Instant = { Clock.System.now() }
 ) {
-    private data class Edition(val set: RecipeSet, val release: ReleaseBoundary)
+    private data class Edition(val set: RecipeSet, val release: ReleaseBoundary, val files: Map<String, ByteArray>)
     private val apk by lazy {
         val bytes = bundled.read()
         val header = verifier.header(bytes.envelope, apk = true)
-        Edition(verifier.contents(header.files(), bytes.files), header.release)
+        Edition(verifier.contents(header.files(), bytes.files, header.schema), header.release, bytes.files)
     }
     val bundledContent: RecipeSet get() = apk.set
     private val lastActivation = MutableStateFlow<ReleaseBoundary?>(null)
@@ -56,7 +56,7 @@ class RecipeBundles(
 
     private var lastEquivocation = false // Přístup jen pod zámkem storage.
 
-    private fun RecipeTransaction.load(forUpdate: Boolean = false): ActiveRecipes {
+    private fun RecipeTransaction.load(forUpdate: Boolean = false, onFiles: (Map<String, ByteArray>) -> Unit = {}): ActiveRecipes {
         val notes = mutableListOf<BundleError>()
         fun <T> recover(read: () -> T): T? = when (val result = checked(read)) {
             is BundleResult.Ok -> result.value
@@ -80,7 +80,8 @@ class RecipeBundles(
                 need(header.release.sequence >= highest.sequence, BundleError.OLDER)
                 if (header.release.sequence == highest.sequence)
                     need(header.release.manifestSha256 == highest.manifestSha256, BundleError.EQUIVOCATION)
-                Edition(verifier.contents(header.files(), files()), header.release)
+                val files = files()
+                Edition(verifier.contents(header.files(), files, header.schema), header.release, files)
             }
         }
         if (stored != null && stored.release.sequence >= highest.sequence) highest = stored.release
@@ -92,6 +93,7 @@ class RecipeBundles(
         }
         if (lastEquivocation) notes += BundleError.EQUIVOCATION
         val active = stored ?: apk
+        onFiles(active.files)
         return ActiveRecipes(active.set, active.release, if (stored == null) RecipeOrigin.APK else RecipeOrigin.DOWNLOADED,
             highest, now() - issuedInstant(active.release.issuedAt) > STALE_DAYS.days, notes)
     }
@@ -130,14 +132,12 @@ class RecipeBundles(
             when (val plan = plan(header, current)) {
                 ManifestPlan.Current -> current
                 is ManifestPlan.NeedFiles -> {
-                    need(bytes.files.size <= BUNDLE_FILES, BundleError.LIMIT)
-                    var total = 0L
-                    val files = bytes.files.mapValues { (_, data) ->
-                        total += data.size
-                        need(data.size <= RECIPE_BYTES && total <= BUNDLE_BYTES, BundleError.LIMIT)
+                    val budget = BundleBudget()
+                    val files = bytes.files.mapValues { (path, data) ->
+                        budget.add(path, data.size.toLong())
                         data.copyOf()
                     }
-                    val set = verifier.contents(plan.files, files)
+                    val set = verifier.contents(plan.files, files, header.schema)
                     val release = header.release
                     val result = ActiveRecipes(set, release, RecipeOrigin.DOWNLOADED, release,
                         now() - issuedInstant(release.issuedAt) > STALE_DAYS.days, emptyList())
@@ -154,15 +154,25 @@ class RecipeBundles(
         try {
             currentCoroutineContext().ensureActive()
             val envelope = source.envelope()?.snapshot() ?: return state()
-            val plan = when (val result = inspect(envelope)) {
-                is BundleResult.Ok -> result.value
-                is BundleResult.Rejected -> return result
+            val header = verifier.header(envelope)
+            val reused = mutableMapOf<String, ByteArray>()
+            val plan = storage.locked {
+                var previous = emptyMap<String, ByteArray>()
+                val state = load(forUpdate = true) { previous = it }
+                val next = plan(header, state)
+                need(envelope.tag == null || envelope.tag == header.release.sequence, BundleError.VALIDATION)
+                if (next is ManifestPlan.NeedFiles) for (file in next.files) {
+                    val bytes = previous[file.path] ?: continue
+                    if (bytes.size == file.size && verifier.crypto.sha256(bytes).toHexString() == file.sha256)
+                        reused[file.path] = bytes
+                }
+                next
             }
             if (plan == ManifestPlan.Current) return state()
             val files = (plan as ManifestPlan.NeedFiles).files.associate { file ->
                 currentCoroutineContext().ensureActive()
-                val data = source.file(file.path, file.size)
-                need(data.size <= RECIPE_BYTES, BundleError.LIMIT)
+                val data = reused[file.path] ?: source.file(file.path, file.size)
+                need(data.size <= fileLimit(file.path), BundleError.LIMIT)
                 need(data.size == file.size, BundleError.COMPLETENESS)
                 file.path to data.copyOf()
             }

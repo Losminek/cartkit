@@ -16,6 +16,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import cz.cartkit.shared.CardField
+import cz.cartkit.app.media.ZoomablePhoto
 import cz.cartkit.app.R
 import cz.cartkit.shared.card.*
 import cz.cartkit.shared.chain.ChainCatalog
@@ -126,6 +127,8 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
             CardInput(d.value, R.string.barcode_value, { value -> model.field { it.copy(value = value, encoding = null) } },
                 error(CardField.VALUE), attempt, hint = R.string.barcode_default, placeholder = d.effectiveBarcodeValue)
         }
+        CardInput(d.customerNumber, R.string.customer_number_optional,
+            { value -> model.field { it.copy(customerNumber = value) } }, error(CardField.CUSTOMER_NUMBER), attempt)
         Row {
             TextButton(onClick = { model.camera(null) }) { Text(stringResource(R.string.card_scan)) }
             TextButton(onClick = { pick(null) }) { Text(stringResource(R.string.card_gallery)) }
@@ -142,10 +145,14 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
             TileStyle.CUSTOM -> R.string.photo_custom
         }) }) { style -> model.field { it.copy(tile = style) } }
         for (slot in listOf(PhotoSlot.FRONT, PhotoSlot.BACK, PhotoSlot.CUSTOM)) {
-            val file = d.prepared[slot]?.thumb ?: remember(files, d.paths[slot], d.id) {
-                d.paths[slot]?.let { path -> runCatching { files?.let { it.thumbnail(it.resolve(PhotoGroup.CARD, d.id, path)) } }.getOrNull() }
+            val prepared = d.prepared[slot]
+            val file = prepared?.image ?: remember(files, d.paths[slot], d.id) {
+                d.paths[slot]?.let { path -> runCatching { files?.resolve(PhotoGroup.CARD, d.id, path) }.getOrNull() }
             }
-            if (file != null) StoredPhoto(file, slotLabel(slot), Modifier.height(72.dp))
+            if (file != null) {
+                val thumbnail = prepared?.thumb ?: requireNotNull(files).thumbnail(file)
+                ZoomablePhoto(file, thumbnail, slotLabel(slot), Modifier.height(72.dp))
+            }
             Row {
                 OutlinedButton(onClick = { photoMenu = slot }) { Text(slotLabel(slot)) }
                 if (file != null) TextButton(onClick = { model.removePhoto(slot) }) { Text(stringResource(R.string.photo_remove)) }

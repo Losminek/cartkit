@@ -27,7 +27,7 @@ private val lines = Regex("""\r\n|[\n\r\u2028\u2029]""")
 private val controls = Regex("""[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]""")
 private val spaces = Regex("""[\s\p{Z}]+""")
 private fun cleanLine(line: String) = line.replace('\t', ' ').replace(controls, "").replace(spaces, " ").trim()
-internal fun cleanValue(value: String) = cleanLine(value.replace(lines, " "))
+fun cleanValue(value: String) = cleanLine(value.replace(lines, " "))
 
 private val aliases = mapOf("ks" to "ks", "kus" to "ks", "kusy" to "ks", "kusů" to "ks",
     "bal" to "bal", "bal." to "bal", "balení" to "bal", "g" to "g", "dkg" to "dkg", "dag" to "dkg",

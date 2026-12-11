@@ -17,19 +17,25 @@ internal fun pageOverlay(step: JsonObject, env: Env, urls: UrlPolicy, origin: St
 }
 
 internal data class PageImages(val images: Map<String, String>, val overlay: String?,
-                               val blocks: List<PennyTextBlock> = emptyList(), val searchChecked: Boolean = false)
+                               val blocks: List<PennyTextBlock> = emptyList(), val searchChecked: Boolean = false, val cropVariant: String? = null,
+    val cropItems: List<FlyerItem> = emptyList())
 
 internal fun encodePageImages(ref: PageRef): String {
     val entries = ref.images.filterKeys(imageLabel::matches).toMutableMap()
+    ref.cropVariant?.let { entries["_cropVariant"] = it }
+    if (ref.cropItems.isNotEmpty()) entries["_cropItems"] = Json.encodeToString(ref.cropItems)
     ref.overlay?.let { entries[OVERLAY_KEY] = it }
     if (ref.searchChecked || ref.blocks.isNotEmpty()) entries["_search"] = Json.encodeToString(ref.blocks)
     return Json.encodeToString(entries)
 }
 
-internal fun decodePageImages(json: String): PageImages {
+internal fun decodePageImages(json: String): PageImages = decodePageImages(json, includeText = true)
+
+internal fun decodePageImages(json: String, includeText: Boolean): PageImages {
     val entries = Json.decodeFromString<Map<String, String>>(json)
     return PageImages(entries.filterKeys(imageLabel::matches), entries[OVERLAY_KEY],
-        entries["_search"]?.let { Json.decodeFromString<List<PennyTextBlock>>(it) }.orEmpty(), "_search" in entries)
+        entries["_search"]?.takeIf { includeText }?.let { Json.decodeFromString<List<PennyTextBlock>>(it) }.orEmpty(), "_search" in entries, entries["_cropVariant"],
+        entries["_cropItems"]?.takeIf { includeText }?.let { Json.decodeFromString<List<FlyerItem>>(it) }.orEmpty())
 }
 
 /** The page-composite prefix names a published pair of URL digests (including queries). */

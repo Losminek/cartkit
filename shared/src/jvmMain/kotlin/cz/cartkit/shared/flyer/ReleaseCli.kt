@@ -21,7 +21,8 @@ internal fun publicKey(path: Path): ByteArray {
 
 internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: String, minApp: Int? = null): ByteArray {
     require(sequence >= 1 && (keyId == "apk" || Regex("[0-9a-f]{16}").matches(keyId)))
-    need(keyId == "apk" || (minApp != null && minApp > 0), BundleError.VALIDATION)
+    val minimum = minApp ?: SCHEMA_2_MIN_APP.takeIf { keyId == "apk" }
+    need(minimum != null && minimum >= SCHEMA_2_MIN_APP, BundleError.VALIDATION)
     issuedInstant(issuedAt)
     need(!Files.isSymbolicLink(dir), BundleError.PATH)
     Files.newDirectoryStream(dir).use { paths ->
@@ -31,6 +32,7 @@ internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: St
         }
     }
     val files = directoryFiles(dir)
+    if (keyId == "apk") need(files.keys.none(logoName::matches), BundleError.PATH)
     val set = validateContents(files, BcRecipeCrypto)
     need(IN_APP_FLYER_CHAINS.all { set.recipe(it) != null }, BundleError.VALIDATION)
     val manifest = buildJsonObject {
@@ -39,7 +41,7 @@ internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: St
         put("issuedAt", issuedAt)
         put("keyId", keyId)
         put("schemaVersion", SUPPORTED_RECIPE_SCHEMA)
-        minApp?.let { put("minAppVersionCode", it) }
+        minimum?.let { put("minAppVersionCode", it) }
         put("files", buildJsonArray {
             for ((path, bytes) in files.toSortedMap()) add(buildJsonObject {
                 put("path", path)
@@ -57,7 +59,7 @@ internal fun verifyDirectory(dir: Path, key: ByteArray, appVersion: Int = Int.MA
     val header = verifier.header(envelope)
     val apk = verifier.header(Envelope(recipeBytes("manifest"), byteArrayOf()), apk = true)
     val plan = header.plan(apk.release.sequence, apk.release, apk.release) as ManifestPlan.NeedFiles
-    verifier.contents(plan.files, directoryFiles(dir))
+    verifier.contents(plan.files, directoryFiles(dir), header.schema)
     header.release
 }
 

@@ -18,7 +18,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -85,16 +84,23 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
     }
     fun exit() { model.closeViewer(); close() }
     fun back() {
-        if (selecting) { editor.clear(); selecting = false } else exit()
+        when {
+            editor.preview.value?.saving == true -> return
+            editor.preview.value != null -> editor.clear()
+            selecting -> { editor.clear(); selecting = false }
+            else -> exit()
+        }
     }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         var session by remember(key) { mutableStateOf<FlyerRefresher.Viewer?>(null) }
         var pages by remember(key) { mutableStateOf(emptyList<PageRef>()) }
+        var hasWeb by remember(key) { mutableStateOf(false) }
         var error by remember(key) { mutableStateOf<FailureKind?>(null) }
         FlyerEffect(model, key) {
             try {
                 withContext(Dispatchers.IO) {
                     model.view(key, cachedOnly = bookmark != null) { result ->
+                        hasWeb = result.webUrl.isNotEmpty()
                         when (result) {
                             is FlyerResult.Failure -> error = result.kind
                             is FlyerResult.Success -> {
@@ -110,12 +116,12 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
             catch (_: Exception) { error = FailureKind.DATA }
         }
         Surface(modifier = Modifier.fillMaxSize()) {
-            // Text input belongs to child dialogs. Their IME animation must not move the page controls.
+            // Keep the crop editor and the selectable page in the same window.
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = ::back) { Text(stringResource(R.string.form_back)) }
-                    Column(horizontalAlignment = Alignment.End) { FlyerWebButton(model, key.chain) }
+                    if (hasWeb) Column(horizontalAlignment = Alignment.End) { FlyerWebButton(model, key.chain) }
                 }
                 val current = session
                 val failure = error
@@ -131,7 +137,7 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
 }
 
 @Composable
-private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: FlyerRefresher.Viewer, failure: FailureKind?, initialPage: Int,
+private fun ColumnScope.PagePager(model: FlyersViewModel, pages: List<PageRef>, session: FlyerRefresher.Viewer, failure: FailureKind?, initialPage: Int,
                       onPageChanged: (Int) -> Unit, bookmark: OfferSelection?,
                       selecting: Boolean, setSelecting: (Boolean) -> Unit, close: () -> Unit) {
     val bookmarkIndex = bookmark?.let { mark -> pages.indexOfFirst { it.number == mark.page } }
@@ -158,11 +164,12 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
     val fallbackName = stringResource(R.string.fs_fallback, chainName)
     fun choose(selection: OfferSelection, displayedBytes: ByteArray? = null) {
         model.dismissActions()
-        val blocks = pages.firstOrNull { it.number == selection.page }?.blocks.orEmpty()
+        val source = pages.firstOrNull { it.number == selection.page }
+        val blocks = source?.blocks.orEmpty()
         val layer = selection.area?.takeIf { selection.item == null && blocks.isNotEmpty() }?.let { area ->
             pennySuggestion(blocks, area)
         }
-        editor.select(app, session.key, selection.copy(layer = layer), locale, displayedBytes)
+        editor.select(app, session.key, selection.copy(layer = layer), locale, displayedBytes, session, source)
     }
     LaunchedEffect(message) {
         message?.let { snack.showSnackbar(resources.getString(it)); editor.consumeMessage() }
@@ -184,7 +191,7 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
         if (pages.isNotEmpty()) Text(stringResource(R.string.fl_counter, pager.currentPage + 1, pages.size), Modifier.weight(1f))
         else Spacer(Modifier.weight(1f))
         val selectLabel = stringResource(if (selecting) R.string.card_cancel else R.string.fs_select)
-        if (pages.isNotEmpty()) IconButton(onClick = { editor.clear(); setSelecting(!selecting) }) {
+        if (pages.isNotEmpty()) IconButton(enabled = preview?.saving != true, onClick = { editor.clear(); setSelecting(!selecting) }) {
             Text(if (selecting) "×" else "✂", Modifier.clearAndSetSemantics { contentDescription = selectLabel })
         }
         if (session.key.chain in PRODUCT_CHAINS && !selecting) IconButton(onClick = {
@@ -192,7 +199,7 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
         }) { Icon(painterResource(R.drawable.ic_lists), stringResource(R.string.fs_actions)) }
         if (pages.isNotEmpty()) TextButton(onClick = { jump = true }, enabled = !selecting) { Text(stringResource(R.string.fl_jump)) }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxWidth().weight(1f)) {
         if (failure != null) Text(stringResource(errorText(failure)))
         else HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed && !selecting) { i ->
             if (i == pager.currentPage) key(pages[i].number) {
@@ -200,7 +207,13 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
                 ViewerPage(session, n, i + 1, pages.size, bookmark?.page == n, selecting,
                     (actions.result as? FlyerActions.Available)?.items.orEmpty().filter { it.page == n },
                     bookmark?.takeIf { it.page == n }?.area,
-                    { editor.clear(); setSelecting(true) }, editor::selectionTooSmall, ::choose) { zoomed = it }
+                    {
+                        // Keep the draft in place during the gesture so its viewport stays stable.
+                        if (editor.preview.value?.saving != true) {
+                            editor.interruptCrop()
+                            setSelecting(true)
+                        }
+                    }, { if (editor.preview.value?.saving != true) { editor.clear(); editor.selectionTooSmall() } }, ::choose) { zoomed = it }
             }
         }
         if (working) Surface(Modifier.align(Alignment.BottomCenter)) {
@@ -215,7 +228,14 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
     if (actions.visible) ActionsPanel(actions.result, pages.isNotEmpty(), { choose(productSelection(it)) }, {
         model.dismissActions(); setSelecting(true)
     }, model::dismissActions)
-    preview?.let { OfferPanel(editor, it) { editor.save(app, session.key, chainName, fallbackName) } }
+    preview?.let { form ->
+        val save = { editor.save(app, session.key, chainName, fallbackName) }
+        if (form.selection.item == null) {
+            Surface(Modifier.fillMaxWidth().weight(1f), tonalElevation = 3.dp) { OfferPanel(editor, form, save) }
+        } else {
+            ProductOfferSheet(editor, form, save)
+        }
+    }
     if (jump) {
         var input by rememberSaveable { mutableStateOf("") }
         val target = input.toIntOrNull()?.takeIf { it in 1..pages.size }
@@ -228,20 +248,6 @@ private fun PagePager(model: FlyersViewModel, pages: List<PageRef>, session: Fly
                 target?.let { scope.launch { pager.scrollToPage(it - 1) } }
             }) { Text(stringResource(R.string.fl_go)) } },
             dismissButton = { TextButton(onClick = { jump = false }) { Text(stringResource(R.string.card_cancel)) } })
-    }
-}
-
-internal data class PageZoom(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
-    fun transform(size: IntSize, centroid: Offset, zoom: Float, pan: Offset): PageZoom {
-        val nextScale = (scale * zoom).coerceIn(1f, 5f)
-        if (nextScale == 1f) return PageZoom()
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val focus = if (centroid == Offset.Unspecified) Offset.Zero else centroid - center
-        // Scaling around the gesture keeps the pixel under the fingers in place before panning.
-        val translated = focus + (offset - focus) * (nextScale / scale) + pan
-        val limit = center * (nextScale - 1f)
-        return PageZoom(nextScale, Offset(translated.x.coerceIn(-limit.x, limit.x),
-            translated.y.coerceIn(-limit.y, limit.y)))
     }
 }
 

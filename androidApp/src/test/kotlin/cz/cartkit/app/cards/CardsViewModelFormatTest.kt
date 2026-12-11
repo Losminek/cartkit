@@ -16,6 +16,19 @@ class CardsViewModelFormatTest {
     private fun newCard() = CardsViewModel(Application(), changes = null).apply { begin() }
     private val CardsViewModel.draft get() = requireNotNull(state.value.draft)
 
+    @Test fun editingAndWritingDraftKeepsTheCustomerNumberSeparateFromTheBarcode() {
+        val card = testCard(1).copy(customerNumber = "C-001")
+        val store = Store(card.storeId, 1, 1, null, 1, "Sad", null, 42, 0, false, null, null)
+        val model = newCard()
+        model.edit(StoreCard(card, store))
+        model.field { it.copy(note = "upraveno") }
+        val saved = model.draft.writeFields(card.copy(customerNumber = null), emptyMap())
+        assertEquals("C-001", saved.customerNumber)
+        model.field { it.copy(customerNumber = "C-002") }
+        assertEquals("C-002", model.draft.writeFields(saved, emptyMap()).customerNumber)
+        assertEquals(card.barcodeValue, model.draft.effectiveBarcodeValue)
+    }
+
     @Test fun manualInputTracksTheEffectiveValueUntilCleared() {
         val model = newCard()
         assertTrue(model.draft.autoFormat)

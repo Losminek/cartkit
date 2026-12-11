@@ -37,7 +37,7 @@ class VlnaOverListTest : ListDb() {
         check(ImageIO.write(BufferedImage(7, 5, BufferedImage.TYPE_INT_RGB), "jpg", root.resolve(requireNotNull(row.photoPath))))
         assertNotEquals(row.photoSha256, root.resolve(requireNotNull(row.photoPath)).sha256())
         val zip = dir.resolve("backup.zip")
-        assertEquals(1, format.export(repo.snapshot(), root, scratch(), zip, "test", false))
+        assertEquals(1, format.export(repo.snapshot(), root, scratch(), zip, "test"))
         val read = format.read(zip, scratch())
         assertEquals(row.withPhoto(null), read.snapshot.items.single())
         assertTrue(read.files.isEmpty())
@@ -52,7 +52,7 @@ class VlnaOverListTest : ListDb() {
         repo.deleteCard(card.id)
         millis += 400L * 24 * 60 * 60 * 1000
         val zip = dir.resolve("backup.zip")
-        format.export(repo.snapshot(), root, scratch(), zip, "test", false)
+        format.export(repo.snapshot(), root, scratch(), zip, "test")
         val json = ZipFile(zip).use { z -> z.getInputStream(z.getEntry("data.json")).readBytes().decodeToString() }
         assertFalse(deletedNumber in json, "Číslo smazané karty je v data.json exportu")
     }
@@ -75,7 +75,7 @@ class VlnaOverListTest : ListDb() {
             repo.restore(repo.preview(snapshot, true), "edge", true) { }
             assertFailsWith<ImportFailure> { repo.markCardUsed(card.id) }
             assertEquals(snapshot, repo.snapshot())
-            format.export(snapshot, root, scratch(), dir.resolve("backup.zip"), "test", false)
+            format.export(snapshot, root, scratch(), dir.resolve("backup.zip"), "test")
         }
         val invalid = repo.snapshot().copy(cards = listOf(card.copy(updatedAt = latest + 1)))
         assertEquals(ImportIssue.SYNC_RANGE, assertFailsWith<ImportFailure> { repo.preview(invalid, true) }.issue)
@@ -167,10 +167,10 @@ class VlnaOverListTest : ListDb() {
         val dead = requireNotNull(repo.deleteListItem(row.id))
         val zip = dir.resolve("backup.zip")
         millis = requireNotNull(dead.deletedAt) + PHOTO_GRACE_MS - 1
-        format.export(repo.snapshot(), root, scratch(), zip, "test", false)
+        format.export(repo.snapshot(), root, scratch(), zip, "test")
         assertEquals(dead, format.read(zip, scratch()).snapshot.items.single())
         millis++
-        format.export(repo.snapshot(), root, scratch(), zip, "test", false)
+        format.export(repo.snapshot(), root, scratch(), zip, "test")
         assertEquals(dead.copy(createdAt = 0, text = "", note = null), format.read(zip, scratch()).snapshot.items.single())
         val json = ZipFile(zip).use { it.getInputStream(it.getEntry("data.json")).bufferedReader().use { r -> r.readText() } }
         assertFalse(row.text in json)
@@ -191,7 +191,7 @@ class VlnaOverListTest : ListDb() {
         }
         fun export(name: String): File = JdbcSqliteDriver(url).use { connection ->
             val db = ShoppingRepository(connection, clock)
-            dir.resolve(name).also { format.export(db.snapshot(), root, scratch(), it, "test", false) }
+            dir.resolve(name).also { format.export(db.snapshot(), root, scratch(), it, "test") }
         }
         millis = firstExportTime
         val retained = legacy.copy(deletedAt = firstExportTime)
@@ -220,7 +220,7 @@ class VlnaOverListTest : ListDb() {
         )
         tombstones.validate(millis)
         val zip = dir.resolve("backup.zip")
-        format.export(tombstones, root, scratch(), zip, "test", false)
+        format.export(tombstones, root, scratch(), zip, "test")
         assertEquals("", format.read(zip, scratch()).snapshot.items.single().text)
         val invalid = active.copy(items = listOf(row.copy(text = "")))
         assertEquals(ImportIssue.FORMAT, assertFailsWith<ImportFailure> { invalid.validate(millis) }.issue)

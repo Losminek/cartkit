@@ -70,53 +70,76 @@ internal fun ActionsPanel(result: FlyerActions?, hasPages: Boolean, choose: (Fly
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun ProductOfferSheet(editor: FlyerEditor, form: OfferPreview, save: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = { if (!form.saving) editor.clear() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        OfferPanel(editor, form, save)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun OfferPanel(editor: FlyerEditor, form: OfferPreview, save: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val valid = form.price.isEmpty() || manualPrice(form.price) != null
-    ModalBottomSheet(onDismissRequest = { if (!form.saving) editor.clear() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row {
-                form.photo?.let { StoredPhoto(it.thumb, stringResource(R.string.fs_thumbnail), Modifier.size(72.dp)) }
-                Text(offerUntil(form.validTo), Modifier.padding(8.dp))
-            }
-            if (form.saveFailed || form.targetMissing) Text(stringResource(when {
-                form.targetsUnavailable -> R.string.fs_targets_unavailable
-                form.targetMissing -> R.string.fs_target_gone
-                else -> R.string.fs_save_failed
-            }),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-            if (form.ocrFailed) Text(stringResource(R.string.fs_manual))
-            OutlinedTextField(form.name, { name -> editor.edit { it.copy(name = name.take(120)) } },
-                singleLine = true, label = { Text(stringResource(R.string.item_name)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(form.price, { price -> editor.edit { it.copy(price = price.take(12)) } },
-                singleLine = true, label = { Text(stringResource(R.string.fs_price)) },
-                placeholder = { Text(editPrice(0, LocalConfiguration.current.locales[0])) }, isError = !valid,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            Box {
-                val name = form.lists.find { it.id == form.target }?.name ?: stringResource(R.string.list_new)
-                val targetLabel = when {
-                    form.targetsUnavailable -> stringResource(R.string.fs_reload_targets)
-                    form.targetMissing -> stringResource(R.string.fs_choose_target)
-                    else -> stringResource(R.string.fs_target, name)
-                }
-                AssistChip(onClick = { if (form.targetsUnavailable) editor.retryTargets() else menu = true }, enabled = !form.saving,
-                    modifier = Modifier.heightIn(min = 48.dp), label = { Text(targetLabel) })
-                DropdownMenu(menu, { menu = false }) {
-                    form.lists.forEach { list ->
-                        DropdownMenuItem(text = { Text(list.name) }, onClick = {
-                            editor.edit { it.copy(target = list.id, saveFailed = false) }; menu = false
-                        })
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row {
+            form.photo?.let { StoredPhoto(it.thumb, stringResource(R.string.fs_thumbnail), Modifier.size(72.dp)) }
+            Text(offerUntil(form.validTo), Modifier.padding(8.dp))
+        }
+        val selected = form.lists.find { it.id == form.target }
+        val newLabel = stringResource(R.string.list_new_for, form.chainName)
+        val targetLabel = when {
+            form.targetsUnavailable -> stringResource(R.string.fs_reload_targets)
+            form.targetMissing -> stringResource(R.string.fs_choose_target)
+            selected == null -> newLabel
+            else -> form.storeNames[selected.storeId]?.let { stringResource(R.string.fs_target, it, selected.name) }
+                ?: selected.name
+        }
+        AssistChip(onClick = { if (form.targetsUnavailable) editor.retryTargets() else menu = true },
+            enabled = !form.saving, label = { Text(targetLabel) }, modifier = Modifier.heightIn(min = 48.dp))
+        if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
+            LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+                items(form.lists, key = { it.id.toString() }) { list ->
+                    TargetRow(list.name, form.storeNames[list.storeId], list.id == form.target) {
+                        editor.chooseTarget(list.id); menu = false
                     }
-                    DropdownMenuItem(text = { Text(stringResource(R.string.list_new)) }, onClick = {
-                        editor.edit { it.copy(target = null, saveFailed = false) }; menu = false
-                    })
                 }
+                item { TargetRow(newLabel, null, form.target == null) { editor.chooseTarget(null); menu = false } }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = save, enabled = valid && !form.saving && !form.targetMissing && !form.targetsUnavailable) { Text(stringResource(R.string.fs_add)) }
-                TextButton(onClick = editor::clear, enabled = !form.saving) { Text(stringResource(R.string.card_cancel)) }
+        }
+        if (form.loadingHd) Text(stringResource(R.string.fs_loading_hd))
+        if (form.saveFailed || form.targetMissing) Text(stringResource(when {
+            form.targetsUnavailable -> R.string.fs_targets_unavailable
+            form.targetMissing -> R.string.fs_target_gone
+            else -> R.string.fs_save_failed
+        }),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+        if (form.ocrFailed) Text(stringResource(R.string.fs_manual))
+        OutlinedTextField(form.name, { name -> editor.edit { it.copy(name = name.take(120), editedName = true) } },
+            singleLine = true, label = { Text(stringResource(R.string.item_name)) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(form.price, { price -> editor.edit { it.copy(price = price.take(12), editedPrice = true, shopPrice = false) } },
+            singleLine = true, label = { Text(stringResource(R.string.fs_price)) },
+            placeholder = { Text(editPrice(0, LocalConfiguration.current.locales[0])) }, isError = !valid,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+        if (form.shopPrice) Text(stringResource(R.string.fs_shop_price))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = save, enabled = valid && !form.saving && !form.targetMissing && !form.targetsUnavailable) { Text(stringResource(R.string.fs_add)) }
+            TextButton(onClick = editor::clear, enabled = !form.saving) { Text(stringResource(R.string.card_cancel)) }
+        }
+    }
+}
+
+@Composable
+private fun TargetRow(name: String, store: String?, selected: Boolean, choose: () -> Unit) {
+    Surface(onClick = choose, modifier = Modifier.fillMaxWidth(),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
+        Row(Modifier.padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            RadioButton(selected, onClick = null)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(name)
+                store?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             }
         }
     }

@@ -80,20 +80,6 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         if (time >= Long.MIN_VALUE + PHOTO_GRACE_MS) queries.scrubExpiredItems(time - PHOTO_GRACE_MS)
     }
 
-    fun logoRecord(chain: String) = queries.logoForChain(chain).executeAsOneOrNull()
-    fun recordLogo(chain: String, path: String?, next: Long, failures: Long, notFound: Long) = database.transaction {
-        queries.forgetLogo(chain)
-        queries.recordLogo(chain, path, next, failures, notFound)
-    }
-    fun clearLogoPaths() = database.transaction {
-        for (chain in cz.cartkit.shared.chain.ChainCatalog.entries) {
-            val row = logoRecord(chain.id) ?: continue
-            if (row.path != null) recordLogo(chain.id, null, row.nextAttemptAt, row.connectionFailures, row.notFoundStreak)
-        }
-    }
-    fun restoredLogo(chain: String, path: String) {
-        recordLogo(chain, path, now() + 30 * cz.cartkit.shared.chain.LogoPolicy.DAY, 0, 0)
-    }
     fun branch(chainId: String) = queries.activeBranch(chainId).executeAsOneOrNull()
 
     fun selectBranch(chainId: String, branchId: String, branchName: String): ChainBranch = database.transactionWithResult {
@@ -298,6 +284,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             barcodeEncoding = null,
             tileStyle = "AUTO",
             customImagePath = null,
+            customerNumber = null,
         )
     }
 
@@ -319,6 +306,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val affectedRows = queries.updateCard(
                 storeId = edited.storeId,
                 number = edited.number,
+                customerNumber = edited.customerNumber,
                 barcodeFormat = edited.barcodeFormat,
                 barcodeValue = edited.barcodeValue,
                 note = edited.note,
@@ -360,8 +348,15 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
     /** Store creation, color change and the complete card edit share one transaction. */
     fun saveCard(
         id: Uuid, original: Card?, storeId: Uuid?, chainId: String?, storeName: String,
-        color: Long, number: String, format: String, value: String, originalStore: Store?, change: (Card) -> Card,
+        color: Long, number: String, format: String, value: String, originalStore: Store?,
+        customerNumber: String? = original?.customerNumber, change: (Card) -> Card,
     ): Card = database.transactionWithResult {
+        fun applyDraft(base: Card): Card {
+            val edited = change(base.copy(customerNumber = customerNumber))
+            val customer = edited.customerNumber
+            require(FieldLimits.validCustomerNumber(customer))
+            return edited.copy(customerNumber = customer?.trim()?.ifEmpty { null })
+        }
         val store = resolveStore(storeId, chainId, storeName, color)
         if (storeId != null && (store.colorArgb != color || store.name != storeName)) {
             if (store != originalStore) throw StaleCardDraft()
@@ -382,14 +377,14 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
                 existing.size.toLong()
             }
             val new = newCard(id, store.id, number, format, value, position)
-            val row = change(new).copy(id = id, storeId = store.id, rev = 1, createdAt = new.createdAt,
+            val row = applyDraft(new).copy(id = id, storeId = store.id, rev = 1, createdAt = new.createdAt,
                 updatedAt = new.updatedAt, deletedAt = null)
             require(FieldLimits.accepts(row) && row.position in -MAX_POSITION..MAX_POSITION)
             queries.insertCard(row)
             row
         } else {
             editCard(id, original) {
-                change(it).copy(storeId = store.id, number = number, barcodeFormat = format, barcodeValue = value)
+                applyDraft(it).copy(storeId = store.id, number = number, barcodeFormat = format, barcodeValue = value)
             }
         }
     }
@@ -437,6 +432,9 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         }
     }
 
+    private fun selectedBranchForStore(store: Uuid?) = store?.let { queries.readStore(it).executeAsOneOrNull() }
+        ?.chainId?.let(::branch)?.branchId
+
     fun createShoppingList(name: String, kind: ListKind = ListKind.FREE, storeId: Uuid? = null, date: String? = null): ShoppingList =
         database.transactionWithResult {
             val time = now()
@@ -451,6 +449,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
                 storeId = storeId,
                 date = date,
                 archived = false,
+                branchId = selectedBranchForStore(storeId),
             )
             validateList(row)
             queries.insertShoppingList(row)
@@ -467,7 +466,9 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             if (original != null && current != original) throw StaleListDraft()
             requireNotNull(current)
             require(current.deletedAt == null)
-            val edited = change(current)
+            val changed = change(current)
+            val edited = if (changed.storeId == current.storeId) changed
+                else changed.copy(branchId = selectedBranchForStore(changed.storeId))
             if (current.archived) require(edited == current.copy(archived = false))
             validateList(edited)
             val affectedRows = queries.updateShoppingList(
@@ -476,6 +477,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
                 storeId = edited.storeId,
                 date = edited.date,
                 archived = edited.archived,
+                branchId = edited.branchId,
                 updatedAt = nextTime(current.updatedAt, current.rev),
                 id = id,
                 rev = current.rev,
@@ -574,6 +576,9 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
 
     fun listItems(includeDeleted: Boolean = false): List<ListItem> =
         (if (includeDeleted) queries.allListItems() else queries.activeListItems()).executeAsList()
+
+    fun listsWithBranchItems(chain: String, branch: String) =
+        queries.listsWithBranchItems(chain, branch).executeAsList().toSet()
 
     fun itemsForList(id: Uuid) = queries.itemsForList(id).executeAsList()
     fun shoppingList(id: Uuid) = queries.readShoppingList(id).executeAsOneOrNull()

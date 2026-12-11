@@ -95,6 +95,26 @@ class ItemPhotos(root: File) {
         }
     }
 
+    /** Create the destination and item together. Undo a published pair on transaction failure. */
+    fun addManual(repo: ShoppingRepository, target: Uuid?, name: String, price: Long?,
+                  image: File?, thumbnail: File?, createList: () -> ShoppingList): ListItem {
+        require((image == null) == (thumbnail == null))
+        var published: Pair<Uuid, ItemPhoto>? = null
+        try {
+            return repo.listTransaction {
+                val list = target ?: createList().id
+                repo.createListItem(list, name) { row ->
+                    val photo = image?.let { publish(row.id, it, requireNotNull(thumbnail), PhotoSource.GALLERY) }
+                    if (photo != null) published = row.id to photo
+                    row.copy(offerPriceMinor = price).withPhoto(photo)
+                }
+            }
+        } catch (failure: Exception) {
+            published?.let { (id, photo) -> discard(id, photo.path) }
+            throw failure
+        }
+    }
+
     fun reuse(repo: ShoppingRepository, original: ShoppingList, name: String, date: String?,
               readableThumbnail: (File) -> Boolean, onMissingPhoto: () -> Unit = {}): ShoppingList {
         val copies = mutableListOf<Pair<Uuid, ItemPhoto>>()

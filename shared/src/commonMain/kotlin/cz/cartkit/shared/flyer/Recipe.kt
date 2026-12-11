@@ -133,7 +133,7 @@ private fun validateStep(s: JsonObject, phase: String, known: Set<String>, local
         "paginate" -> "url rows total as groupBy?"
         "emit" -> when (phase) {
             "list" -> "id name from to region? detail? token? count?"
-            "pages" -> "number images? variants? text? overlay? searchLayer?"
+            "pages" -> "number images? variants? cropVariant? text? overlay? searchLayer?"
             else -> "name price? fallbackPrice? originalPrice? unit? rect? scale? page?"
         }
         else -> reject("Neznámá operace")
@@ -148,6 +148,8 @@ private fun validateStep(s: JsonObject, phase: String, known: Set<String>, local
         val value = s[key] ?: if (key == field) reject("Chybí pole " + key) else continue
         when (key) {
             "url" -> validateUrl(value.string(), known, urls)
+            "cropVariant" -> checkRecipe(s["images"]?.obj()?.containsKey(value.string()) == true,
+                "Varianta výřezu musí být klíčem images")
             "images" -> {
                 val images = value.obj()
                 checkRecipe(images.size in 1..MAX_IMAGES, "Počet rozlišení")

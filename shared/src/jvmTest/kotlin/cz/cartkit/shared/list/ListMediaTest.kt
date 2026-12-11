@@ -37,8 +37,18 @@ class ListMediaTest : ListDb() {
     private fun hashes() = root.walk().filter { it.isFile }.associate { it.relativeTo(root).path to it.sha256() }
     private fun backup(): ImportedData {
         val zip = dir.resolve("backup.zip")
-        format.export(repo.snapshot(), root, scratch(), zip, "test", false)
+        format.export(repo.snapshot(), root, scratch(), zip, "test")
         return format.read(zip, scratch())
+    }
+
+    @Test fun sharedImagePriceWithoutValiditySurvivesBackup() {
+        val saved = photos.addManual(repo, null, "Čaj", 1290, image, thumbnail) { repo.createShoppingList("Víkend") }
+        assertEquals(ItemSource.MANUAL, saved.source)
+        assertEquals(PhotoSource.GALLERY, saved.photoSource)
+        assertEquals(saved, backup().snapshot.items.single())
+        val before = repo.snapshot()
+        assertFails { photos.addManual(repo, null, "", null, image, thumbnail) { repo.createShoppingList("Neplatný") } }
+        assertEquals(before, repo.snapshot())
     }
 
     @Test fun flyerPhotosRollBackWithListAndSurviveZip() {
@@ -218,12 +228,12 @@ class ListMediaTest : ListDb() {
         val empty = DataSnapshot()
         val clear = repo.preview(empty, true)
         assertFailsWith<IllegalStateException> {
-            restore.apply(clear, ImportedData(empty, emptyMap()), true, false) { error("before commit") }
+            restore.apply(clear, ImportedData(empty, emptyMap()), true) { error("before commit") }
         }
         assertEquals(expected, repo.snapshot())
         assertEquals(files, hashes())
-        restore.apply(clear, ImportedData(empty, emptyMap()), true, false)
-        restore.apply(repo.preview(incoming.snapshot, true), incoming, true, false)
+        restore.apply(clear, ImportedData(empty, emptyMap()), true)
+        restore.apply(repo.preview(incoming.snapshot, true), incoming, true)
         assertEquals(expected, repo.snapshot())
         assertEquals(files, hashes())
     }
@@ -239,7 +249,7 @@ class ListMediaTest : ListDb() {
         val before = repo.snapshot()
         val files = hashes()
         val zip = dir.resolve("export.zip")
-        assertEquals(1, format.export(before, root, scratch(), zip, "test", false))
+        assertEquals(1, format.export(before, root, scratch(), zip, "test"))
         val clean = format.read(zip, scratch())
         assertEquals(before.items.single().withPhoto(null), clean.snapshot.items.single())
         assertTrue(clean.files.isEmpty())
@@ -293,7 +303,7 @@ class ListMediaTest : ListDb() {
         photos.collect(repo.listItems(true), millis)
         assertTrue(photos.exists(dead))
         val incoming = backup()
-        RestoreFiles(root, repo).apply(repo.preview(incoming.snapshot, replace), incoming, replace, false)
+        RestoreFiles(root, repo).apply(repo.preview(incoming.snapshot, replace), incoming, replace)
         assertFalse(path(dead).exists())
         assertFalse(root.resolve(dead.thumbnailPath!!).exists())
         assertTrue(photos.exists(live))
@@ -308,14 +318,14 @@ class ListMediaTest : ListDb() {
         val incoming = original.copy(snapshot = original.snapshot.copy(items = listOf(incomingRow)))
         val restore = RestoreFiles(root, repo)
         photos.collect(repo.listItems(true), dead.updatedAt + PHOTO_GRACE_MS)
-        restore.apply(repo.preview(incoming.snapshot, false), incoming, false, false)
+        restore.apply(repo.preview(incoming.snapshot, false), incoming, false)
         assertEquals(incomingRow, repo.listItems().single())
         assertTrue(photos.exists(incomingRow))
         repo.deleteShoppingList(list.id)
         val newerChild = incoming.copy(snapshot = incoming.snapshot.copy(items = listOf(incomingRow.copy(updatedAt = dead.updatedAt + 50))))
         val plan = repo.preview(newerChild.snapshot, false)
         assertEquals(listOf(RestoreConflict(row.id, ConflictKind.ITEM_OF_DELETED_LIST)), plan.conflicts)
-        restore.apply(plan, newerChild, false, false)
+        restore.apply(plan, newerChild, false)
         assertTrue(repo.listItems().isEmpty())
         assertFalse(path(row).exists())
         repo.snapshot().validate()

@@ -18,12 +18,21 @@ fun imageVariant(images: Map<String, String>, width: Int): String? {
         ?: images["original"] ?: images.values.firstOrNull()
 }
 
-internal suspend fun pageImage(port: HttpPort, chain: String, url: String): ByteArray {
+internal fun PageImages.cropUrl(): String? {
+    if (overlay != null) return null // Penny requires the composed page.
+    if (cropVariant != null) return images[cropVariant]
+    return images.mapNotNull { (label, url) ->
+        val size = label.removePrefix("at").takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()
+        size?.takeIf { it > 0 }?.let { it to url }
+    }.maxByOrNull { it.first }?.second
+}
+
+internal suspend fun pageImage(port: HttpPort, chain: String, url: String, redirects: Int = MAX_REDIRECTS): ByteArray {
     val policy = UrlPolicy(chain)
     var target = policy.safeUrl(url)
     var contacted = false
     try {
-        repeat(MAX_REDIRECTS + 1) { hop ->
+        repeat(redirects + 1) { hop ->
             currentCoroutineContext().ensureActive()
             val response = port.get(target, mapOf("User-Agent" to HTTP_USER_AGENT), PAGE_IMAGE_BYTES)
             contacted = true
@@ -39,7 +48,7 @@ internal suspend fun pageImage(port: HttpPort, chain: String, url: String): Byte
                     return response.body
                 }
                 301, 302, 303, 307, 308 -> {
-                    limit(hop < MAX_REDIRECTS, "Limit přesměrování")
+                    limit(hop < redirects, "Limit přesměrování")
                     target = policy.redirect(target, response.location ?: reject("Chybí Location"))
                 }
                 else -> throw RecipeError("HTTP", FailureKind.HTTP_STATUS, response.status, contacted = true,

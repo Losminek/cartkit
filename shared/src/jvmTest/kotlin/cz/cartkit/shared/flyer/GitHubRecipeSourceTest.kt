@@ -33,7 +33,8 @@ class GitHubRecipeSourceTest {
     @Test fun signedReleasePinsEveryFileToTag() = tempDir { dir -> runBlocking {
         val h = BundleHarness()
         val manager = h.client(storage = FileRecipeStorage(dir))
-        val r = Release(bundle(h.a), 2)
+        val changed = apkBytes().files.mapValues { (_, data) -> data + 32.toByte() }
+        val r = Release(bundle(h.a, files = changed), 2)
         manager.update(r.source).ok()
         val active = manager.state().ok()
         assertEquals(RecipeOrigin.DOWNLOADED, active.origin)
@@ -92,7 +93,8 @@ class GitHubRecipeSourceTest {
         val h = BundleHarness()
         val manager = h.client(storage = MemoryStore())
         for (delta in listOf(-1, 0, 1)) {
-            val r = Release(bundle(h.a), 2)
+            val files = apkBytes().files
+            val r = Release(bundle(h.a, files = files + ("lidl.json" to files.getValue("lidl.json") + 32.toByte())), 2)
             val bytes = r.bytes.files.getValue("lidl.json")
             r.replies[r.root + "/lidl.json"] = HttpResult(200, bytes.copyOf(bytes.size + delta).apply { this[0]++ })
             manager.update(r.source).refused(if (delta == 0) BundleError.HASH else BundleError.COMPLETENESS)
@@ -128,7 +130,7 @@ class GitHubRecipeSourceTest {
         assertEquals(3L, active.release.sequence)
         assertContains(active.diagnostics, BundleError.EQUIVOCATION)
         reject(bundle(h.b, 4), 4, BundleError.REVOKED, h.client(storage = storage, revoked = setOf(h.b.id)))
-        reject(bundle(h.a, 4) { JsonObject(it + ("schemaVersion" to JsonPrimitive(2))) }, 4, BundleError.NEWER_APP)
+        reject(bundle(h.a, 4) { JsonObject(it + ("schemaVersion" to JsonPrimitive(SUPPORTED_RECIPE_SCHEMA + 1))) }, 4, BundleError.NEWER_APP)
         val path = dir.resolve("published-1/release/lidl.json")
         Files.write(path, Files.readAllBytes(path).apply { this[0]++ })
         val fallback = h.client(storage = storage).state().ok()

@@ -5,9 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.net.Uri
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -125,7 +123,17 @@ class ListInteractionTest {
         ui.runOnIdle { model.submit() }
         awaitState { it.message == R.string.item_required && it.draft.photo?.files == files }
         assertTrue(storage.repo.itemsForList(list.id).isEmpty())
+        val description = hasContentDescription(ui.activity.getString(R.string.item_photo_draft))
+        val preview = description and hasClickAction()
+        ui.waitUntil(5_000) { ui.onAllNodes(preview).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(preview).performClick()
+        val image = description and hasAnyAncestor(isDialog())
+        ui.waitUntil(5_000) { ui.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() }
         ui.activityRule.scenario.recreate()
+        ui.waitUntil(5_000) { ui.onAllNodes(image).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(image).assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.item_photo_close)).performClick()
+        ui.onNode(isDialog()).assertDoesNotExist()
         assertSame(model, ui.runOnIdle { ViewModelProvider(ui.activity)[ListsViewModel::class.java] })
         assertTrue(files.thumb.isFile)
         ui.runOnIdle { model.type("Mouka"); model.submit() }

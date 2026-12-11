@@ -5,7 +5,8 @@ data class FlyerMeta(
     val detail: String? = null, val token: String? = null, val count: Int? = null
 )
 data class PageRef(val number: Int, val images: Map<String, String>, val text: String?, val overlay: String? = null,
-                   val blocks: List<PennyTextBlock> = emptyList(), val searchChecked: Boolean = false)
+                   val blocks: List<PennyTextBlock> = emptyList(), val searchChecked: Boolean = false, val cropVariant: String? = null,
+    val cropItems: List<FlyerItem> = emptyList())
 @kotlinx.serialization.Serializable
 data class NormPoint(val x: Double, val y: Double)
 @kotlinx.serialization.Serializable

@@ -2,6 +2,8 @@
 
 **Milník:** M1 (karty), M2 (seznamy). **Stav:** návrh 2026-12-04.
 
+Schéma databáze 10 (migrace `9.sqm`) doplňuje do seznamu obchodu volitelné `branchId`. Existující řádky i zálohy bez této hodnoty mají po migraci či obnově neurčenou prodejnu. Nový export identifikátor zachová. Tombstone vazbu zahodí.
+
 ## 1. Vlastní záloha
 
 - ZIP verze 1 má v `manifest.json` pole `format="nakupy"`, `version=1`, `createdAt` (epoch ms),
@@ -9,9 +11,17 @@
   souborů podle jména v ZIP. Manifest samotný se do otisků nezahrnuje.
 - `data.json` obsahuje pole `stores`, `cards`, `lists`, `items` se všemi sloupci řádků včetně
   původních UUID, časů, revizí a tombstonů. `files/cards/` a `files/items/` obsahují používané
-  fotky a miniatury. `files/logos/` je volitelná cache. Nastavení se ukládá jen lokálně.
+  fotky a miniatury. Při importu staršího ZIPu klient ověří otisky položek `files/logos/` a přeskočí je. Export loga vynechá. Nastavení se ukládá jen lokálně.
 - Obnova podporuje přenos ze starší verze CartKitu do současné. Pro obnovu použij stejnou
   nebo novější verzi aplikace. Obnova do starší verze není podporovaná.
+- Verze 1.0.1 odmítne celou zálohu z 1.0.2 v kterémkoli z těchto případů:
+  - Karta má vyplněné číslo zákazníka. Export pak zapíše klíč `customerNumber`, který 1.0.1 nezná.
+  - Seznam obsahuje klíč `branchId`, který 1.0.1 nezná. Při vybrané prodejně ho `ShoppingRepository` doplní automaticky.
+  - Ručně přidaná položka má cenu bez `offerValidTo`. Verze 1.0.1 vyžaduje datum platnosti u každé ceny.
+- Při obnově starší zálohy v 1.0.2 mají chybějící pole `customerNumber` a `branchId` hodnotu `null`.
+- Databázová migrace `8.sqm` přidává sloupec `card.customerNumber TEXT`. SQLDelight čísluje soubory
+  podle výchozí verze schématu. Po migracích 1–7 má databáze z 1.0.1 verzi 8, po migraci 8 verzi 9.
+  Existující karty dostanou `NULL` a zachovají si všechny původní hodnoty včetně revize.
 - Obsah smazané položky se ze zálohy vynechá po sedmi dnech od skutečného smazání.
   U importované položky s časem smazání v budoucnosti začne lhůta při obnově. Pokud takový čas
   zůstal ve starší místní databázi, první načtení snapshotu nebo denní úklid uloží opravený čas smazání.
@@ -19,7 +29,8 @@
   Formát v1 dál přijímá prázdný název obchodu nebo seznamu i prázdné číslo nebo hodnotu čárového kódu karty.
 - M4 zachovává `version=1`. Záznam položky může obsahovat `flyerChainId`, `flyerBranchId`,
   `offerPriceMinor` v haléřích a `offerValidTo` jako ISO datum. Starší záloha se načte
-  s hodnotou `null` pro každé chybějící pole. Cena vyžaduje datum platnosti.
+  s hodnotou `null` pro každé chybějící pole.
+  Cena vyžaduje datum platnosti u všech položek kromě ručně přidaných.
   ZIP zahrnuje i uloženou fotku položky se zdrojem FLYER. Cache akcí a stránek se nezálohují.
 - Od M3b přenáší volitelné pole `chainBranches` také vybranou prodejnu včetně UUID, názvu,
   revize, časů a tombstonů. Starší záloha bez pole odpovídá prázdnému seznamu voleb.
@@ -40,7 +51,7 @@
   hlavní fotky, export vynechá celou dvojici a započítá jedno vynechání. Chybějící soubor dál
   zastaví export. Do limitu 2 000 souborů a 100 MiB se počítá výsledný ZIP včetně metadat.
   U karty se každá strana a vlastní obrázek kontrolují samostatně spolu s miniaturou. Vadný pár se vynechá
-  jako jeden obrázek a odkaz se z kopie karty odstraní. Každé vadné logo zvýší počet vynechaných obrázků o jedno.
+  jako jeden obrázek a odkaz se z kopie karty odstraní.
   Obnova zahrne do adresáře items jen média aktivních položek i při sloučení.
 - Validace nedůvěryhodného vstupu: limity velikosti, hloubky JSON, počtu položek, ochrana proti
   zip-slip.
