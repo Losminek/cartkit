@@ -14,6 +14,7 @@ import java.nio.file.Files
 /** Must wrap ActivityScenario / the Android Compose rule so its VMs see this DB from onCreate. */
 internal class ListStorageRule(
     private val updates: cz.cartkit.app.lists.widget.WidgetUpdates? = null,
+    private val clock: kotlin.time.Clock = kotlin.time.Clock.System,
     private val seed: (ShoppingRepository) -> Unit = {},
 ) : TestRule {
     lateinit var repo: ShoppingRepository
@@ -24,7 +25,7 @@ internal class ListStorageRule(
         override fun evaluate() {
             val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
             root = Files.createTempDirectory(app.cacheDir.toPath(), "m2-test-").toFile()
-            repo = openShoppingRepository(app, name = null)
+            repo = openShoppingRepository(app, clock, name = null)
             val restore = CardStorage.useTestStorage(repo, root, updates)
             // Tests that exercise the watch engine explicitly install their fixture-backed service.
             val productionFlyers = cz.cartkit.app.watchlist.WatchEngine.flyers

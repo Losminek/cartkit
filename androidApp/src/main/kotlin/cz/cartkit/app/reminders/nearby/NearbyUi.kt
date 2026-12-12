@@ -7,19 +7,17 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import cz.cartkit.app.SettingSwitch
 import cz.cartkit.app.R
 import cz.cartkit.shared.model.Store
 import cz.cartkit.shared.reminder.parseCoordinates
@@ -99,12 +97,8 @@ internal fun NearbySettings(stores: List<Store>, preferred: List<Store>) {
         }
     }
 
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .toggleable(state.enabled, role = Role.Switch) { if (it) request(null) else model.enable(false) },
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.nearby_enable), Modifier.weight(1f))
-        Switch(checked = state.enabled, onCheckedChange = null)
-    }
+    SettingSwitch(R.string.nearby_enable, R.drawable.ic_reminder, state.enabled,
+        onChange = { if (it) request(null) else model.enable(false) })
     state.message?.let { id ->
         Text(if (id == R.string.nearby_inaccurate) stringResource(id, requireNotNull(state.accuracyM)) else stringResource(id))
     }
@@ -112,8 +106,9 @@ internal fun NearbySettings(stores: List<Store>, preferred: List<Store>) {
     Text(stringResource(R.string.nearby_store_location), style = MaterialTheme.typography.titleMedium)
     Box {
         OutlinedButton(onClick = { choosing = true }, enabled = !state.locating) { Text(label(store)) }
-        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-            for (row in preferred + older) DropdownMenuItem(text = { Text(label(row)) }, onClick = {
+        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false },
+            shape = MaterialTheme.shapes.small, containerColor = cz.cartkit.app.ui.theme.LocalCartColors.current.menu) {
+            for (row in preferred + older) DropdownMenuItem(text = { Text(label(row), style = MaterialTheme.typography.bodyMedium) }, onClick = {
                 storeId = row.id.toString()
                 choosing = false
             })

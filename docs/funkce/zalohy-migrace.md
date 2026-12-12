@@ -14,9 +14,16 @@ Schéma databáze 10 (migrace `9.sqm`) doplňuje do seznamu obchodu volitelné `
   fotky a miniatury. Při importu staršího ZIPu klient ověří otisky položek `files/logos/` a přeskočí je. Export loga vynechá. Nastavení se ukládá jen lokálně.
 - Obnova podporuje přenos ze starší verze CartKitu do současné. Pro obnovu použij stejnou
   nebo novější verzi aplikace. Obnova do starší verze není podporovaná.
-- Verze 1.0.1 odmítne celou zálohu z 1.0.2 v kterémkoli z těchto případů:
+- V 1.2 patří šablony a rozpočet k řádkům `lists`. Export zapisuje `template` pouze u šablony
+  a `budgetMinor` pouze u seznamu s rozpočtem. Při čtení starší zálohy jsou výchozí hodnoty
+  `false` a `null`. ZIP bez těchto klíčů zachovává dosavadní formát včetně pořadí sekcí a počtů.
+  Z vydaných starších verzí čte takový ZIP verze 1.0.2. Pokud se v kterémkoli seznamu objeví jeden z těchto klíčů, 1.0.2 i starší čtečky odmítnou celou zálohu.
+- Naučené pořadí uliček zůstává v telefonu. Sloučení i nahrazení zachová pořadí obchodů
+  se stejným UUID a zahodí rozpracovaná odškrtnutí. Na jiném zařízení se pořadí učí znovu.
+- Pro obnovu v 1.0.0 a 1.0.1 platí navíc omezení zavedená s daty 1.0.2:
   - Karta má vyplněné číslo zákazníka. Export pak zapíše klíč `customerNumber`, který 1.0.1 nezná.
   - Seznam obsahuje klíč `branchId`, který 1.0.1 nezná. Při vybrané prodejně ho `ShoppingRepository` doplní automaticky.
+  - Volba prodejny v `chainBranches` nebo filtr řetězců v `watchTerms` odkazuje na řetězec mimo katalog cílové verze.
   - Ručně přidaná položka má cenu bez `offerValidTo`. Verze 1.0.1 vyžaduje datum platnosti u každé ceny.
 - Při obnově starší zálohy v 1.0.2 mají chybějící pole `customerNumber` a `branchId` hodnotu `null`.
 - Databázová migrace `8.sqm` přidává sloupec `card.customerNumber TEXT`. SQLDelight čísluje soubory

@@ -15,6 +15,21 @@ class RecipeGrammarTest {
     private fun source(steps: String, body: String) = Interpreter(program(list = steps),
         HttpPort { url, _, _ -> assertEquals(host, url); ok(body) }, day)
 
+    @Test fun coverChecksStaticAndResolvedUrlsWithoutLosingAValidFlyer() = runBlocking {
+        fun emit(cover: String) = emitMeta.dropLast(1) + ""","cover":"$cover"}"""
+        for (invalid in listOf("https://example.org/art", "http://example.org/art", "$host/%zz")) {
+            assertFailsWith<RecipeError> { program(list = emit(invalid)) }
+            val runtime = source("$getJson," + emit("{doc.cover}"), """{"cover":"$invalid"}""")
+            assertNull(runtime.listCurrent().single().cover)
+            assertEquals(0, runtime.diagnostics.omittedFlyers)
+        }
+        val alternatives = emitMeta.dropLast(1) + ""","cover":["{doc.small}","{doc.other}"]}"""
+        val fallback = source("$getJson,$alternatives", """{"small":"https://example.org/bad","other":"$host/art"}""")
+        assertEquals("$host/art", fallback.listCurrent().single().cover)
+        assertEquals("$host/art", source("$getJson," + emit("{doc.cover}"), """{"cover":"$host/art"}""")
+            .listCurrent().single().cover)
+    }
+
     @Test fun findPreservesOrderSkipsMatchedChildrenAndIsolatesRows() = runBlocking {
         val body = """{"first":[{"type":"leaflet","name":"B","child":{"type":"leaflet","name":"nested"}},
             {"type":"leaflet"}],"last":{"x":{"type":"leaflet","name":"A"}}}"""

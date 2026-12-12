@@ -20,13 +20,27 @@ object PriceText {
     private val digits = Regex("[0-9]{1,7}")
     private val ineligible = Regex("""[%/=]|(?<![\d.,])[-−–] *(?:Kč *)?\d|\d *(?:k?g|m?l|ks)\s*(?:Kč\s*)?\d""", RegexOption.IGNORE_CASE)
 
+    // Normalize the en dash only on a complete whole-crown price, never inside a range.
+    private val wholeWithEnDash = Regex("""[0-9]{1,5}[.,]–(?: *Kč)?""", RegexOption.IGNORE_CASE)
+    private val splitDecimal = Regex("""([0-9]{1,5}[.,]) +([0-9]{2})(?: *Kč)?""", RegexOption.IGNORE_CASE)
+    private val unitBeforeAmount = Regex("""\b(?:kg|g|ks|ml|l)\s+[0-9]""", RegexOption.IGNORE_CASE)
+
     private val datePrefix = Regex("""\b(?:od|do|platí)\s*$""", RegexOption.IGNORE_CASE)
 
     private fun prices(text: String, flattened: Boolean = true): List<Long> {
         if (text.length > 64) return emptyList()
         val line = text.replace('\u00a0', ' ').replace('\u202f', ' ').trim()
-        if (ineligible.containsMatchIn(line)) return emptyList()
-        val normalized = normalizeDigits(line)
+        if (ineligible.containsMatchIn(line) || unitBeforeAmount.containsMatchIn(line)) return emptyList()
+        val split = splitDecimal.matchEntire(line)?.takeUnless {
+            val prefix = it.groupValues[1]
+            prefix.endsWith('.') && prefix.dropLast(1).toInt() in 1..31 &&
+                it.groupValues[2].toInt() in 1..12 && !line.endsWith("Kč", ignoreCase = true)
+        }
+        val normalized = when {
+            split != null -> split.groupValues[1] + split.groupValues[2]
+            wholeWithEnDash.matches(line) -> line.replace('–', '-')
+            else -> normalizeDigits(line)
+        }
         var previousEnd = 0
         return buildList {
             for (match in amount.findAll(normalized)) {
@@ -60,7 +74,37 @@ object PriceText {
 
     fun parse(text: String): Long? = prices(text, flattened = false).firstOrNull()
     fun parse(lines: List<OcrLine>): Long? = candidates(lines, flattened = false).firstOrNull()
-    internal fun candidates(lines: List<OcrLine>, flattened: Boolean = true, minHeight: Double = 0.0): List<Long> {
+
+    // A small currency amount can corroborate an otherwise incomplete large price tag.
+    // Exclude additional numbers, unit labels and equations anywhere on the supporting line.
+    private val currencyDetail = Regex("""(?:[\p{L}]+ +)?([0-9]{1,5})[.,]?([0-9]{2}) *Kč""", RegexOption.IGNORE_CASE)
+    private val crownFragment = Regex("""([0-9]{1,5})["“”°]?""")
+
+    internal fun corroborated(lines: List<OcrLine>): Map<OcrLine, Long> {
+        val details = lines.filter { it.confidence >= 60 && it.height > 0 && it.text.length <= 64 &&
+            !unitBeforeAmount.containsMatchIn(it.text) }.mapNotNull { line ->
+            currencyDetail.matchEntire(line.text.trim())?.takeIf {
+                it.groupValues[1].length >= 2 || it.value.any { c -> c == '.' || c == ',' }
+            }?.let { line to it.groupValues }
+        }
+        return buildMap {
+            for (tag in lines) {
+                if (tag.confidence < 60 || tag.height <= 0) continue
+                val crowns = crownFragment.matchEntire(tag.text.trim())?.groupValues?.get(1) ?: continue
+                val values = details.filter { (detail, match) ->
+                    val a = tag.box
+                    val b = detail.box
+                    crowns == match[1] && detail.height <= tag.height * .5 &&
+                        maxOf(a.left - b.left - b.width, b.left - a.left - a.width) <= a.width * .25 &&
+                        maxOf(a.top - b.top - b.height, b.top - a.top - a.height) <= a.height * 2
+                }.map { (_, match) -> crowns.toLong() * 100 + match[2].toInt() }.distinct()
+                values.singleOrNull()?.let { put(tag, it) }
+            }
+        }
+    }
+
+    internal fun candidates(lines: List<OcrLine>, flattened: Boolean = true, minHeight: Double = 0.0,
+                            repeated: Map<OcrLine, Long> = corroborated(lines)): List<Long> {
         val currencies = lines.filter { it.text.trim().equals("Kč", ignoreCase = true) }.map { it.box }
         val cents = lines.filter { centDigits.matches(normalizeDigits(it.text.trim())) }
         val pairs = lines.filter { wholeDigits.matches(normalizeDigits(it.text.trim())) }.mapNotNull { whole ->
@@ -73,6 +117,7 @@ object PriceText {
             if (raised != null) listOf(value.toLong() * 100 + normalizeDigits(raised.text.trim()).toLong())
             else if (line.text.length <= 64 && hasAdjacentCurrency(line, currencies))
                 listOfNotNull(explicitMinor(line.text.trim()) ?: withCurrency(value).takeIf { flattened || value.length < 4 })
+            else if (line in repeated) listOf(repeated.getValue(line))
             else prices(line.text, flattened)
         }
     }

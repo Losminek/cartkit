@@ -12,7 +12,8 @@ internal fun issuedInstant(text: String): Instant {
 }
 
 internal data class DeclaredFile(val path: String, val size: Long, val hash: String)
-internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: List<DeclaredFile>, val schema: Int, val apk: Boolean) {
+internal data class VerifiedHeader(val release: ReleaseBoundary, val entries: List<DeclaredFile>, val schema: Int,
+                                   val apk: Boolean, val minAppVersionCode: Long?) {
     fun plan(apkSequence: Long, accepted: ReleaseBoundary, active: ReleaseBoundary): ManifestPlan {
         need(release.sequence > apkSequence && release.sequence >= accepted.sequence, BundleError.OLDER)
         if (release.sequence == accepted.sequence) {
@@ -93,7 +94,7 @@ class BundleVerifier(
         issuedInstant(issued)
         need(sequence >= 1, BundleError.SCHEMA)
         val release = ReleaseBoundary(sequence, crypto.sha256(envelope.manifest).toHexString(), issued)
-        return VerifiedHeader(release, entries, schema.toInt(), apk)
+        return VerifiedHeader(release, entries, schema.toInt(), apk, minApp)
     }
 
     internal fun contents(entries: List<BundleFile>, files: Map<String, ByteArray>, schema: Int): RecipeSet {

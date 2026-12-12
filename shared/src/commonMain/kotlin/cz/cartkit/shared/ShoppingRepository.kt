@@ -29,6 +29,11 @@ enum class ListKind { STORE, DAY, FREE }
 enum class ItemSource { MANUAL, FLYER_CROP, FLYER_ITEM, WATCHLIST }
 enum class PhotoSource { FLYER, CAMERA, GALLERY }
 
+class CardDeletion internal constructor(
+    val card: Card, val store: Store, internal val tombstone: Card, internal val storeAfter: Store,
+    internal val openings: Long?,
+)
+
 class StaleCardDraft : IllegalStateException()
 
 private object UuidAdapter : ColumnAdapter<Uuid, String> {
@@ -69,6 +74,8 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
     val flyers = cz.cartkit.shared.flyer.FlyerCache(database, clock)
     // M5 (09)
     val watch = WatchRepository(database, flyers, clock)
+    var onAisleTripFinished: (() -> Unit)? = null
+    private val aisles = AisleLearning(database) { onAisleTripFinished?.invoke() }
     private val queries = database.shoppingQueries
     private fun now() = clock.now().toEpochMilliseconds()
     fun scrubTombstones(time: Long) = database.transaction {
@@ -121,6 +128,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             queries.clearBranches()
             plan.after.chainBranches.forEach(queries::insertBranch)
             queries.clearItems()
+            queries.clearUsage()
             queries.clearCards()
             queries.clearLists()
             // M7 (11)
@@ -132,6 +140,14 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             plan.after.lists.forEach(queries::insertShoppingList)
             plan.after.items.forEach(queries::insertListItem)
         } else mergeVersions(plan.before, plan.after)
+        aisles.discardPending()
+        val activeStores = plan.after.stores.filter { it.deletedAt == null }
+        val retained = activeStores.mapTo(mutableSetOf()) { it.id }
+        val chains = activeStores.mapNotNullTo(mutableSetOf()) { it.chainId }
+        for (old in plan.before.stores) {
+            if (old.deletedAt == null && old.id !in retained) aisles.reset(old, old.chainId !in chains)
+        }
+        queries.pruneUsage()
         scrubTombstones(now())
         queries.forgetGeneration()
         queries.commitGeneration(generation)
@@ -249,6 +265,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val time = nextTime(row.updatedAt, row.rev)
             queries.deleteStore(stamp = time, id = id)
             queries.scrubStore(id)
+            aisles.reset(row, row.chainId != null && stores().none { it.chainId == row.chainId })
         }
     }
 
@@ -327,9 +344,19 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             queries.readCard(id).executeAsOne()
         }
 
-    fun markCardUsed(id: Uuid): Card {
+    fun usageCounts() = queries.allCardUsage().executeAsList().associate { it.cardKey to it.openings }
+
+    fun markCardUsed(id: Uuid, allowReadAtSyncLimit: Boolean = false): Card = database.transactionWithResult {
         val used = now()
-        return editCard(id) { it.copy(lastUsedAt = used) }
+        val card = queries.readCard(id).executeAsOne()
+        require(card.deletedAt == null)
+        val updated = if (allowReadAtSyncLimit && !canAdvanceVersion(card.updatedAt, card.rev, used)) card else {
+            val stamp = successorTime(card.updatedAt, card.rev, used)
+            check(queries.recordCardUse(used, stamp, id, card.rev).value == 1L)
+            card.copy(lastUsedAt = used, updatedAt = stamp, rev = card.rev + 1)
+        }
+        queries.countOpening(id.toString())
+        updated
     }
 
     fun toggleFavorite(id: Uuid) = editCard(id) { it.copy(favorite = !it.favorite) }
@@ -421,6 +448,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val row = queries.readCard(id).executeAsOneOrNull() ?: return@transaction
             if (row.deletedAt != null) return@transaction
             val time = nextTime(row.updatedAt, row.rev)
+            queries.forgetCardUsage(id.toString())
             queries.deleteCard(stamp = time, id = id)
             queries.scrubCard(id)
             val store = queries.readStore(row.storeId).executeAsOne()
@@ -432,10 +460,48 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         }
     }
 
+    /** Returns an undo token only when both tombstones can have a successor. */
+    fun deleteCardForUndo(id: Uuid): CardDeletion? = database.transactionWithResult {
+        val card = queries.readCard(id).executeAsOne()
+        check(card.deletedAt == null)
+        val store = queries.readStore(card.storeId).executeAsOne()
+        val openings = queries.usageForCard(id.toString()).executeAsOneOrNull()
+        deleteCard(id)
+        val tombstone = queries.readCard(id).executeAsOne()
+        val storeAfter = queries.readStore(store.id).executeAsOne()
+        val time = now()
+        if (!canAdvanceVersion(tombstone.updatedAt, tombstone.rev, time) ||
+            (storeAfter.deletedAt != null && !canAdvanceVersion(storeAfter.updatedAt, storeAfter.rev, time))) {
+            return@transactionWithResult null
+        }
+        CardDeletion(card, store, tombstone, storeAfter, openings)
+    }
+
+    fun undoCardDeletion(deletion: CardDeletion) = database.transaction {
+        val card = deletion.card
+        val store = deletion.store
+        val tombstone = deletion.tombstone
+        val storeAfter = deletion.storeAfter
+        if (queries.readCard(card.id).executeAsOneOrNull() != tombstone) throw StaleCardDraft()
+        if (storeAfter.deletedAt != null) {
+            if (queries.readStore(store.id).executeAsOneOrNull() != storeAfter) throw StaleCardDraft()
+            check(queries.restoreDeletedStore(
+                createdAt = store.createdAt, stamp = nextTime(storeAfter.updatedAt, storeAfter.rev),
+                name = store.name, chainId = store.chainId, colorArgb = store.colorArgb, position = store.position,
+                favorite = store.favorite, latitude = store.latitude, longitude = store.longitude,
+                id = store.id, rev = storeAfter.rev,
+            ).value == 1L)
+        } else requireActiveStore(store.id)
+        check(queries.removeCardVersion(card.id, tombstone.rev).value == 1L)
+        queries.insertCard(card.copy(rev = tombstone.rev + 1, updatedAt = nextTime(tombstone.updatedAt, tombstone.rev)))
+        deletion.openings?.let { queries.restoreCardUsage(card.id.toString(), it) }
+    }
+
     private fun selectedBranchForStore(store: Uuid?) = store?.let { queries.readStore(it).executeAsOneOrNull() }
         ?.chainId?.let(::branch)?.branchId
 
-    fun createShoppingList(name: String, kind: ListKind = ListKind.FREE, storeId: Uuid? = null, date: String? = null): ShoppingList =
+    fun createShoppingList(name: String, kind: ListKind = ListKind.FREE, storeId: Uuid? = null, date: String? = null,
+                           budgetMinor: Long? = null): ShoppingList =
         database.transactionWithResult {
             val time = now()
             val row = ShoppingList(
@@ -449,6 +515,8 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
                 storeId = storeId,
                 date = date,
                 archived = false,
+                template = false,
+                budgetMinor = budgetMinor,
                 branchId = selectedBranchForStore(storeId),
             )
             validateList(row)
@@ -469,14 +537,22 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val changed = change(current)
             val edited = if (changed.storeId == current.storeId) changed
                 else changed.copy(branchId = selectedBranchForStore(changed.storeId))
-            if (current.archived) require(edited == current.copy(archived = false))
+            require(edited.template == current.template)
+            if (current.template) require(edited == current.copy(name = edited.name))
+            else if (current.archived) require(edited == current.copy(archived = false))
             validateList(edited)
+            if (current.storeId != edited.storeId || current.branchId != edited.branchId) {
+                aisles.finishBeforeReassignment(id.toString())
+            } else if (!current.archived && edited.archived) {
+                aisles.finishIfLastList(id.toString())
+            }
             val affectedRows = queries.updateShoppingList(
                 name = edited.name,
                 kind = edited.kind,
                 storeId = edited.storeId,
                 date = edited.date,
                 archived = edited.archived,
+                budgetMinor = edited.budgetMinor,
                 branchId = edited.branchId,
                 updatedAt = nextTime(current.updatedAt, current.rev),
                 id = id,
@@ -493,6 +569,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val deletedAt = now()
             val time = successorTime(row.updatedAt, row.rev, deletedAt)
             verify(queries.unsafeItemSuccessor(id, MAX_REV, latestSyncTime(deletedAt)).executeAsOne() == 0L, ImportIssue.SYNC_RANGE)
+            aisles.finishIfLastList(id.toString())
             queries.deleteListContents(deletedAt = deletedAt, stamp = time, listId = id)
             queries.deleteShoppingList(stamp = time, id = id)
             queries.scrubShoppingList(id)
@@ -585,9 +662,10 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
     fun listItem(id: Uuid) = queries.readListItem(id).executeAsOneOrNull()
     fun remainingItemCount(id: Uuid) = queries.remainingItemCount(id).executeAsOne()
     fun firstRemainingItems(id: Uuid, limit: Long) = queries.firstRemainingItems(id, limit).executeAsList()
-    fun overview(today: String, stores: List<Store> = this.stores()): List<ListSummary> = database.transactionWithResult {
+    fun overview(today: String, stores: List<Store> = this.stores(), includeTemplates: Boolean = false): List<ListSummary> = database.transactionWithResult {
+        aisles.finishExpired(now())
         val counts = queries.listItemCounts().executeAsList().associate { it.listId to ItemCounts(it.remaining.toInt(), it.total.toInt()) }
-        listOverview(shoppingLists(), stores, counts, today)
+        listOverview(shoppingLists(), stores, counts, today, includeTemplates)
     }
     fun itemHistory() = queries.itemHistory(HISTORY_LIMIT.toLong()).executeAsList()
 
@@ -602,6 +680,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             val edited = change(current)
             validateItem(edited)
             requireActiveList(edited.listId)
+            if (current.listId != edited.listId) aisles.forgetItem(current.listId, current.id)
             val affectedRows = queries.updateListItem(
                 listId = edited.listId,
                 text = edited.text,
@@ -639,9 +718,12 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
 
     fun setItemChecked(listId: Uuid, id: Uuid, checked: Boolean): Boolean = database.transactionWithResult {
         val item = queries.readListItem(id).executeAsOneOrNull()
-        if (item == null || item.listId != listId || item.deletedAt != null || item.checked == checked ||
-            !writableList(listId)) return@transactionWithResult false
+        if (item == null || item.listId != listId || item.deletedAt != null || item.checked == checked)
+            return@transactionWithResult false
+        val list = shoppingList(listId)
+        if (list == null || list.archived || list.deletedAt != null) return@transactionWithResult false
         editListItem(id, item) { it.copy(checked = checked) }
+        aisles.checked(list, item, checked, chainOf(list), now())
         true
     }
 
@@ -652,6 +734,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             requireActiveList(row.listId)
             val deletedAt = now()
             val time = successorTime(row.updatedAt, row.rev, deletedAt)
+            aisles.forgetItem(row.listId, id)
             check(queries.tombstoneItemVersion(deletedAt = deletedAt, stamp = time, id = id, rev = row.rev).value == 1L)
             queries.readListItem(id).executeAsOne()
         }
@@ -702,19 +785,88 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         }
     }
 
+    private fun chainOf(list: ShoppingList) = list.storeId?.let { queries.readStore(it).executeAsOne().chainId }
+
+    fun aisleOrder(listId: Uuid): AisleOrder = aisleOrder(listId, null)
+
+    /** A widget keeps its last displayed order while this store has an unfinished trip. */
+    fun aisleOrder(listId: Uuid, pendingSnapshot: (() -> AisleOrder?)?): AisleOrder = database.transactionWithResult {
+        aisles.finishExpired(now())
+        val list = shoppingList(listId)
+        val store = list?.storeId
+        if (list == null || store == null || list.deletedAt != null || list.archived || list.template)
+            return@transactionWithResult AisleOrder(0, emptyMap())
+        if (pendingSnapshot != null && aisles.hasPending(store)) pendingSnapshot()?.let { return@transactionWithResult it }
+        aisles.order(list, chainOf(list))
+    }
+
+    fun resetAisleOrder(storeId: Uuid) = database.transaction {
+        val store = queries.readStore(storeId).executeAsOne()
+        aisles.reset(store, includeBranches = true)
+    }
+
+    fun resetAllAisleOrders() = database.transaction { aisles.resetAll() }
+
+    private fun requireCurrent(list: ShoppingList) {
+        if (shoppingList(list.id) != list) throw StaleListDraft()
+        require(list.deletedAt == null)
+    }
+
     fun reuseList(original: ShoppingList, name: String, date: String?,
-                 copyPhoto: (ListItem, Uuid) -> ItemPhoto?): ShoppingList = database.transactionWithResult {
-        if (queries.readShoppingList(original.id).executeAsOneOrNull() != original) throw StaleListDraft()
-        require(original.archived && original.deletedAt == null)
-        val target = createShoppingList(name, original.kind, original.storeId, date)
+                  copyPhoto: (ListItem, Uuid) -> ItemPhoto?): ShoppingList = database.transactionWithResult {
+        requireCurrent(original)
+        require(original.archived && !original.template)
+        reuseList(original, name, date, null, copyPhoto).list
+    }
+
+    fun templates() = queries.templates().executeAsList()
+
+    /** Copy files under their new item IDs. Replacement and both tombstones commit with the copy. */
+    fun saveAsTemplate(original: ShoppingList, name: String, replace: ShoppingList? = null,
+                       copyPhoto: (ListItem, Uuid) -> ItemPhoto?): ShoppingList = database.transactionWithResult {
+        requireCurrent(original)
+        require(!original.template)
+        if (replace == null) require(templates().size < FieldLimits.TEMPLATES)
+        else {
+            requireCurrent(replace)
+            require(replace.template)
+        }
+        val target = reuseList(original, name, original.date, null, copyPhoto).list
+        // The intermediate writable list is never visible outside this transaction.
+        queries.markNewTemplate(branchId = original.branchId, id = target.id)
+        if (replace != null) deleteShoppingList(replace.id)
+        queries.readShoppingList(target.id).executeAsOne()
+    }
+
+    fun createFromTemplate(original: ShoppingList, copyPhoto: (ListItem, Uuid) -> ItemPhoto?): TemplateResult =
+        database.transactionWithResult {
+            requireCurrent(original)
+            require(original.template)
+            val existing = original.storeId?.let { store ->
+                defaultFlyerTarget(shoppingLists(), setOf(store), selectedBranchForStore(store))
+            }
+            val date = if (original.kind == ListKind.DAY) cz.cartkit.shared.flyer.businessDay(clock.now().toString()) else null
+            reuseList(original, original.name, date, existing, copyPhoto)
+        }
+
+    private fun reuseList(original: ShoppingList, name: String, date: String?, existing: ShoppingList?,
+                          copyPhoto: (ListItem, Uuid) -> ItemPhoto?): TemplateResult {
+        val target = existing ?: createShoppingList(name, original.kind, original.storeId, date, original.budgetMinor)
         val source = itemsForList(original.id).sortedWith(compareBy(ListItem::position, ListItem::id))
-        for ((position, old) in source.withIndex()) {
-            insertListItem(target.id, old.text, ItemSource.MANUAL, position.toLong()) { new ->
-                new.copy(quantity = old.quantity, unit = old.unit, category = old.category, note = old.note)
-                    .withPhoto(old.photoPath?.let { copyPhoto(old, new.id) })
+        val toCopy = if (existing != null) {
+            val names = itemsForList(target.id).filterNot { it.checked }.mapTo(mutableSetOf()) { searchKey(cleanValue(it.text)) }
+            source.filter { names.add(searchKey(cleanValue(it.text))) }
+        } else source
+        if (toCopy.isNotEmpty()) {
+            val first = nextPosition(target.id, toCopy.size)
+            for ((offset, old) in toCopy.withIndex()) {
+                insertListItem(target.id, old.text, ItemSource.MANUAL, first + offset) { new ->
+                    new.copy(quantity = old.quantity, unit = old.unit, category = old.category, note = old.note)
+                        .withPhoto(old.photoPath?.let { copyPhoto(old, new.id) })
+                }
             }
         }
-        target
+        return TemplateResult(target, toCopy.size, source.size - toCopy.size)
     }
 
     /** Called only after the user confirms the preview. Creation and all appends commit together. */

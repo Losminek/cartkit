@@ -1,4 +1,4 @@
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#317567" android:textColor="#FFFFFF" android:gravity="center"
+    android:background="@drawable/widget_preview_first" android:textColor="#FFFFFF" android:gravity="center"
     android:padding="4dp" android:textStyle="bold" android:text="@string/m6_preview_first" />

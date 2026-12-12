@@ -2,7 +2,6 @@ package cz.cartkit.shared.card
 
 import cz.cartkit.shared.model.Card
 import cz.cartkit.shared.model.Store
-import kotlin.math.pow
 
 /** Store pickers and legacy imports choose a store with a live card, then the lowest UUID. */
 internal fun preferredStores(stores: List<Store>, withCard: Set<kotlin.uuid.Uuid>): List<Store> =
@@ -32,11 +31,5 @@ fun cardDirectory(rows: List<StoreCard>, query: String, order: CardOrder): List<
 
 fun opaqueStoreColor(argb: Long): Long = (argb and 0xffffffL) or 0xff000000L
 
-fun darkInk(argb: Long): Boolean {
-    fun linear(shift: Int): Double {
-        val channel = ((argb shr shift) and 255) / 255.0
-        return if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
-    }
-    val light = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
-    return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05)
-}
+/** Existing widgets and editors use the stronger of black and white. */
+fun darkInk(argb: Long): Boolean = contrastRatio(0L, argb) >= contrastRatio(0xffffffL, argb)

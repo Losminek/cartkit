@@ -3,7 +3,7 @@ package cz.cartkit.shared.ocr
 import cz.cartkit.shared.flyer.NormRect
 
 data class OcrLine(val text: String, val box: NormRect, val confidence: Int, val height: Double)
-data class OcrResult(val lines: List<OcrLine>, val millis: Long)
+data class OcrResult(val lines: List<OcrLine>, val millis: Long, val inverted: Boolean = false)
 enum class OcrFailure { TOO_SMALL, TOO_LARGE, TIMEOUT, CANCELLED, ENGINE }
 
 sealed interface OcrOutcome {
@@ -27,7 +27,9 @@ data class OcrImage(val width: Int, val height: Int, val gray: ByteArray) {
 }
 
 enum class OcrConfig(val id: String) {
-    RAW("raw"), PRE("pre"), PRE_BIN("pre-bin"), PRE_SPARSE("pre-sparse")
+    RAW("raw"), PRE("pre"), PRE_BIN("pre-bin"), PRE_SPARSE("pre-sparse"), PRICE_LINE("price-line");
+
+    companion object { val production = PRICE_LINE }
 }
 
 /** Caps apply to UTF-8 output. Keep surrogate pairs intact at both boundaries. */

@@ -179,7 +179,7 @@ class NativeZipFormat(private val images: TransferImages, private val clock: Clo
     }
 
     private fun stageImage(source: File, target: File, key: String, expectedHash: String? = null): Boolean {
-        if (!source.isFile || source.length() > ImportLimits.ENTRY) return false
+        if (!source.isFile || !source.canRead() || source.length() > ImportLimits.ENTRY) return false
         Files.createDirectories(target.toPath().parent)
         return try {
             source.inputStream().use { input ->

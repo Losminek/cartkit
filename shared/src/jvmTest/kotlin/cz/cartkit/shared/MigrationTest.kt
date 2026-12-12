@@ -18,7 +18,13 @@ class MigrationTest {
 
     @Test fun branchMigrationPreservesVersionNine() = assertPhotoMigration(9)
 
-    private fun assertPhotoMigration(startVersion: Long) {
+    // 1.1 contains migrations through 11.sqm (schema 12). 12.sqm upgrades it to schema 13.
+    @Test fun dataFoundationPreservesVersionTwelve() = assertPhotoMigration(12)
+
+    @Test fun localUsageSeedsOnlyActivePreviouslyUsedCardsStartingAtVersionNine() =
+        assertPhotoMigration(9, checkUsage = true)
+
+    private fun assertPhotoMigration(startVersion: Long, checkUsage: Boolean = false) {
         val relative = "src/commonMain/sqldelight/1.db"
         val original = listOf(java.io.File(relative), java.io.File("shared", relative)).first { it.isFile }
         val copy = java.nio.file.Files.createTempFile("list-migration-", ".db").toFile()
@@ -74,8 +80,25 @@ class MigrationTest {
                     sql("UPDATE card SET note = 'původní', barcodeEncoding = 'UTF-8', favorite = 1, position = 12")
                     tables = tables + ("card" to 19)
                 }
+                if (checkUsage) {
+                    sql("UPDATE card SET lastUsedAt = 5, customerNumber = 'C-001', position = 12")
+                    for ((removed, lastUse) in listOf("NULL" to "NULL", "6" to "5")) {
+                        val id = kotlin.uuid.Uuid.random()
+                        sql("INSERT INTO card(id,createdAt,updatedAt,deletedAt,rev,storeId,number,barcodeFormat,barcodeValue,lastUsedAt) " +
+                            "VALUES ('$id',2,6,$removed,4,'$store','002','NONE','002',$lastUse)")
+                    }
+                    tables = tables + ("card" to 20)
+                }
+                if (startVersion == 12L) {
+                    sql("UPDATE shoppingList SET branchId = '001', kind = 'STORE', storeId = '$store', date = NULL")
+                    tables = tables + ("shoppingList" to 11)
+                }
                 val before = tables.mapValues { (table, count) -> rows(table, count) }
-                NakupyDatabase.Schema.migrate(driver, startVersion, NakupyDatabase.Schema.version)
+                if (checkUsage) {
+                    NakupyDatabase.Schema.migrate(driver, startVersion, 10)
+                    assertEquals(before, tables.mapValues { (table, count) -> rows(table, count) })
+                    NakupyDatabase.Schema.migrate(driver, 10, NakupyDatabase.Schema.version)
+                } else NakupyDatabase.Schema.migrate(driver, startVersion, NakupyDatabase.Schema.version)
                 for (table in listOf("chainBranch", "flyerRefresh", "flyerBranchRefresh", "flyerCache", "flyerPageCache", "flyerItemCache", "flyerItemLimit",
                     "watchTerm", "watchTermState", "watchChain", "watchFlyer", "watchHit", "watchBudget", "watchCatalog", "watchProgress")) {
                     val count = driver.executeQuery(null, "SELECT count(*) FROM $table", { cursor ->
@@ -87,9 +110,14 @@ class MigrationTest {
                 assertEquals(before, tables.mapValues { (table, count) -> rows(table, count) })
 
                 val repo = ShoppingRepository(driver, Clock.System)
-                assertNull(repo.cards().single().customerNumber)
+                if (checkUsage) {
+                    assertEquals(mapOf(card.toString() to 1L), repo.usageCounts())
+                    assertEquals("C-001", repo.cards().single { it.id == card }.customerNumber)
+                } else assertNull(repo.cards().single().customerNumber)
                 // M7 (11)
                 if (startVersion == 7L) {
+                    val migrated = kotlin.test.assertNotNull(repo.flyers.flyer(cz.cartkit.shared.flyer.FlyerKey("lidl", "", "f")))
+                    assertNull(migrated.cover)
                     val reminder = repo.reminders().single()
                     assertEquals(33L, reminder.days)
                     assertEquals(store, reminder.storeId)
@@ -109,6 +137,9 @@ class MigrationTest {
                         "validTo,firstSeenAt,baseline) VALUES ('missing','lidl','','f','p:1','PAGE_TEXT','strana 1'," +
                         "'2026-01-01','2026-02-01',0,1)")
                 }
+                assertEquals(false, repo.shoppingList(list)?.template)
+                assertNull(repo.shoppingList(list)?.budgetMinor)
+                assertEquals(emptyList(), repo.templates())
                 repo.snapshot().validate()
                 val row = repo.itemsForList(list).single()
                 assertEquals(item, row.id)

@@ -15,7 +15,7 @@ import org.testng.annotations.Test
 
 class ListWidgetActionsTest {
     private val id = Uuid.random()
-    private val list = ShoppingList(id, 1, 1, null, 1, "Výlet", ListKind.FREE, null, null, false, null)
+    private val list = ShoppingList(id, 1, 1, null, 1, "Výlet", ListKind.FREE, null, null, false, null, template = false, budgetMinor = null)
     private val item = ListItem(id = Uuid.random(), createdAt = 1, updatedAt = 1, deletedAt = null, rev = 1,
         listId = id, text = "Čaj", quantity = null, unit = null, category = null, note = null,
         checked = false, position = 1, source = ItemSource.MANUAL, flyerId = null, flyerPage = null,
@@ -62,6 +62,7 @@ class ListWidgetActionsTest {
     @Test fun missingList() { assertFalse(acceptsTap(tap, id, null, item)) }
     @Test fun deletedList() { assertFalse(acceptsTap(tap, id, list.copy(deletedAt = 2), item)) }
     @Test fun archivedList() { assertFalse(acceptsTap(tap, id, list.copy(archived = true), item)) }
+    @Test fun templateList() { assertFalse(acceptsTap(tap, id, list.copy(template = true, archived = true), item)) }
     @Test fun duplicatedDelivery() { assertFalse(acceptsTap(tap, id, list, item.copy(checked = true))) }
 
     @Test fun openIntentOnlyAcceptsCanonicalUuidAndBooleanFocus() {

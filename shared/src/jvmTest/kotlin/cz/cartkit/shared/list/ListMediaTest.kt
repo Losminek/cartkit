@@ -41,6 +41,32 @@ class ListMediaTest : ListDb() {
         return format.read(zip, scratch())
     }
 
+    @Test fun templatePhotoHasIndependentFilesInBothCopiesAndSurvivesZip() {
+        val original = add()
+        val template = photos.saveAsTemplate(repo, list, "Kopie", null, { true })
+        val target = photos.createFromTemplate(repo, template, { true }).list
+        val rows = listOf(original, repo.itemsForList(template.id).single(), repo.itemsForList(target.id).single())
+        assertEquals(3, rows.map { it.photoPath }.distinct().size)
+        assertTrue(rows.all { photos.exists(it) && it.photoSha256 == original.photoSha256 })
+        assertEquals(repo.snapshot(), backup().snapshot)
+    }
+
+    @Test fun failedTemplateReplacementRollsBackNewFilesAndRows() {
+        add()
+        val old = photos.saveAsTemplate(repo, list, "Původní", null, { true })
+        val item = repo.itemsForList(old.id).single()
+        driver.execute(null, "UPDATE listItem SET rev = ? WHERE id = ?", 2) {
+            bindLong(0, MAX_REV)
+            bindString(1, item.id.toString())
+        }
+        val before = repo.snapshot()
+        val files = hashes()
+        val failure = assertFailsWith<ImportFailure> { photos.saveAsTemplate(repo, list, "Nová", old, { true }) }
+        assertEquals(ImportIssue.SYNC_RANGE, failure.issue)
+        assertEquals(before, repo.snapshot())
+        assertEquals(files, hashes())
+    }
+
     @Test fun sharedImagePriceWithoutValiditySurvivesBackup() {
         val saved = photos.addManual(repo, null, "Čaj", 1290, image, thumbnail) { repo.createShoppingList("Víkend") }
         assertEquals(ItemSource.MANUAL, saved.source)

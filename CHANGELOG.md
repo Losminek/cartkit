@@ -1,5 +1,10 @@
 # Změny v CartKitu
 
+## 1.2.0
+
+- cs: Karty mají vzhled peněženky s častými obchody nahoře. Kartu můžete sdílet jako ZIP. Při obnově letáků se stáhnou i obálky, automaticky nejvýš jednou denně. Ze šablony vytvoříte nákup a odhad útraty porovnáte s rozpočtem. Telefon se z odškrtávání učí pořadí položek v obchodě. Zálohu z 1.2.0 obnoví verze 1.0.2, jen pokud neobsahuje šablony ani rozpočty.
+- en: Find frequent shops at the top of your card wallet. Share a card as a ZIP. Automatic flyer refreshes fetch covers at most once a day. Start a list from a template and compare its estimated cost with your budget. As you check off items, your phone learns the sequence you follow in each shop. Version 1.0.2 can restore a 1.2.0 backup only if it has no templates or budgets.
+
 ## 1.0.2
 
 - cs: U karty můžete uložit a kopírovat číslo zákazníka a přiblížit fotky. Vybírat lze ze 40 obchodů. Loga obchodů se stáhnou s aktualizací sady dat, nejvýš jednou denně po otevření Karet, pokud máte zapnutá loga. U výřezu z letáku zvolíte cílový seznam. Když je dostupný ostřejší obrázek nebo text nabídky, CartKit ho použije. Do seznamu můžete přidat i sdílený obrázek nebo snímek obrazovky. Rozpoznání ceny z obrázku cenu často nevyplní. Zálohu z 1.0.2 nemusí jít obnovit ve verzi 1.0.1.

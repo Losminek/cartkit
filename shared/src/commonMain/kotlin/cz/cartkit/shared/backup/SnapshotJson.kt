@@ -138,6 +138,8 @@ internal data class ShoppingListData(
     val date: String?,
     val archived: Boolean,
     val branchId: String? = null,
+    val template: Boolean = false,
+    val budgetMinor: Long? = null,
 ) {
     fun row() = ShoppingList(
         id = uuid(id),
@@ -149,6 +151,8 @@ internal data class ShoppingListData(
         kind = ListKind.valueOf(kind),
         storeId = storeId?.let(::uuid),
         date = date,
+        template = template,
+        budgetMinor = budgetMinor,
         archived = archived,
         branchId = branchId,
     )
@@ -164,6 +168,8 @@ private fun ShoppingList.data() = ShoppingListData(
     kind = kind.name,
     storeId = storeId?.toString(),
     date = date,
+    template = template,
+    budgetMinor = budgetMinor,
     archived = archived,
     branchId = branchId,
 )

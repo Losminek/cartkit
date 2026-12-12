@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import cz.cartkit.shared.backup.ImportIssue
+import cz.cartkit.app.SettingAction
 import cz.cartkit.app.R
 import cz.cartkit.shared.backup.ConflictKind
 
@@ -38,7 +39,6 @@ internal fun BackupSettings() {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.read(it, catima)
     }
-    Text(stringResource(R.string.backups), style = MaterialTheme.typography.titleMedium)
     state.message?.let { message ->
         Text(if (state.omittedPhotos > 0) stringResource(message, state.omittedPhotos) else stringResource(message))
     }
@@ -46,13 +46,12 @@ internal fun BackupSettings() {
     if (state.reading) TextButton(onClick = model::cancelRead) { Text(stringResource(R.string.backup_cancel_read)) }
     val enabled = !state.busy && state.preview == null
     for (forCatima in listOf(false, true)) {
-        OutlinedButton(enabled = enabled, onClick = { catima = forCatima; warning = true }) {
-            Text(stringResource(if (forCatima) R.string.export_catima else R.string.export_backup))
-        }
-        OutlinedButton(enabled = enabled, onClick = {
+        SettingAction(if (forCatima) R.string.export_catima else R.string.export_backup, R.drawable.ic_backup,
+            click = { catima = forCatima; warning = true }, enabled = enabled)
+        SettingAction(if (forCatima) R.string.import_catima else R.string.restore_backup, R.drawable.ic_backup, click = {
             catima = forCatima
             open.launch(if (forCatima) arrayOf("*/*") else arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
-        }) { Text(stringResource(if (forCatima) R.string.import_catima else R.string.restore_backup)) }
+        }, enabled = enabled)
     }
     if (warning) AlertDialog(onDismissRequest = { warning = false },
         title = { Text(stringResource(R.string.export_warning)) },

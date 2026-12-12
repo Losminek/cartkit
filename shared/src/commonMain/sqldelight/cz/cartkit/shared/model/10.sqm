@@ -1,0 +1,6 @@
+CREATE TABLE cardUsage (
+    cardKey TEXT NOT NULL PRIMARY KEY,
+    openings INTEGER NOT NULL
+);
+
+INSERT INTO cardUsage SELECT id, 1 FROM card WHERE deletedAt IS NULL AND lastUsedAt IS NOT NULL;

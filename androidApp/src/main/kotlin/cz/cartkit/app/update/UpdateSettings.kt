@@ -7,19 +7,17 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cz.cartkit.app.BuildConfig
+import cz.cartkit.app.SettingSwitch
 import cz.cartkit.app.R
 import java.text.DateFormat
 import java.util.Date
@@ -70,11 +68,7 @@ internal fun UpdateSettings() {
         }
     }
     Text(stringResource(R.string.update_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.fillMaxWidth().toggleable(state.enabled, enabled = state.loaded, role = Role.Switch, onValueChange = session::setEnabled)
-        .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.update_automatic), Modifier.weight(1f))
-        Switch(checked = state.enabled, enabled = state.loaded, onCheckedChange = null)
-    }
+    SettingSwitch(R.string.update_automatic, R.drawable.ic_settings, state.enabled, session::setEnabled, enabled = state.loaded)
     val time = state.lastAttempt?.let {
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(Date(it))
     }

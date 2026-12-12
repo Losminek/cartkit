@@ -36,6 +36,7 @@ fun detailOrder(items: List<ListItem>) = items.filter { it.deletedAt == null }
     .sortedWith(compareBy(ListItem::checked, ListItem::position, ListItem::id))
 
 data class ListSummary(val list: ShoppingList, val store: Store?, val remaining: Int, val total: Int, val past: Boolean)
+data class TemplateResult(val list: ShoppingList, val added: Int, val skipped: Int)
 internal data class ItemCounts(val remaining: Int, val total: Int)
 
 fun listOverview(lists: List<ShoppingList>, stores: List<Store>, items: List<ListItem>, today: String): List<ListSummary> {
@@ -45,10 +46,11 @@ fun listOverview(lists: List<ShoppingList>, stores: List<Store>, items: List<Lis
     return listOverview(lists, stores, counts, today)
 }
 
-internal fun listOverview(lists: List<ShoppingList>, stores: List<Store>, counts: Map<Uuid, ItemCounts>, today: String): List<ListSummary> {
+internal fun listOverview(lists: List<ShoppingList>, stores: List<Store>, counts: Map<Uuid, ItemCounts>, today: String,
+                          includeTemplates: Boolean = false): List<ListSummary> {
     require(listDate(today) != null)
     val byStore = stores.associateBy { it.id }
-    val summaries = lists.filter { it.deletedAt == null }.map { list ->
+    val summaries = lists.filter { it.deletedAt == null && (includeTemplates || !it.template) }.map { list ->
         val count = counts[list.id]
         ListSummary(list, byStore[list.storeId], count?.remaining ?: 0, count?.total ?: 0,
             list.date?.let { it < today } == true)

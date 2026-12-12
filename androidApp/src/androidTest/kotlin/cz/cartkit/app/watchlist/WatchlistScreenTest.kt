@@ -2,6 +2,7 @@ package cz.cartkit.app.watchlist
 
 import android.app.Application
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.datastore.preferences.core.Preferences
@@ -57,7 +58,7 @@ class WatchlistScreenTest {
         ui.runOnIdle {
             val factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = FlyersViewModel { env.services } as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = FlyersViewModel(env.now::get) { env.services } as T
             }
             ViewModelProvider(ui.activity, factory)[FlyersViewModel::class.java]
         }
@@ -350,6 +351,40 @@ class WatchlistScreenTest {
         tap(R.string.watch_diag)
         node(hasText(text(R.string.watch_no_diagnostics))).assertExists()
         ui.onNodeWithText(text(R.string.watch_copy_diag)).assertDoesNotExist()
+    }
+
+    // Covers scroll anchoring by stable hit key across two completed layouts.
+    @Test fun stableHitKeyKeepsScrollPositionWhenAnEarlierHitDisappearsAndReturns() {
+        val watch = storage.repo.watch
+        repeat(10) { watch.createTerm("kontrola $it", listOf("lidl")) }
+        val ordered = watch.terms()
+        val earlier = watch.editTerm(ordered[0].id) { it.copy(text = "sušenka") }
+        val anchor = watch.editTerm(ordered[1].id) { it.copy(text = "měsíční") }
+        runBlocking {
+            WatchEngine.run(app)
+            // A newly rendered badge changes the height between the hit and our position marker.
+            WatchEngine.markSeen(app, storage.repo)
+        }
+        Assert.assertEquals(mapOf(earlier.id to 1, anchor.id to 1), watch.hits().groupingBy { it.termId }.eachCount())
+        launchHits()
+        node(hasText(earlier.text) and isToggleable())
+        val list = ui.onNode(hasScrollToIndexAction())
+        fun awaitAnchorTermIndex(expected: Int) = ui.waitUntil(10_000) {
+            val indexForKey = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            ui.runOnUiThread { indexForKey(anchor.id.toString()) } == expected
+        }
+        awaitAnchorTermIndex(3)
+        list.performScrollToIndex(4) // The second hit is now the first visible item.
+        val following = ui.onNode(hasText(ordered[2].text) and isToggleable())
+        fun followingTop() = following.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val top = followingTop()
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        for (enabled in listOf(false, true)) {
+            val term = watch.terms().first { it.id == earlier.id }
+            runBlocking { model.enable(term, enabled).join() }
+            awaitAnchorTermIndex(if (enabled) 3 else 2)
+            Assert.assertEquals("Earlier hit enabled=$enabled", top, followingTop(), 0f)
+        }
     }
 
     @Test fun indexedHitOpensPageAndAddsItem() {

@@ -2,8 +2,23 @@ package cz.cartkit.app.flyers
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import cz.cartkit.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import cz.cartkit.app.ui.components.FlyerCover
+import cz.cartkit.app.ui.components.FlyerEmptyState
+import cz.cartkit.app.ui.components.FlyerValidity
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +55,22 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.*
+
+private val flyerZone = ZoneId.of("Europe/Prague")
+private val LocalFlyerDay = compositionLocalOf<LocalDate> { error("Flyer day is unavailable") }
+
+internal fun flyerDay(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(flyerZone).toLocalDate()
+
+internal fun flyerDays(now: () -> Long) = kotlinx.coroutines.flow.flow {
+    while (true) {
+        val time = Instant.ofEpochMilli(now()).atZone(flyerZone)
+        val day = time.toLocalDate()
+        emit(day)
+        delay(Duration.between(time, day.plusDays(1).atStartOfDay(flyerZone)).toMillis())
+    }
+}
+
+private val coverDecoder = Dispatchers.IO.limitedParallelism(2)
 
 private val LocalFlyerScope = staticCompositionLocalOf<CoroutineScope> { error("Flyer screen is not visible") }
 
@@ -81,7 +112,10 @@ internal fun ForegroundFlyers(content: @Composable (FlyersViewModel) -> Unit) {
             }
             ViewModelProvider(activity, factory)[FlyersViewModel::class.java]
         }
-        CompositionLocalProvider(LocalFlyerScope provides current) { content(model) }
+        val days = remember(model) { flyerDays(model.now) }
+        val initialDay = remember(model) { flyerDay(model.now()) }
+        val today by days.collectAsState(initialDay)
+        CompositionLocalProvider(LocalFlyerScope provides current, LocalFlyerDay provides today) { content(model) }
     }
 }
 
@@ -103,20 +137,30 @@ internal fun formatFlyerTime(time: Long, relativeTo: Long?, zone: ZoneId, locale
 private fun localDate(date: String): String = cz.cartkit.app.displayDate(date, LocalConfiguration.current.locales[0])
 
 @Composable
-internal fun FlyerWebButton(model: FlyersViewModel, chain: String, storeName: String? = null) {
+internal fun flyerValidity(flyer: FlyerMeta): FlyerValidity = when {
+    LocalDate.parse(flyer.from) > LocalFlyerDay.current -> FlyerValidity.Upcoming(localDate(flyer.from))
+    LocalDate.parse(flyer.to) == LocalFlyerDay.current -> FlyerValidity.EndsToday
+    else -> FlyerValidity.Current(localDate(flyer.to))
+}
+
+@Composable
+internal fun FlyerWebButton(model: FlyersViewModel, chain: String, storeName: String? = null,
+                            content: @Composable ((String, String, () -> Unit) -> Unit)? = null) {
     val context = LocalContext.current
     val scope = flyerScope()
     val label = stringResource(if (chain == "dm") R.string.fl_dm_web else R.string.fl_web)
     val description = storeName?.let { stringResource(R.string.fl_web_for, label, it) } ?: label
     var failed by remember(chain) { mutableStateOf(false) }
-    TextButton(onClick = {
+    val open: () -> Unit = {
         scope.launch {
             val url = try { withContext(Dispatchers.IO) { model.webUrl(chain) } }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
             failed = !context.openFlyerWeb(url)
         }
-    }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }) { Text(label) }
+    }
+    if (content != null) content(label, description, open)
+    else TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description }) { Text(label) }
     if (failed) Text(stringResource(R.string.fl_no_browser))
 }
 
@@ -141,7 +185,9 @@ internal fun WebChain(model: FlyersViewModel, row: ChainView, sequence: Long?, h
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit)? = null,
-                          screenshot: (() -> Unit)? = null, manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
+                          screenshot: (() -> Unit)? = null,
+                          imports: cz.cartkit.app.lists.ListImportViewModel? = null,
+                          openCard: ((String) -> Unit)? = null, initialList: kotlin.uuid.Uuid? = null, manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
     if (all != null && chain == null) return
     if (chain != null && ChainCatalog.entries.none { it.id == chain }) return
     var source by rememberSaveable(chain) { mutableStateOf<String?>(null) }
@@ -150,6 +196,10 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
     var viewerPage by rememberSaveable(chain) { mutableIntStateOf(0) }
     ForegroundFlyers { model ->
         val state by model.state.collectAsState()
+        val today = LocalFlyerDay.current
+        if (state.recipes != null && remember(state.time) { flyerDay(state.time) } != today) {
+            FlyerEffect(model, today) { model.perform { model.read() } }
+        }
         val busy by model.refreshing.collectAsState()
         val ids = chain?.let { setOf(it) } ?: IN_APP_FLYER_CHAINS
         val scope = flyerScope()
@@ -186,20 +236,14 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
         val sections: @Composable () -> Unit = sections@{
             if (all != null && state.recipes != null && !state.unavailable && rows.isEmpty() && web.isEmpty() && kupi == null)
                 return@sections
-            if (all != null) Text(stringResource(if (web.isEmpty()) R.string.flyers else R.string.fl_card_web_section), style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() })
+            if (all != null) cz.cartkit.app.ui.components.SectionHeader(stringResource(if (web.isEmpty()) R.string.flyers else R.string.fl_card_web_section))
             if (chain != null && clearFilter != null) TextButton(onClick = clearFilter) { Text(stringResource(R.string.fl_all_chains)) }
             when {
                 state.unavailable -> Text(stringResource(R.string.fl_storage_error))
                 state.recipes == null -> CircularProgressIndicator()
                 chain != null && all == null && rows.isEmpty() && web.isEmpty() && state.selected.isNotEmpty() ->
                     Text(stringResource(R.string.fl_disabled))
-                all == null && state.selected.isEmpty() -> {
-                    Text(stringResource(R.string.fl_none_selected))
-                    if (openSettings != null) OutlinedButton(onClick = openSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.fl_settings))
-                    }
-                }
+                all == null && state.selected.isEmpty() -> FlyerEmptyState(openSettings)
             }
             if (all == null && (rows.isNotEmpty() || state.unavailable)) {
                 OutlinedButton(onClick = ::refresh, enabled = canRefresh, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -208,7 +252,7 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
             }
             for (row in rows) key(row.id) {
                 val enabled = row.id in state.selected
-                if (all == null) ChainHeader(row, logos)
+                if (all == null) ChainHeader(row, logos, openCard)
                 if (row.stores != null) BranchControl(row) { picker = row.id }
                 if (!enabled) Text(stringResource(R.string.fl_disabled))
                 else if (row.automatic.reason !in setOf(RefreshReason.CHOOSE_BRANCH, RefreshReason.MISSING_BRANCH)) {
@@ -229,19 +273,28 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                             R.string.fl_branch_not_loaded else R.string.fl_empty
                         Text(stringResource(message))
                     }
-                    val today = Instant.ofEpochMilli(state.time).atZone(ZoneId.of("Europe/Prague")).toLocalDate()
-                    for (flyer in if (all != null) row.rows.take(3) else row.rows) {
-                        OutlinedButton(onClick = {
-                            viewerChain = row.id
-                            viewerBranch = row.branch?.branchId.orEmpty()
-                            viewerPage = 0
-                            source = flyer.id
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                Text(flyer.name, style = MaterialTheme.typography.titleMedium)
-                                val format = if (LocalDate.parse(flyer.from) > today) R.string.fl_future else R.string.fl_valid
-                                Text(stringResource(format, localDate(flyer.from), localDate(flyer.to)))
+                    fun openFlyer(flyer: FlyerMeta) {
+                        viewerChain = row.id
+                        viewerBranch = row.branch?.branchId.orEmpty()
+                        viewerPage = 0
+                        source = flyer.id
+                    }
+                    val visible = if (all == null) row.rows else row.rows.take(3)
+                    for (group in visible.chunked(3)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CartSpacing.columnGap)) {
+                            for (flyer in group) key(flyer.id) {
+                                val key = FlyerKey(row.id, row.branch?.branchId.orEmpty(), flyer.id)
+                                val preview by produceState<ImageBitmap?>(null, key, flyer.token, flyer.cover, row.receipt?.succeededAt, row.id in busy) {
+                                    value = withContext(coverDecoder) {
+                                        try { model.cachedCover(key)?.let { decodePage(it, 240).asImageBitmap() } }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (_: Exception) { null }
+                                    }
+                                }
+                                FlyerCover(flyer.name, row.name, Color(opaqueStoreColor(row.color)), preview, flyerValidity(flyer),
+                                    { openFlyer(flyer) }, Modifier.weight(1f))
                             }
+                            repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                     if (all != null) TextButton(onClick = { all(row.id) }) { Text(stringResource(R.string.fl_all)) }
@@ -251,9 +304,13 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                 if (all == null) Text(stringResource(R.string.fl_web_only), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.semantics { heading() })
                 for (row in web) key(row.id) {
-                    WebChain(model, row, state.recipes?.release?.sequence, header = all == null, logos = logos)
-                    if (screenshot != null && row.id !in IN_APP_FLYER_CHAINS)
-                        TextButton(onClick = screenshot) { Text(stringResource(R.string.shared_screenshot)) }
+                    if (row.id in IN_APP_FLYER_CHAINS) {
+                        WebChain(model, row, state.recipes?.release?.sequence, header = all == null, logos = logos)
+                    } else {
+                        if (all == null) ChainHeader(row, logos, openCard)
+                        val pick = screenshot ?: imports?.let { cz.cartkit.app.lists.screenshotPicker(it, row.storeId, initialList) }
+                        WebTiles(model, row, header = all == null, logos = logos, pick = pick)
+                    }
                 }
             }
             kupi?.let { KupiButton(it) }
@@ -273,13 +330,13 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                     opened.await()
                     model.choose(row.id, store)
                     model.read()
-                    waits.remove(row.id)
+                    withContext(Dispatchers.Main.immediate) { waits.remove(row.id) }
                     model.refresh(setOf(row.id), recordWait)
                 } }
             }
         }
         source?.let {
-            FlyerViewer(model, FlyerKey(viewerChain, viewerBranch, it), viewerPage, { page -> viewerPage = page }) {
+            FlyerViewer(model, FlyerKey(viewerChain, viewerBranch, it), viewerPage, { page -> viewerPage = page }, initialList = initialList) {
                 source = null
             }
         }
@@ -294,21 +351,77 @@ internal fun errorText(kind: FailureKind) = when (kind) {
 }
 
 @Composable
-private fun ChainHeader(chain: ChainView, logos: Boolean) {
+private fun chainLogo(chain: ChainView, enabled: Boolean): ImageBitmap? {
     val activity = LocalActivity.current as ComponentActivity
+    val service = if (enabled) produceState<cz.cartkit.app.cards.CardLogos?>(null, activity) {
+        value = withContext(Dispatchers.IO) { CardStorage.logos(activity.application) }
+    }.value else null
+    return bundleLogo(service, chain.id, enabled, 36.dp)
+}
+
+@Composable
+private fun ChainHeader(chain: ChainView, logos: Boolean, openCard: ((String) -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val color = opaqueStoreColor(chain.color)
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color(color)), contentAlignment = Alignment.Center) {
-            val service = if (logos) produceState<cz.cartkit.app.cards.CardLogos?>(null, activity) {
-                value = withContext(Dispatchers.IO) { CardStorage.logos(activity.application) }
-            }.value else null
-            val bitmap = bundleLogo(service, chain.id, logos, 40.dp)
+        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(color)), contentAlignment = Alignment.Center) {
+            val bitmap = chainLogo(chain, logos)
             if (bitmap == null) Text(chain.name.take(1), color = if (darkInk(color)) Color.Black else Color.White)
             else androidx.compose.foundation.Image(bitmap, null, Modifier.fillMaxSize().padding(4.dp),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit)
         }
-        Text(chain.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Column(Modifier.weight(1f)) {
+            Text(chain.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (chain.hasRecipe) Text(pluralStringResource(R.plurals.fl_issue_count, chain.rows.size, chain.rows.size),
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (openCard != null && chain.hasCard) IconButton(onClick = { openCard(chain.id) }) {
+            Icon(painterResource(R.drawable.ic_back), stringResource(R.string.open_card), Modifier.rotate(180f))
+        }
+    }
+}
+
+@Composable
+private fun WebTiles(model: FlyersViewModel, row: ChainView, header: Boolean, logos: Boolean, pick: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CartSpacing.columnGap)) {
+        Column(Modifier.weight(1f)) {
+            FlyerWebButton(model, row.id, row.name.takeIf { header }) { label, description, open ->
+                Column(Modifier.fillMaxWidth().aspectRatio(1f / 1.414f).shadow(CartElevation.paper, CartShapes.paper)
+                    .background(CartPaper.background).clickable(role = Role.Button, onClick = open)
+                    .semantics { contentDescription = description }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    val band = Color(opaqueStoreColor(row.color))
+                    Box(Modifier.fillMaxWidth().fillMaxHeight(.26f).background(band), contentAlignment = Alignment.Center) {
+                        val logo = chainLogo(row, logos)
+                        if (logo != null) androidx.compose.foundation.Image(logo, null, Modifier.fillMaxSize(.8f))
+                        else Text(row.name.take(1), style = MaterialTheme.typography.titleMedium,
+                            color = if (darkInk(opaqueStoreColor(row.color))) Color.Black else Color.White)
+                    }
+                    Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(painterResource(R.drawable.ic_flyer_web), null, tint = CartPaper.stickerInk)
+                        Text(label, color = CartPaper.ink, style = MaterialTheme.typography.labelMedium,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (pick != null) {
+            val ink = LocalCartColors.current.dim
+            Column(Modifier.weight(1f).aspectRatio(1f / 1.414f).clip(CartShapes.innerRow).drawBehind {
+                val stroke = 2.dp.toPx()
+                drawRoundRect(ink, topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+                    size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()), style = Stroke(stroke,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
+            }.clickable(role = Role.Button, onClick = pick).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Icon(painterResource(R.drawable.ic_screenshot), null, tint = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.shared_screenshot), style = MaterialTheme.typography.labelMedium,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        } else Spacer(Modifier.weight(1f))
+        Spacer(Modifier.weight(1f))
     }
 }
 

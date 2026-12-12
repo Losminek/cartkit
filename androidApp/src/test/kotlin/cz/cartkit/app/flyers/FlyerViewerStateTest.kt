@@ -12,7 +12,7 @@ import org.testng.annotations.Test
 class FlyerViewerStateTest {
     @Test fun defaultChoosesTheBranchThenChainThenANewListWhenEmpty() {
         val store = Uuid.random()
-        val north = ShoppingList(Uuid.random(), 1, 1, null, 1, "Sever", ListKind.STORE, store, null, false, "001")
+        val north = ShoppingList(Uuid.random(), 1, 1, null, 1, "Sever", ListKind.STORE, store, null, false, "001", template = false, budgetMinor = null)
         val south = north.copy(id = Uuid.random(), updatedAt = 2, branchId = "002")
         fun target(lists: List<ShoppingList>, branch: String?) =
             cz.cartkit.shared.list.defaultFlyerTarget(lists, setOf(store), branch)
@@ -59,7 +59,7 @@ class FlyerViewerStateTest {
     }
 
     @Test fun failedTargetReloadHidesStaleOptionsAndAllowsASecondLookup() {
-        val list = ShoppingList(Uuid.random(), 1, 1, null, 1, "Košík", ListKind.FREE, null, null, false, null)
+        val list = ShoppingList(Uuid.random(), 1, 1, null, 1, "Košík", ListKind.FREE, null, null, false, null, template = false, budgetMinor = null)
         val draft = OfferPreview(OfferSelection(null, null), "2026-12-10", listOf(list), list.id,
             "Čaj", "19,90", null, false)
         val failed = draft.withTargets(null)

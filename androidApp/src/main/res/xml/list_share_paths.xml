@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="photos" path="share/" />
+    <cache-path name="card" path="card-share/" />
 </paths>

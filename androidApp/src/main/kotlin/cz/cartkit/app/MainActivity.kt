@@ -2,13 +2,18 @@ package cz.cartkit.app
 
 import android.content.res.Configuration
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,23 +27,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
@@ -63,26 +63,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import cz.cartkit.app.flyers.FlyerListing
-import cz.cartkit.app.flyers.FlyerSettings
 import cz.cartkit.app.cards.CardStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import cz.cartkit.app.ui.theme.LocalCartColors
+import cz.cartkit.app.ui.theme.cartLining
 import cz.cartkit.app.ui.theme.NakupyTheme
 import cz.cartkit.app.nav.AppTarget
 import cz.cartkit.app.update.availableUpdateDescription
 import cz.cartkit.app.update.UpdateBadge
-import cz.cartkit.app.update.UpdateSettings
 import cz.cartkit.app.update.updateModel
 import cz.cartkit.app.nav.appTarget
 
@@ -214,13 +215,8 @@ class MainActivity : ComponentActivity() {
                 Mode.DARK -> true
                 Mode.LIGHT -> false
             }
-            SideEffect {
-                val bars = WindowCompat.getInsetsController(window, window.decorView)
-                bars.isAppearanceLightStatusBars = !dark
-                bars.isAppearanceLightNavigationBars = !dark
-            }
             NakupyTheme(appearance, dark) {
-                Home(appearance, settings, cards, lists, navigation, imports, { importedDetail }) {
+                Home(appearance, dark, settings, cards, lists, navigation, imports, { importedDetail }) {
                     when (imports.close()) {
                         ReturnTo.CALLER -> finish()
                         ReturnTo.BACKGROUND -> if (!moveTaskToBack(false)) finish()
@@ -254,7 +250,7 @@ internal class HomeNavigation : androidx.lifecycle.ViewModel() {
 }
 
 @Composable
-private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: CardsViewModel, lists: ListsViewModel,
+private fun Home(appearance: Appearance, dark: Boolean, settings: AppearanceViewModel, cards: CardsViewModel, lists: ListsViewModel,
                  navigation: HomeNavigation, imports: ListImportViewModel, importedDetail: () -> ListsViewModel, closeImport: () -> Unit) {
     var tab by navigation.tab
     var expandFlyerSettings by rememberSaveable { mutableStateOf(false) }
@@ -271,6 +267,21 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
     }
     val importPage by imports.page.collectAsState()
     val opened = importPage as? ImportPage.Opened
+    val activity = androidx.activity.compose.LocalActivity.current as ComponentActivity
+    val header = if (opened == null && tab == Tab.CARDS && cardNavigation.page == cz.cartkit.app.cards.Page.DETAIL)
+        cardNavigation.rows.find { it.card.id == cardNavigation.selected }?.let { cz.cartkit.shared.card.storeHeader(it.store.colorArgb) }
+        else null
+    SideEffect {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        bars.isAppearanceLightStatusBars = header?.let { it.ink != 0xffffffffL } ?: !dark
+        bars.isAppearanceLightNavigationBars = !dark
+    }
+    val restore = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            ViewModelProvider(activity)[cz.cartkit.app.backup.BackupViewModel::class.java].read(uri, false)
+            tab = Tab.SETTINGS
+        }
+    }
     if (opened != null) {
         val detail = importedDetail()
         val state by detail.state.collectAsState()
@@ -290,11 +301,11 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
         }
         BackHandler(onBack = back)
         Scaffold { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 20.dp)) {
+            Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)) {
                 if (state.current == null) androidx.compose.material3.TextButton(onClick = back) {
                     Text(stringResource(R.string.form_back))
                 }
-                ListsScreen(detail, imports, back)
+                ListsScreen(detail, imports, appearance.logos, back)
             }
         }
         return
@@ -317,7 +328,7 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
         }
     }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    HomeScaffold(tab, landscape, select = { destination ->
+    HomeScaffold(tab, landscape, statusColor = header?.let { Color(it.background) }, select = { destination ->
         if (tab == Tab.LISTS && destination != tab) {
             lists.open(null)
             fromCard = false
@@ -326,16 +337,20 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
         navigation.watch.value = false
         tab = destination
     }) {
-        Column(Modifier.fillMaxSize().padding(horizontal = if (tab == Tab.CARDS) 0.dp else 20.dp)) {
+        val screenPadding = when (tab) {
+            Tab.CARDS -> 0.dp
+            Tab.LISTS, Tab.SETTINGS -> 16.dp
+            Tab.FLYERS -> 16.dp
+        }
+        Column(Modifier.fillMaxSize().cartLining(LocalCartColors.current.lining).padding(horizontal = screenPadding)) {
             if (tab == Tab.FLYERS) {
                 cz.cartkit.app.watchlist.WatchHeader(navigation.watch.value) {
                     navigation.watchEntry.longValue++
                     navigation.watch.value = true
                 }
-            } else if ((tab != Tab.LISTS || listState.selected == null) &&
-                !(landscape && tab == Tab.CARDS && cardNavigation.page == cz.cartkit.app.cards.Page.DETAIL)) Text(
+            } else if (tab != Tab.CARDS && tab != Tab.LISTS) Text(
                 stringResource(tab.title), style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(horizontal = if (tab == Tab.CARDS) 20.dp else 0.dp, vertical = 20.dp).semantics { heading() },
+                modifier = Modifier.padding(horizontal = 20.dp - screenPadding, vertical = 20.dp).semantics { heading() },
             )
             val message = tab.emptyMessage
             cz.cartkit.app.reminders.nearby.NearbyBanner(
@@ -348,7 +363,9 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
                 openCard = cards::open,
             ) // M7 (11)
             if (tab == Tab.CARDS) {
-                CardsScreen(cards, appearance.cardBrightness, appearance.logos) { store ->
+                CardsScreen(cards, appearance.cardBrightness, appearance.logos, onRestore = {
+                    restore.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed"))
+                }) { store ->
                     store.chainId?.let { chain ->
                         val pick = cz.cartkit.app.lists.screenshotPicker(imports, store.id, null)
                         FlyerListing(chain, appearance.logos, screenshot = pick, all = {
@@ -357,10 +374,9 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
                             tab = Tab.FLYERS
                         })
                     }
-                    Text(stringResource(R.string.list_card_section), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() })
+                    cz.cartkit.app.ui.components.SectionHeader(stringResource(R.string.list_card_section), Modifier.padding(horizontal = 16.dp))
                     listState.overview.filter { it.list.kind == ListKind.STORE && it.list.storeId == store.id && !it.list.archived }
-                        .forEach { summary -> SummaryRow(summary, Modifier.padding(horizontal = 20.dp)) {
+                        .forEach { summary -> SummaryRow(summary, Modifier.padding(horizontal = 20.dp), appearance.logos) {
                             lists.open(summary.list.id)
                             fromCard = true
                             tab = Tab.LISTS
@@ -372,12 +388,17 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
                     }) { Text(stringResource(R.string.list_new_for, store.name)) }
                 }
             } else if (tab == Tab.LISTS) {
-                ListsScreen(lists, imports, ::leaveList)
+                ListsScreen(lists, imports, appearance.logos, ::leaveList)
             } else if (tab == Tab.FLYERS) {
                 if (navigation.watch.value) androidx.compose.runtime.key(navigation.watchEntry.longValue) {
                     cz.cartkit.app.watchlist.WatchlistScreen(navigation.watchEntry.longValue)
                 }
-                else FlyerListing(flyerFilter, appearance.logos, manualOnOpen = manualSelection,
+                else FlyerListing(flyerFilter, appearance.logos, imports = imports, openCard = { chain ->
+                    cardNavigation.rows.firstOrNull { it.store.chainId == chain }?.let {
+                        cards.open(it.card.id)
+                        tab = Tab.CARDS
+                    }
+                }, manualOnOpen = manualSelection,
                     consumed = { manualSelection = false }, clearFilter = { flyerFilter = null }, openSettings = {
                         expandFlyerSettings = true
                         tab = Tab.SETTINGS
@@ -403,9 +424,9 @@ private fun Home(appearance: Appearance, settings: AppearanceViewModel, cards: C
 }
 
 @Composable
-internal fun HomeScaffold(tab: Tab, landscape: Boolean, select: (Tab) -> Unit, content: @Composable () -> Unit) {
+internal fun HomeScaffold(tab: Tab, landscape: Boolean, select: (Tab) -> Unit, statusColor: Color? = null, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val rail = landscape && (maxWidth >= 600.dp || maxHeight < 480.dp)
+        val rail = maxWidth >= 600.dp || (landscape && maxHeight < 480.dp)
         val update = availableUpdateDescription()
         val navigationColor = MaterialTheme.colorScheme.surfaceContainerLow
         val items: @Composable (RowScope?) -> Unit = { bar ->
@@ -416,14 +437,30 @@ internal fun HomeScaffold(tab: Tab, landscape: Boolean, select: (Tab) -> Unit, c
                     if (destination == Tab.SETTINGS) UpdateBadge(badge != null) { Icon(painterResource(destination.icon), null) }
                     else Icon(painterResource(destination.icon), null)
                 }
-                val label: @Composable () -> Unit = { Text(stringResource(destination.title), style = MaterialTheme.typography.labelMedium) }
-                if (bar == null) NavigationRailItem(destination == tab, { select(destination) }, icon, modifier, label = label)
-                else with(bar) { NavigationBarItem(destination == tab, { select(destination) }, icon, modifier, label = label) }
+                val label: @Composable () -> Unit = {
+                    val style = MaterialTheme.typography.labelMedium
+                    val baseSize = with(LocalDensity.current) { 12.dp.toSp() }
+                    val autoSize = if (baseSize < style.fontSize) {
+                        TextAutoSize.StepBased(minFontSize = baseSize, maxFontSize = style.fontSize)
+                    } else null
+                    Text(stringResource(destination.title), style = style, maxLines = 1, softWrap = false,
+                        overflow = TextOverflow.Ellipsis, autoSize = autoSize)
+                }
+                val colors = MaterialTheme.colorScheme
+                if (bar == null) NavigationRailItem(destination == tab, { select(destination) }, icon, modifier, label = label,
+                    colors = NavigationRailItemDefaults.colors(indicatorColor = colors.primaryContainer,
+                        selectedIconColor = colors.onPrimaryContainer))
+                else with(bar) {
+                    NavigationBarItem(destination == tab, { select(destination) }, icon, modifier, label = label,
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = colors.primaryContainer,
+                            selectedIconColor = colors.onPrimaryContainer))
+                }
             }
         }
         Scaffold(bottomBar = {
             if (!rail) NavigationBar(containerColor = navigationColor, tonalElevation = 0.dp) { items(this) }
         }) { insets ->
+            if (statusColor != null) Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(statusColor))
             Row(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                 if (rail) NavigationRail(containerColor = navigationColor) {
                     Column(Modifier.verticalScroll(rememberScrollState())) { items(null) }
@@ -431,72 +468,5 @@ internal fun HomeScaffold(tab: Tab, landscape: Boolean, select: (Tab) -> Unit, c
                 content()
             }
         }
-    }
-}
-
-@Composable
-private fun AppearanceSettings(appearance: Appearance, settings: AppearanceViewModel, openLicenses: () -> Unit,
-    openFlyers: (String) -> Unit, expandFlyers: Boolean, consumed: () -> Unit) {
-    Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        UpdateSettings()
-        if (appearance.ioError) Text(stringResource(R.string.settings_io_error), color = MaterialTheme.colorScheme.error)
-        Text(stringResource(R.string.cards), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Row(Modifier.fillMaxWidth().toggleable(appearance.cardBrightness, role = Role.Switch,
-            onValueChange = settings::setCardBrightness).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.card_brightness), Modifier.weight(1f))
-            Switch(checked = appearance.cardBrightness, onCheckedChange = null)
-        }
-        Row(Modifier.fillMaxWidth().toggleable(appearance.logos, role = Role.Switch,
-            onValueChange = settings::setLogos).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.web_logos), Modifier.weight(1f))
-            Switch(checked = appearance.logos, onCheckedChange = null)
-        }
-        FlyerSettings(openFlyers, expandFlyers, consumed)
-        cz.cartkit.app.backup.BackupSettings()
-        cz.cartkit.app.reminders.ReminderSettings() // M7 (11)
-        SettingGroup(R.string.theme_mode) {
-            Mode.entries.forEach { mode -> Option(mode.label, appearance.mode == mode) { settings.setMode(mode) } }
-        }
-        SettingGroup(R.string.color_scheme) {
-            Palette.entries.filter { it != Palette.DYNAMIC || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }.forEach { palette ->
-                Option(palette.label, appearance.palette == palette) { settings.setPalette(palette) }
-            }
-        }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth().toggleable(appearance.pureBlack, role = Role.Switch, onValueChange = settings::setPureBlack)
-                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(stringResource(R.string.pure_black), Modifier.weight(1f))
-                Switch(checked = appearance.pureBlack, onCheckedChange = null)
-            }
-        }
-        TextButton(onClick = openLicenses, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.licenses_title)) }
-    }
-}
-
-@Composable
-private fun SettingGroup(title: Int, content: @Composable () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp).semantics { heading() })
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Option(label: Int, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        RadioButton(selected, onClick = null)
-        Text(stringResource(label))
     }
 }

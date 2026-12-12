@@ -9,6 +9,15 @@ import androidx.activity.compose.LocalActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import cz.cartkit.app.ui.theme.CartShapes
+import cz.cartkit.app.ui.theme.NakupyType
+import cz.cartkit.app.ui.theme.LocalCartColors
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,10 +31,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -34,6 +47,7 @@ import androidx.compose.ui.window.DialogProperties
 import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
 import cz.cartkit.app.lists.widget.OPEN_LIST
+import cz.cartkit.app.ui.components.FlyerValidity
 import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.chain.LogoPolicy
 import cz.cartkit.shared.flyer.*
@@ -62,12 +76,12 @@ internal fun canOpenCachedPage(bytes: ByteArray): Boolean = try {
 
 @Composable
 internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int,
-                        onPageChanged: (Int) -> Unit, bookmark: OfferSelection? = null, close: () -> Unit) {
+                        onPageChanged: (Int) -> Unit, bookmark: OfferSelection? = null, initialList: kotlin.uuid.Uuid? = null, close: () -> Unit) {
     val editor = model.editor
     val activity = LocalActivity.current as? ComponentActivity
     var selecting by rememberSaveable(key.chain, key.branch, key.source) { mutableStateOf(false) }
     DisposableEffect(key, model, activity) {
-        model.bindViewer(key)
+        model.bindViewer(key, initialList)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && activity?.isChangingConfigurations != true) {
                 model.pauseViewer(key)
@@ -94,21 +108,26 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         var session by remember(key) { mutableStateOf<FlyerRefresher.Viewer?>(null) }
         var pages by remember(key) { mutableStateOf(emptyList<PageRef>()) }
+        var meta by remember(key) { mutableStateOf<FlyerMeta?>(null) }
         var hasWeb by remember(key) { mutableStateOf(false) }
         var error by remember(key) { mutableStateOf<FailureKind?>(null) }
         FlyerEffect(model, key) {
             try {
                 withContext(Dispatchers.IO) {
                     model.view(key, cachedOnly = bookmark != null) { result ->
-                        hasWeb = result.webUrl.isNotEmpty()
-                        when (result) {
-                            is FlyerResult.Failure -> error = result.kind
-                            is FlyerResult.Success -> {
-                                pages = result.value
-                                if (pages.isEmpty()) error = FailureKind.DATA
+                        val flyer = metadata()
+                        withContext(Dispatchers.Main.immediate) {
+                            meta = flyer
+                            hasWeb = result.webUrl.isNotEmpty()
+                            when (result) {
+                                is FlyerResult.Failure -> error = result.kind
+                                is FlyerResult.Success -> {
+                                    pages = result.value
+                                    if (pages.isEmpty()) error = FailureKind.DATA
+                                }
                             }
+                            session = this@view
                         }
-                        session = this
                         awaitCancellation()
                     }
                 }
@@ -118,30 +137,31 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
         Surface(modifier = Modifier.fillMaxSize()) {
             // Keep the crop editor and the selectable page in the same window.
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back) { Text(stringResource(R.string.form_back)) }
-                    if (hasWeb) Column(horizontalAlignment = Alignment.End) { FlyerWebButton(model, key.chain) }
-                }
                 val current = session
                 val failure = error
-                when {
-                    current != null -> PagePager(model, pages, current, failure, initialPage, onPageChanged, bookmark,
-                        selecting, { selecting = it }, ::exit)
-                    failure != null -> Text(stringResource(errorText(failure)))
-                    else -> CircularProgressIndicator()
+                if (current != null) {
+                    PagePager(model, pages, current, failure, initialPage, onPageChanged, bookmark,
+                        selecting, { selecting = it }, meta, hasWeb, ::back, ::exit)
+                } else {
+                    IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
+                    if (failure != null) Text(stringResource(errorText(failure))) else CircularProgressIndicator()
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.PagePager(model: FlyersViewModel, pages: List<PageRef>, session: FlyerRefresher.Viewer, failure: FailureKind?, initialPage: Int,
                       onPageChanged: (Int) -> Unit, bookmark: OfferSelection?,
-                      selecting: Boolean, setSelecting: (Boolean) -> Unit, close: () -> Unit) {
+                      selecting: Boolean, setSelecting: (Boolean) -> Unit, meta: FlyerMeta?, hasWeb: Boolean, back: () -> Unit, close: () -> Unit) {
     val bookmarkIndex = bookmark?.let { mark -> pages.indexOfFirst { it.number == mark.page } }
-    if (bookmarkIndex == -1) { Text(stringResource(R.string.fs_page_gone)); return }
+    if (bookmarkIndex == -1) {
+        IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
+        Text(stringResource(R.string.fs_page_gone))
+        return
+    }
     val start = if (initialPage >= 0) initialPage else bookmarkIndex ?: 0
     val pager = rememberPagerState(initialPage = start.coerceIn(0, pages.lastIndex.coerceAtLeast(0)), pageCount = { pages.size })
     val page = pager.currentPage
@@ -187,55 +207,98 @@ private fun ColumnScope.PagePager(model: FlyersViewModel, pages: List<PageRef>, 
             editor.consumeAdded()
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (pages.isNotEmpty()) Text(stringResource(R.string.fl_counter, pager.currentPage + 1, pages.size), Modifier.weight(1f))
-        else Spacer(Modifier.weight(1f))
-        val selectLabel = stringResource(if (selecting) R.string.card_cancel else R.string.fs_select)
-        if (pages.isNotEmpty()) IconButton(enabled = preview?.saving != true, onClick = { editor.clear(); setSelecting(!selecting) }) {
-            Text(if (selecting) "×" else "✂", Modifier.clearAndSetSemantics { contentDescription = selectLabel })
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < colors.onSurface.luminance()
+    val desk = if (dark) Color(0xFF070B0F) else colors.surfaceContainerHighest
+    Row(Modifier.fillMaxWidth().background(if (dark) colors.surface else colors.surfaceContainer).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
+        Column(Modifier.weight(1f)) {
+            Text(meta?.name ?: chainName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val until = meta?.let { offerUntil(it.to) }
+            Text(if (until == null) chainName else stringResource(R.string.fl_chain_store, chainName, until),
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (session.key.chain in PRODUCT_CHAINS && !selecting) IconButton(onClick = {
-            model.openActions(session.key)
-        }) { Icon(painterResource(R.drawable.ic_lists), stringResource(R.string.fs_actions)) }
-        if (pages.isNotEmpty()) TextButton(onClick = { jump = true }, enabled = !selecting) { Text(stringResource(R.string.fl_jump)) }
+        if (pages.isNotEmpty()) {
+            val jumpLabel = stringResource(R.string.fl_jump)
+            val position = pluralStringResource(R.plurals.fl_page_position, pages.size, page + 1, pages.size)
+            TextButton(onClick = { jump = true }, enabled = !selecting, contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.semantics {
+                    contentDescription = jumpLabel
+                    stateDescription = position
+                    liveRegion = LiveRegionMode.Polite
+                }) {
+                Text(stringResource(R.string.fl_counter, page + 1, pages.size), style = NakupyType.listDetail)
+            }
+            IconToggleButton(checked = selecting, enabled = preview?.saving != true,
+                onCheckedChange = { editor.clear(); setSelecting(it) }) {
+                Icon(painterResource(R.drawable.ic_screenshot), stringResource(if (selecting) R.string.card_cancel else R.string.fs_select))
+            }
+        }
+        if (session.key.chain in PRODUCT_CHAINS && !selecting) IconButton(onClick = { model.openActions(session.key) }) {
+            Icon(painterResource(R.drawable.ic_lists), stringResource(R.string.fs_actions))
+        }
+        if (hasWeb) FlyerWebButton(model, session.key.chain) { _, description, open ->
+            IconButton(onClick = open) { Icon(painterResource(R.drawable.ic_flyer_web), description) }
+        }
     }
-    Box(Modifier.fillMaxWidth().weight(1f)) {
-        if (failure != null) Text(stringResource(errorText(failure)))
-        else HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed && !selecting) { i ->
-            if (i == pager.currentPage) key(pages[i].number) {
-                val n = pages[i].number
-                ViewerPage(session, n, i + 1, pages.size, bookmark?.page == n, selecting,
-                    (actions.result as? FlyerActions.Available)?.items.orEmpty().filter { it.page == n },
-                    bookmark?.takeIf { it.page == n }?.area,
-                    {
-                        // Keep the draft in place during the gesture so its viewport stays stable.
-                        if (editor.preview.value?.saving != true) {
-                            editor.interruptCrop()
-                            setSelecting(true)
-                        }
-                    }, { if (editor.preview.value?.saving != true) { editor.clear(); editor.selectionTooSmall() } }, ::choose) { zoomed = it }
+    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).imePadding()) {
+        val hasPreview = preview != null
+        val panelHeight = if (hasPreview) minOf(maxHeight * .55f, 450.dp) else 0.dp
+        // A zero-height sheet settles at Hidden, including when its value is saved on rotation.
+        val sheet = rememberBottomSheetState(
+            initialValue = if (hasPreview) SheetValue.Expanded else SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        LaunchedEffect(sheet, hasPreview) {
+            if (hasPreview) sheet.expand() else sheet.hide()
+        }
+        BottomSheetScaffold(modifier = Modifier.fillMaxSize(), sheetPeekHeight = panelHeight,
+            scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheet),
+            sheetSwipeEnabled = false, sheetContainerColor = LocalCartColors.current.sheet,
+            sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), sheetDragHandle = null,
+            sheetContent = {
+                preview?.let { form ->
+                    Column(Modifier.fillMaxWidth().height(panelHeight), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(Modifier.padding(vertical = 6.dp).size(32.dp, 4.dp)
+                            .background(LocalCartColors.current.dim, RoundedCornerShape(2.dp)))
+                        val validity = meta?.let { flyerValidity(it) }
+                            ?: FlyerValidity.Current(cz.cartkit.app.displayDate(form.validTo, locale))
+                        OfferPanel(editor, form, validity) { editor.save(app, session.key, chainName, fallbackName) }
+                    }
+                }
+            }) { insets ->
+            Box(Modifier.fillMaxSize().padding(insets).background(desk).padding(6.dp)
+                .clip(CartShapes.flyerPage)) {
+                if (failure != null) Text(stringResource(errorText(failure)))
+                else HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed && !selecting) { i ->
+                    if (i == pager.currentPage) key(pages[i].number) {
+                        val n = pages[i].number
+                        ViewerPage(session, n, i + 1, pages.size, bookmark?.page == n, selecting,
+                            (actions.result as? FlyerActions.Available)?.items.orEmpty().filter { it.page == n },
+                            bookmark?.takeIf { it.page == n }?.area,
+                            {
+                                // Keep the draft in place during the gesture so its viewport stays stable.
+                                if (editor.preview.value?.saving != true) {
+                                    editor.interruptCrop()
+                                    setSelecting(true)
+                                }
+                            }, { if (editor.preview.value?.saving != true) { editor.clear(); editor.selectionTooSmall() } }, ::choose) { zoomed = it }
+                    }
+                }
+                if (working) Surface(Modifier.align(Alignment.BottomCenter)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                        Text(stringResource(R.string.fs_preparing), Modifier.padding(8.dp))
+                        TextButton(onClick = editor::clear) { Text(stringResource(R.string.card_cancel)) }
+                    }
+                }
+                cz.cartkit.app.cards.CardSnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
             }
         }
-        if (working) Surface(Modifier.align(Alignment.BottomCenter)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(24.dp))
-                Text(stringResource(R.string.fs_preparing), Modifier.padding(8.dp))
-                TextButton(onClick = editor::clear) { Text(stringResource(R.string.card_cancel)) }
-            }
-        }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
     }
     if (actions.visible) ActionsPanel(actions.result, pages.isNotEmpty(), { choose(productSelection(it)) }, {
         model.dismissActions(); setSelecting(true)
     }, model::dismissActions)
-    preview?.let { form ->
-        val save = { editor.save(app, session.key, chainName, fallbackName) }
-        if (form.selection.item == null) {
-            Surface(Modifier.fillMaxWidth().weight(1f), tonalElevation = 3.dp) { OfferPanel(editor, form, save) }
-        } else {
-            ProductOfferSheet(editor, form, save)
-        }
-    }
     if (jump) {
         var input by rememberSaveable { mutableStateOf("") }
         val target = input.toIntOrNull()?.takeIf { it in 1..pages.size }

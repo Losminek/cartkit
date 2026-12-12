@@ -26,17 +26,17 @@ enum class BundleError {
 
 sealed interface BundleResult<out T> {
     data class Ok<T>(val value: T) : BundleResult<T>
-    data class Rejected(val reason: BundleError) : BundleResult<Nothing>
+    data class Rejected(val reason: BundleError, val detail: String? = null) : BundleResult<Nothing>
 }
 
-internal class BundleException(val reason: BundleError) : Exception(reason.name)
+internal class BundleException(val reason: BundleError, val detail: String? = null) : Exception(detail ?: reason.name)
 internal fun need(ok: Boolean, reason: BundleError) { if (!ok) throw BundleException(reason) }
 internal inline fun <T> checked(f: () -> T): BundleResult<T> = try {
     BundleResult.Ok(f())
 } catch (e: CancellationException) {
     throw e
 } catch (e: BundleException) {
-    BundleResult.Rejected(e.reason)
+    BundleResult.Rejected(e.reason, e.detail)
 } catch (_: Exception) {
     BundleResult.Rejected(BundleError.STORAGE)
 }

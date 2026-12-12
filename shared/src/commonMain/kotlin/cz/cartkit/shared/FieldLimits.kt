@@ -11,6 +11,8 @@ enum class CardField { NAME, NUMBER, CUSTOMER_NUMBER, VALUE, NOTE, DATE }
 object FieldLimits {
     // M5 (09)
     const val WATCH_TERMS = 50
+    const val TEMPLATES = 50
+    const val MAX_BUDGET_MINOR = 9_999_999L
     const val NAME = 256
     const val CODE = 4096
     private const val NOTE_BYTES = 4096
@@ -53,7 +55,8 @@ object FieldLimits {
         if (lat == null || lon == null) return lat == null && lon == null
         return lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
     }
-    fun accepts(row: ShoppingList) = fits(row.name, NAME) && fits(row.date, DATE) &&
+    fun accepts(row: ShoppingList) = (!row.template || row.archived) &&
+        (row.budgetMinor == null || row.budgetMinor in 1..MAX_BUDGET_MINOR) && fits(row.name, NAME) && fits(row.date, DATE) &&
         (row.branchId == null || (row.kind == ListKind.STORE && cz.cartkit.shared.flyer.storeId.matches(row.branchId)))
     fun itemText(text: String) = fitsBytes(text, ITEM_BYTES)
     private val flyerChain = Regex("[a-z0-9-]{1,64}")

@@ -22,7 +22,6 @@ internal fun publicKey(path: Path): ByteArray {
 internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: String, minApp: Int? = null): ByteArray {
     require(sequence >= 1 && (keyId == "apk" || Regex("[0-9a-f]{16}").matches(keyId)))
     val minimum = minApp ?: SCHEMA_2_MIN_APP.takeIf { keyId == "apk" }
-    need(minimum != null && minimum >= SCHEMA_2_MIN_APP, BundleError.VALIDATION)
     issuedInstant(issuedAt)
     need(!Files.isSymbolicLink(dir), BundleError.PATH)
     Files.newDirectoryStream(dir).use { paths ->
@@ -35,6 +34,11 @@ internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: St
     if (keyId == "apk") need(files.keys.none(logoName::matches), BundleError.PATH)
     val set = validateContents(files, BcRecipeCrypto)
     need(IN_APP_FLYER_CHAINS.all { set.recipe(it) != null }, BundleError.VALIDATION)
+    // Validátor 1.0.2 neznámý klíč emit.cover odmítne a s ním celou sadu (revize 27, P2-1).
+    // Síťová sada s obálkami proto musí vyžadovat aplikaci, která cover zná. Přibalená sada
+    // (keyId apk) jde jen s APK, které cover zná vždy.
+    if (keyId != "apk") checkCoverMinimum(files, minimum?.toLong())
+    need(minimum != null && minimum >= SCHEMA_2_MIN_APP, BundleError.VALIDATION)
     val manifest = buildJsonObject {
         put("format", 1)
         put("sequence", sequence)
@@ -53,13 +57,36 @@ internal fun makeManifest(dir: Path, sequence: Long, issuedAt: String, keyId: St
     return (manifest.toString() + "\n").encodeToByteArray()
 }
 
+/** Nejnižší verze aplikace, která zná pole emit.cover v receptech (CartKit 1.1.0, D45). */
+const val COVER_MIN_APP = 1 * 10_000 + 1 * 100
+
+private fun checkCoverMinimum(files: Map<String, ByteArray>, minimum: Long?,
+                              message: String = "emit.cover vyžaduje --min-app ≥ $COVER_MIN_APP") {
+    if ((minimum ?: 0) < COVER_MIN_APP && usesCover(files))
+        throw BundleException(BundleError.VALIDATION, message)
+}
+
+internal fun usesCover(files: Map<String, ByteArray>): Boolean {
+    fun JsonElement.hasCoverEmit(): Boolean = when (this) {
+        is JsonObject -> (this["op"]?.let { (it as? JsonPrimitive)?.contentOrNull } == "emit" && "cover" in this) ||
+            values.any { it.hasCoverEmit() }
+        is JsonArray -> any { it.hasCoverEmit() }
+        else -> false
+    }
+    return files.filterKeys { it.endsWith(".json") && it != "chains.json" }.values
+        .any { Json.parseToJsonElement(it.decodeToString()).hasCoverEmit() }
+}
+
 internal fun verifyDirectory(dir: Path, key: ByteArray, appVersion: Int = Int.MAX_VALUE): BundleResult<ReleaseBoundary> = checked {
     val verifier = BundleVerifier(BcRecipeCrypto, appVersion, SUPPORTED_RECIPE_SCHEMA, listOf(key))
     val envelope = Envelope(dir.resolve("manifest.json").bounded(MANIFEST_BYTES), dir.resolve("manifest.sig").bounded(SIGNATURE_BYTES))
     val header = verifier.header(envelope)
     val apk = verifier.header(Envelope(recipeBytes("manifest"), byteArrayOf()), apk = true)
     val plan = header.plan(apk.release.sequence, apk.release, apk.release) as ManifestPlan.NeedFiles
-    verifier.contents(plan.files, directoryFiles(dir), header.schema)
+    val files = directoryFiles(dir)
+    verifier.contents(plan.files, files, header.schema)
+    checkCoverMinimum(files, header.minAppVersionCode,
+        "Sada používá emit.cover. Sestavte manifest znovu příkazem manifest … --min-app $COVER_MIN_APP (nebo vyšší).")
     header.release
 }
 
@@ -94,7 +121,7 @@ internal fun releaseCommand(args: Array<String>) {
             val appVersion = version(3, "--app-version") ?: Int.MAX_VALUE
             when (val result = verifyDirectory(Path.of(args[1]), publicKey(Path.of(args[2])), appVersion)) {
                 is BundleResult.Ok -> println("OK sequence=${result.value.sequence} sha256=${result.value.manifestSha256}")
-                is BundleResult.Rejected -> error("Odmítnuto: ${result.reason}")
+                is BundleResult.Rejected -> error("Odmítnuto: ${result.detail ?: result.reason}")
             }
         }
     }

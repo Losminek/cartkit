@@ -13,6 +13,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import cz.cartkit.app.Appearance
+import cz.cartkit.app.ui.theme.NakupyTheme
 import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
 import cz.cartkit.shared.ListKind
@@ -68,11 +70,42 @@ class ListScreenTest {
             ctx.setContent {
                 CompositionLocalProvider(LocalConfiguration provides cs, LocalContext provides localized,
                     LocalResources provides localized.resources) {
-                    SummaryRow(cz.cartkit.shared.list.ListSummary(list, null, 3, 5, false)) { }
+                    NakupyTheme(Appearance(), false) { SummaryRow(cz.cartkit.shared.list.ListSummary(list, null, 3, 5, false)) { } }
                 }
             }
         }
-        ui.onNodeWithText("Zbývají 3 z 5").assertIsDisplayed()
+        ui.onNode(hasText(list.name) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Zbývají 3 z 5")).assertIsDisplayed()
+    }
+
+    @Test fun detailShowsOneSpokenEstimateAndUpdatesCartWhenChecked() {
+        val list = fixture.repo.shoppingLists().single { it.name == "Spíž" }
+        fixture.repo.createListItem(list.id, "Čaj") { it.copy(offerPriceMinor = 1990, offerValidTo = "2020-01-01") }
+        fixture.repo.createListItem(list.id, "Med")
+        cz.cartkit.app.cards.CardStorage.changed()
+        val ctx = ui.activity
+        val locale = ctx.resources.configuration.locales[0]
+        val price = cz.cartkit.app.displayCzk(java.math.BigDecimal("19.90"), locale)
+        val zero = cz.cartkit.app.displayCzk(java.math.BigDecimal.ZERO, locale)
+        val estimate = ctx.getString(R.string.list_total_approx_spoken, price)
+        val missing = ctx.resources.getQuantityString(R.plurals.list_total_missing, 1, 1)
+        val expired = ctx.resources.getQuantityString(R.plurals.list_total_expired, 1, 1)
+        fun summary(cart: String) = listOf(estimate, ctx.getString(R.string.list_total_cart, cart), missing, expired)
+            .joinToString(", ", postfix = ".")
+
+        lists()
+        tap("Pátek")
+        row("Rýže").assertIsDisplayed()
+        val prefix = ctx.getString(R.string.list_total_estimate, "").trim()
+        ui.onNodeWithContentDescription(prefix, substring = true).assertDoesNotExist()
+        ui.onNodeWithText(prefix, substring = true, useUnmergedTree = true).assertDoesNotExist()
+        node(hasContentDescription(str(R.string.form_back))).performClick()
+        tap(list.name)
+        node(hasContentDescription(summary(zero))).assertIsDisplayed().assertContentDescriptionEquals(summary(zero))
+        val visible = listOf(ctx.getString(R.string.list_total_approx, price),
+            ctx.getString(R.string.list_total_cart, zero), missing, expired).joinToString(" · ")
+        ui.onNodeWithText(visible, useUnmergedTree = true).assertIsDisplayed()
+        row("Čaj").performClick()
+        node(hasContentDescription(summary(price))).assertIsDisplayed().assertContentDescriptionEquals(summary(price))
     }
 
     @Test fun englishListAndEditorLocalizeStoredUnits() {
@@ -87,7 +120,7 @@ class ListScreenTest {
             model.open(list.id)
             ctx.setContent {
                 CompositionLocalProvider(LocalConfiguration provides en, LocalResources provides localized.resources) {
-                    ListsScreen(model, imports) { }
+                    NakupyTheme(Appearance(), false) { ListsScreen(model, imports) { } }
                 }
             }
         }
@@ -110,16 +143,16 @@ class ListScreenTest {
         archive.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, str(R.string.collapsed)))
         archive.performClick()
         archive.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, str(R.string.expanded)))
-        node(hasText(original.name) and hasText(str(R.string.list_empty))).performClick()
+        node(hasText(original.name) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, str(R.string.list_empty))).performClick()
         node(hasText(str(R.string.widget_archived))).assertIsDisplayed()
-        tap(str(R.string.list_more))
+        node(hasContentDescription(str(R.string.list_more))).performClick()
         tap(str(R.string.card_delete))
         val confirm = hasText(ui.activity.getString(R.string.list_delete_confirm, original.name))
         node(confirm).assertIsDisplayed()
         assertNull(fixture.repo.shoppingList(original.id)?.deletedAt)
         tap(str(R.string.card_cancel))
-        node(hasText(str(R.string.list_more))).assertIsDisplayed()
-        tap(str(R.string.list_more))
+        node(hasContentDescription(str(R.string.list_more))).assertIsDisplayed()
+        node(hasContentDescription(str(R.string.list_more))).performClick()
         tap(str(R.string.card_delete))
         node(confirm).assertIsDisplayed()
         tap(str(R.string.card_delete))
@@ -168,8 +201,8 @@ class ListScreenTest {
         node(hasText("chléb") and isOff()).assertIsOff()
         tap("Rýže")
         field.assertTextContains("Rýže")
-        tap(str(R.string.quick_add))
-        ui.onNodeWithText(str(R.string.quick_add)).assertDoesNotExist()
+        node(hasContentDescription(str(R.string.quick_add))).performClick()
+        ui.onNodeWithContentDescription(str(R.string.quick_add)).assertDoesNotExist()
         ui.waitUntil(10_000) { model.state.value.items.any { it.text == "Rýže" && !it.checked } }
         val items = fixture.repo.itemsForList(fixture.repo.shoppingLists().single { it.name == "Spíž" }.id)
         assertEquals(listOf("2", null, "1.5", null), items.map { it.quantity })
@@ -187,7 +220,7 @@ class ListScreenTest {
         node(hasText("U Lípy") and hasClickAction()).performScrollTo()
         open("U Lípy", R.string.open_list)
         node(hasText(str(R.string.item_input))).assertExists()
-        tap(str(R.string.form_back))
+        node(hasContentDescription(str(R.string.form_back))).performClick()
         node(hasText("001")).assertExists()
         node(hasText(ui.activity.getString(R.string.list_new_for, "Obchod U Lípy")) and hasClickAction()).performScrollTo().performClick()
         field(R.string.list_name).assertTextContains("Obchod U Lípy")

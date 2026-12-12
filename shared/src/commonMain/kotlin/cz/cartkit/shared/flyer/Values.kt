@@ -65,6 +65,13 @@ internal fun Env.url(template: String, urls: UrlPolicy, origin: String? = null):
     return urls.safeUrl(render(template, urls) ?: reject("Chybí URL"))
 }
 
+/** Resolve only the first usable thumbnail. Rejected optional data costs no output bytes. */
+internal fun Env.coverUrl(step: JsonObject, urls: UrlPolicy): String? =
+    step["cover"]?.let(::alternatives)?.firstNotNullOfOrNull { expression ->
+        try { url(expression, urls, this["imageOrigin"].scalar()) }
+        catch (_: RecipeError) { null }
+    }
+
 private val relativePath = Regex("/[A-Za-z0-9._~/-]+")
 
 private fun validRelativePath(path: String) = relativePath.matches(path) &&

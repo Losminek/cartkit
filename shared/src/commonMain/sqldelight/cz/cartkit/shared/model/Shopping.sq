@@ -43,6 +43,11 @@ CREATE TABLE card (
     customerNumber TEXT
 );
 
+CREATE TABLE cardUsage (
+    cardKey TEXT NOT NULL PRIMARY KEY,
+    openings INTEGER NOT NULL
+);
+
 CREATE TABLE logoCache (
     chainId TEXT NOT NULL PRIMARY KEY,
     path TEXT,
@@ -62,7 +67,9 @@ CREATE TABLE shoppingList (
     storeId TEXT AS Uuid REFERENCES store(id),
     date TEXT,
     archived INTEGER AS Boolean NOT NULL,
-    branchId TEXT
+    branchId TEXT,
+    template INTEGER AS Boolean NOT NULL DEFAULT 0,
+    budgetMinor INTEGER
 );
 
 CREATE TABLE listItem (
@@ -150,6 +157,12 @@ DELETE FROM listItem WHERE id = :id AND rev = :rev;
 insertStore:
 INSERT INTO store VALUES ?;
 
+restoreDeletedStore:
+UPDATE store SET createdAt = :createdAt, updatedAt = :stamp, deletedAt = NULL, rev = rev + 1,
+    name = :name, chainId = :chainId, colorArgb = :colorArgb, position = :position,
+    favorite = :favorite, latitude = :latitude, longitude = :longitude
+WHERE id = :id AND rev = :rev AND deletedAt IS NOT NULL;
+
 readStore:
 SELECT * FROM store WHERE id = ?;
 
@@ -181,6 +194,32 @@ WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
 
 insertCard:
 INSERT INTO card VALUES ?;
+
+recordCardUse:
+UPDATE card SET lastUsedAt = :used, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
+
+allCardUsage:
+SELECT * FROM cardUsage;
+
+clearUsage:
+DELETE FROM cardUsage;
+
+pruneUsage:
+DELETE FROM cardUsage WHERE cardKey NOT IN (SELECT id FROM card WHERE deletedAt IS NULL);
+
+forgetCardUsage:
+DELETE FROM cardUsage WHERE cardKey = ?;
+
+usageForCard:
+SELECT openings FROM cardUsage WHERE cardKey = ?;
+
+restoreCardUsage:
+INSERT INTO cardUsage(cardKey, openings) VALUES (?, ?);
+
+countOpening:
+INSERT OR REPLACE INTO cardUsage(cardKey, openings)
+VALUES (:key, coalesce((SELECT openings FROM cardUsage WHERE cardKey = :key), 0) + 1);
 
 readCard:
 SELECT * FROM card WHERE id = ?;
@@ -233,6 +272,12 @@ SELECT * FROM shoppingList WHERE deletedAt IS NULL ORDER BY createdAt, id;
 allShoppingLists:
 SELECT * FROM shoppingList ORDER BY createdAt, id;
 
+templates:
+SELECT * FROM shoppingList WHERE deletedAt IS NULL AND template = 1 ORDER BY name, id;
+
+markNewTemplate:
+UPDATE shoppingList SET template = 1, archived = 1, branchId = :branchId WHERE id = :id;
+
 updateShoppingList:
 UPDATE shoppingList SET
     name = :name,
@@ -240,6 +285,7 @@ UPDATE shoppingList SET
     storeId = :storeId,
     date = :date,
     archived = :archived,
+    budgetMinor = :budgetMinor,
     branchId = :branchId,
     updatedAt = :updatedAt, rev = rev + 1
 WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
@@ -249,7 +295,8 @@ UPDATE shoppingList SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
 WHERE id = :id AND deletedAt IS NULL;
 
 scrubShoppingList:
-UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL, date = NULL, archived = 0, branchId = NULL
+UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL, date = NULL, archived = 0, branchId = NULL,
+    template = 0, budgetMinor = NULL
 WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
 
 insertListItem:
@@ -433,6 +480,7 @@ CREATE TABLE flyerCache (
     pagesAt INTEGER,
     renewPages INTEGER NOT NULL,
     itemsAttemptedAt INTEGER,
+    cover TEXT,
     PRIMARY KEY (chainId, branchId, sourceId)
 );
 
@@ -526,7 +574,7 @@ INSERT OR IGNORE INTO flyerCache VALUES ?;
 updateFlyer:
 UPDATE flyerCache SET name = :name, validFrom = :validFrom, validTo = :validTo,
 region = :region, detail = :detail, itemsAttemptedAt = CASE WHEN token IS :token THEN itemsAttemptedAt ELSE NULL END,
-token = :token, pageCount = :pageCount, listed = 1
+token = :token, pageCount = :pageCount, cover = :cover, listed = 1
 WHERE chainId = :chainId AND branchId = :branchId AND sourceId = :sourceId;
 
 markPagesAttempt:

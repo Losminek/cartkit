@@ -1,0 +1,18 @@
+<resources>
+    <string name="cards_frequent">Frequently used</string>
+    <string name="cards_count">Cards: %1$d</string>
+    <string name="cards_picker_favorites">Favorites</string>
+    <string name="cards_all_categories">All</string>
+    <string name="card_more_actions">More card actions</string>
+    <string name="card_full_code">Full-screen barcode</string>
+    <string name="card_share">Share card</string>
+    <string name="card_share_contents">The recipient will receive the card number and any saved customer number, photos and note.</string>
+    <string name="card_share_omitted">Some photos could not be read and will be left out of the archive.</string>
+    <string name="card_deleted_message">Card deleted</string>
+    <string name="card_photos_title">Card photos</string>
+    <string name="card_add_photo">Add photo</string>
+    <string name="card_last_used">Last used %1$s</string>
+    <string name="card_details_section">Card details</string>
+    <string name="card_appearance_section">Card appearance</string>
+    <string name="card_shop_section">Store</string>
+</resources>

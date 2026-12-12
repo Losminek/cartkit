@@ -23,13 +23,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
+import cz.cartkit.app.SettingAction
+import androidx.compose.ui.semantics.stateDescription
 import cz.cartkit.app.R
 import cz.cartkit.app.notify.Notifications
 import cz.cartkit.shared.model.Store
@@ -44,9 +45,10 @@ import kotlin.uuid.Uuid
 @Composable
 internal fun ReminderSettings() {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Text(stringResource(R.string.section_reminders), style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() })
-    OutlinedButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.reminder_manage)) }
+    val status = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
+    SettingAction(R.string.reminder_manage, R.drawable.ic_reminder, click = { expanded = !expanded },
+        modifier = Modifier.semantics { stateDescription = status },
+        trailing = if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more)
     if (!expanded) return
     val activity = LocalActivity.current as ComponentActivity
     val model = remember(activity) { ViewModelProvider(activity)[ReminderViewModel::class.java] }
@@ -178,9 +180,10 @@ private fun ReminderEditor(screen: ReminderScreen, storeId: String?, days: Long,
                 OutlinedButton(onClick = { choosingStore = true }) {
                     Text(store?.name ?: stringResource(R.string.choose_store))
                 }
-                DropdownMenu(expanded = choosingStore, onDismissRequest = { choosingStore = false }) {
+                DropdownMenu(expanded = choosingStore, onDismissRequest = { choosingStore = false },
+                    shape = MaterialTheme.shapes.small, containerColor = cz.cartkit.app.ui.theme.LocalCartColors.current.menu) {
                     screen.selectable.forEach {
-                        DropdownMenuItem(text = { Text(it.name) }, onClick = {
+                        DropdownMenuItem(text = { Text(it.name, style = MaterialTheme.typography.bodyMedium) }, onClick = {
                             selectStore(it.id.toString())
                             choosingStore = false
                         })
@@ -193,8 +196,8 @@ private fun ReminderEditor(screen: ReminderScreen, storeId: String?, days: Long,
                         contentDescription = DayOfWeek.of(day).getDisplayName(TextStyle.FULL, locale)
                     }, leadingIcon = if (ReminderRules.includes(days, day)) {
                         { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) }
-                    } else null,
-                    label = { Text(DayOfWeek.of(day).getDisplayName(TextStyle.SHORT, locale)) })
+                    } else null, shape = MaterialTheme.shapes.extraSmall,
+                    label = { Text(DayOfWeek.of(day).getDisplayName(TextStyle.SHORT, locale), style = MaterialTheme.typography.bodyMedium) })
             }
             OutlinedButton(onClick = { choosingTime = true }) {
                 Text(LocalTime.ofSecondOfDay(minute * 60).format(format))

@@ -23,7 +23,9 @@ internal data class WatchState(
     val bg: Boolean = false, val mobile: Boolean = false, val last: Long? = null,
     val diagnostic: String = "", val ready: Boolean = false, val firstWindow: Boolean = false,
     val pendingSince: Long? = null, val selected: Set<String> = emptySet(), val missingBranches: Set<String> = emptySet(),
-)
+) {
+    val hitsByTerm = hits.groupBy(WatchHit::termId)
+}
 
 internal data class WatchHitId(val term: kotlin.uuid.Uuid, val flyer: FlyerKey, val key: String, val firstSeenAt: Long)
 internal fun WatchHit.identity() = WatchHitId(termId, key(), hitKey, firstSeenAt)

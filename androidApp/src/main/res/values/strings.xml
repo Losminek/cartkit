@@ -151,6 +151,35 @@
     <string name="list_reused_without_photo">Seznam byl zkopírován. Některé fotky chybí nebo jsou poškozené.</string>
     <string name="list_date_pattern">EEEE d. M.</string>
     <string name="list_empty">Prázdný seznam</string>
+    <string name="templates">Šablony</string>
+    <string name="template_name">Název šablony</string>
+    <string name="template_save">Uložit jako šablonu</string>
+    <string name="template_save_new">Uložit jako novou</string>
+    <string name="template_replace">Nahradit šablonu %1$s</string>
+    <string name="template_create">Vytvořit</string>
+    <string name="template_create_from">Vytvořit ze šablony %1$s</string>
+    <string name="template_actions">Možnosti šablony</string>
+    <string name="template_delete_confirm">Smazat šablonu %1$s?</string>
+    <string name="template_limit">Lze uložit nejvýše 50 šablon.</string>
+    <string name="list_budget_menu">Rozpočet…</string>
+    <string name="list_budget">Rozpočet</string>
+    <string name="list_budget_amount">Rozpočet (Kč)</string>
+    <string name="list_budget_remove">Odebrat rozpočet</string>
+    <string name="list_budget_remaining">zbývá %1$s</string>
+    <string name="list_budget_over">překročeno o %1$s</string>
+    <string name="list_price_requires_date">Cenu z letáku lze zadat jen u položky s datem platnosti.</string>
+    <plurals name="template_added">
+        <item quantity="one">Přidána %1$d položka.</item>
+        <item quantity="few">Přidány %1$d položky.</item>
+        <item quantity="many">Přidáno %1$d položky.</item>
+        <item quantity="other">Přidáno %1$d položek.</item>
+    </plurals>
+    <plurals name="template_created">
+        <item quantity="one">Přidáno %1$d, %2$d položka už v seznamu byla.</item>
+        <item quantity="few">Přidáno %1$d, %2$d položky už v seznamu byly.</item>
+        <item quantity="many">Přidáno %1$d, %2$d položky už v seznamu bylo.</item>
+        <item quantity="other">Přidáno %1$d, %2$d položek už v seznamu bylo.</item>
+    </plurals>
     <plurals name="list_archive_count">
         <item quantity="one">Archiv · %1$d seznam</item>
         <item quantity="few">Archiv · %1$d seznamy</item>
@@ -193,6 +222,22 @@
     <string name="export_data_size">Příliš mnoho záznamů. Data zálohy překračují 5 MiB.</string>
     <string name="export_entity_count">Počet obchodů, karet, seznamů nebo položek překračuje limit zálohy.</string>
     <string name="export_missing_item_photo">Chybí soubor fotky u položky.</string>
+    <string name="list_total_estimate">Odhad %1$s</string>
+    <string name="list_total_approx">Odhad ≈ %1$s</string>
+    <string name="list_total_approx_spoken">Odhad přibližně %1$s</string>
+    <string name="list_total_cart">v košíku %1$s</string>
+    <plurals name="list_total_missing">
+        <item quantity="one">%1$d položka bez ceny</item>
+        <item quantity="few">%1$d položky bez ceny</item>
+        <item quantity="many">%1$d položek bez ceny</item>
+        <item quantity="other">%1$d položek bez ceny</item>
+    </plurals>
+    <plurals name="list_total_expired">
+        <item quantity="one">%1$d prošlá cena</item>
+        <item quantity="few">%1$d prošlé ceny</item>
+        <item quantity="many">%1$d prošlých cen</item>
+        <item quantity="other">%1$d prošlých cen</item>
+    </plurals>
     <plurals name="list_remaining">
         <item quantity="one">Zbývá %1$d z %2$d</item>
         <item quantity="few">Zbývají %1$d z %2$d</item>
@@ -292,7 +337,6 @@
     <string name="format_rss_14">GS1 DataBar</string>
     <string name="format_rss_expanded">GS1 DataBar Expanded</string>
     <string name="store_search">Hledat obchod</string>
-    <string name="store_yours">Vaše obchody</string>
     <string name="store_add_custom">Přidat jako vlastní obchod „%1$s“</string>
     <string name="fl_logo_count">Loga v sadě: %1$d</string>
     <string name="store_avatar">%1$s, %2$s</string>
@@ -307,4 +351,12 @@
     <string name="category_fuel">Čerpací stanice</string>
     <string name="category_kids">Hračky a děti</string>
     <string name="category_other">Ostatní</string>
+    <string name="list_aisle_failed">Nepodařilo se načíst nebo změnit pořadí podle obchodu.</string>
+    <string name="list_by_addition">Podle přidání</string>
+    <string name="list_aisle_forget">Zapomenout pořadí obchodu</string>
+    <string name="list_aisle_reset_all">Smazat naučená pořadí</string>
+    <string name="list_aisle_confirm_store">Zapomenout pořadí pro obchod %1$s?</string>
+    <string name="list_aisle_confirm_chain">Zapomenout pořadí pro obchod %1$s a pro všechny prodejny jeho řetězce?</string>
+    <string name="list_aisle_confirm_all">Smazat naučená pořadí a údaje o průběhu nákupů ve všech obchodech?</string>
+    <string name="list_aisle_order">Pořadí podle obchodu · nákupů: %d</string>
 </resources>

@@ -11,6 +11,7 @@
     {"op": "paginate", "url": "{api}/{house|query}/documents?page={offset|query}&pageSize=50", "rows": "doc.actionOffersDocuments", "total": "doc.totalCount", "as": "flyer"},
     {
       "op": "emit",
+      "cover": "{flyer.jpgAssetsProcessed.0.optimized.770}",
       "id": "{flyer.actionOfferId}",
       "name": "{flyer.actionOfferName}",
       "from": "{flyer.validFrom|day}",

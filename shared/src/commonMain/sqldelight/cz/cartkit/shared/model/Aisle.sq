@@ -1,0 +1,95 @@
+CREATE TABLE aisleCheck (
+    listId TEXT NOT NULL,
+    itemId TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    branchScope TEXT,
+    nameKey TEXT NOT NULL,
+    headKey TEXT,
+    categoryKey TEXT,
+    checkedAt INTEGER NOT NULL,
+    PRIMARY KEY (listId, itemId)
+);
+
+CREATE INDEX aisleCheckByTime ON aisleCheck(listId, checkedAt);
+
+CREATE TABLE aisleRank (
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    rank REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    seenAt INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+);
+
+CREATE TABLE aisleScope (
+    scope TEXT NOT NULL PRIMARY KEY,
+    sessions INTEGER NOT NULL,
+    lastAt INTEGER NOT NULL
+);
+
+recordCheck:
+INSERT OR REPLACE INTO aisleCheck (listId, itemId, scope, branchScope, nameKey, headKey, categoryKey, checkedAt)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+forgetCheck:
+DELETE FROM aisleCheck WHERE listId = ? AND itemId = ?;
+
+lastStoreCheck:
+SELECT checkedAt FROM aisleCheck WHERE scope = ? ORDER BY checkedAt DESC LIMIT 1;
+
+pendingStores:
+SELECT scope, max(checkedAt) AS lastAt FROM aisleCheck GROUP BY scope;
+
+storesForList:
+SELECT DISTINCT scope FROM aisleCheck WHERE listId = ?;
+
+-- Keep all observations together while another active list participates in the store trip.
+storesEndingWithList:
+SELECT closing.scope FROM (SELECT DISTINCT scope FROM aisleCheck WHERE listId = :listId) AS closing
+WHERE NOT EXISTS (
+    SELECT 1 FROM aisleCheck AS other
+    JOIN shoppingList AS list ON list.id = other.listId AND list.storeId = other.scope
+    WHERE other.scope = closing.scope AND other.listId != :listId
+      AND list.archived = 0 AND list.deletedAt IS NULL
+);
+
+storeChecks:
+SELECT * FROM aisleCheck WHERE scope = ? ORDER BY checkedAt, itemId;
+
+clearChecks:
+DELETE FROM aisleCheck;
+
+ranks:
+SELECT * FROM aisleRank WHERE scope = ?;
+
+saveRank:
+INSERT OR REPLACE INTO aisleRank(scope, key, rank, samples, seenAt) VALUES (?, ?, ?, ?, ?);
+
+trimRanks:
+DELETE FROM aisleRank WHERE scope = :scope AND key IN (
+    SELECT key FROM aisleRank WHERE scope = :scope ORDER BY seenAt DESC, key LIMIT -1 OFFSET 2000
+);
+
+learnedScope:
+SELECT * FROM aisleScope WHERE scope = ?;
+
+saveScope:
+INSERT OR REPLACE INTO aisleScope(scope, sessions, lastAt) VALUES (?, ?, ?);
+
+scopeNames:
+SELECT scope FROM aisleScope;
+
+forgetRanks:
+DELETE FROM aisleRank WHERE scope = ?;
+
+forgetScope:
+DELETE FROM aisleScope WHERE scope = ?;
+
+forgetStoreChecks:
+DELETE FROM aisleCheck WHERE scope = ?;
+
+clearRanks:
+DELETE FROM aisleRank;
+
+clearScopes:
+DELETE FROM aisleScope;

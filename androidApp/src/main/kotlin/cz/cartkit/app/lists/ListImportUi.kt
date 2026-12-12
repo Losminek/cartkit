@@ -40,8 +40,8 @@ internal fun ImportMenu(model: ListImportViewModel) {
     var menu by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { menu = true }) { Text(stringResource(R.string.list_import)) }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.list_paste)) }, onClick = {
+        DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.small, containerColor = cz.cartkit.app.ui.theme.LocalCartColors.current.menu) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.list_paste), style = MaterialTheme.typography.bodyMedium) }, onClick = {
                 menu = false
                 val input = try {
                     val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
@@ -49,7 +49,7 @@ internal fun ImportMenu(model: ListImportViewModel) {
                 } catch (_: RuntimeException) { IncomingList.None }
                 model.receive(if (input == IncomingList.None) IncomingList.Text("") else input, ReturnTo.APP)
             })
-            DropdownMenuItem(text = { Text(stringResource(R.string.list_scan_qr)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.list_scan_qr), style = MaterialTheme.typography.bodyMedium) }, onClick = {
                 menu = false
                 model.camera()
             })

@@ -1,7 +1,10 @@
 package cz.cartkit.app.cards
 
 import android.app.Application
+import cz.cartkit.app.appearanceStore
+import cz.cartkit.app.readAppearance
 import cz.cartkit.app.recipes.Recipes
+import cz.cartkit.app.lists.OpenAisleOrders
 import cz.cartkit.app.lists.widget.WidgetUpdates
 import cz.cartkit.app.lists.widget.widgetUpdates
 import cz.cartkit.shared.ShoppingRepository
@@ -11,14 +14,20 @@ import cz.cartkit.shared.list.itemCleanupDue
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import kotlinx.coroutines.flow.map
 
 /** The UI can have overlapping activity instances. Publication and garbage collection share a lock. */
 internal object CardStorage {
     val version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    // A second activity can collect photos while the first is showing Undo.
+    private val undoPhotos = java.util.Collections.synchronizedMap(java.util.WeakHashMap<CardsViewModel, List<String>>())
+    fun retainUndoPhotos(owner: CardsViewModel, paths: List<String>) { undoPhotos[owner] = paths }
+    fun releaseUndoPhotos(owner: CardsViewModel) { undoPhotos.remove(owner) }
+    fun retainedPhotoPaths() = synchronized(undoPhotos) { undoPhotos.values.flatten() }
     private var updates: WidgetUpdates? = null
 
     @Synchronized fun requestWidgetUpdate(app: Application) {
-        if (testRoot != null) return
+        if (testRoot != null && updates == null) return
         val queue = updates ?: widgetUpdates(app).also { updates = it }
         queue.request()
     }
@@ -50,15 +59,18 @@ internal object CardStorage {
     @Synchronized fun logos(app: Application): CardLogos {
         logoService?.let { return it }
         val recipes = recipes(app)
-        return CardLogos(recipes.bundles()) { recipes.scheduler()?.check() }.also { logoService = it }
+        val enabled = app.appearanceStore.data.map { readAppearance(it).logos }
+        return CardLogos(recipes.bundles(), logosEnabled = enabled) { recipes.scheduler()?.check() }.also { logoService = it }
     }
     private var instance: ShoppingRepository? = null
     private var recovered = false
     private val scratchLock = Any()
     private var scratch: File? = null
 
+    private fun draftRoot(app: Application) = (testRoot ?: app.cacheDir).resolve("card-drafts")
+
     fun photoScratch(app: Application): File = synchronized(scratchLock) {
-        scratch ?: (testRoot ?: app.cacheDir).resolve("card-drafts").also {
+        scratch ?: draftRoot(app).also {
             // Only this process writes here. Prior process drafts have no surviving UI owner.
             check(it.deleteRecursively())
             check(it.mkdirs())
@@ -69,6 +81,15 @@ internal object CardStorage {
         if (updates == null && testRoot == null) updates = widgetUpdates(app)
         val database = instance ?: openShoppingRepository(app).also { instance = it }
         if (!recovered) {
+            database.onAisleTripFinished = { requestWidgetUpdate(app) }
+            onRestore("aisle-orders") { OpenAisleOrders.reset(app, null) }
+            if (testRoot == null) cleanSharedCards(app)
+            synchronized(scratchLock) {
+                // Once initialized, scratch contains only drafts owned by this process.
+                if (scratch == null) {
+                    draftRoot(app).listFiles { _, name -> name.startsWith("share-") }?.forEach(::deleteShareDraft)
+                }
+            }
             cz.cartkit.shared.backup.RestoreFiles(mediaRoot(app), database).recover()
             val legacy = mediaRoot(app).toPath().resolve("logos")
             try {

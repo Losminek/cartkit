@@ -27,7 +27,7 @@ import kotlin.math.floor
 import kotlin.time.TimeSource
 
 internal class BenchEngine(val configs: List<OcrConfig>, val open: (Context, OcrConfig) -> OcrPort)
-internal val benchEngines = mapOf("tesseract" to BenchEngine(OcrConfig.entries, ::TesseractOcr))
+internal val benchEngines = mapOf("tesseract" to BenchEngine(OcrConfig.entries - OcrConfig.PRICE_LINE, ::TesseractOcr))
 
 @RunWith(AndroidJUnit4::class)
 class OcrBenchmarkTest {
@@ -36,30 +36,45 @@ class OcrBenchmarkTest {
     private fun measure(arguments: Bundle) {
         assumeTrue(arguments.getString("ocrBench") == "1")
         try {
-            runBenchmark()
+            runBenchmark(arguments)
         } catch (_: Exception) {
             // JSON/codec exception messages can contain the untrusted input.
             throw AssertionError("OCR benchmark could not read the sample or complete measurement")
         }
     }
 
-    private fun runBenchmark() {
-        val args = InstrumentationRegistry.getArguments()
+    private fun runBenchmark(args: Bundle) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val root = File(context.filesDir, "ocr-bench").canonicalFile
-        require(root.parentFile == context.filesDir.canonicalFile)
+        val root = File(context.filesDir.canonicalFile, "ocr-bench")
+        require(root == root.canonicalFile)
         val name = args.getString("ocrEngine") ?: "tesseract"
         val engine = benchEngines.getValue(name)
         val samples = JSONArray(input(root, "manifest.json").readText())
         require(samples.length() in 1..200)
+        if (args.getString("ocrDump") == "1") {
+            require(name == "tesseract")
+            val variantId = args.getString("ocrVariant") ?: OcrConfig.production.id
+            val config = listOf(OcrConfig.PRE_SPARSE, OcrConfig.PRICE_LINE).single { it.id == variantId }
+            TesseractOcr(context, config).use { port ->
+                writeOcrDump(root, config, samples.length()) { i ->
+                    val sample = samples.getJSONObject(i)
+                    val trace = BenchPasses()
+                    val image = crop(root, sample)
+                    val start = TimeSource.Monotonic.markNow()
+                    val outcome = runBlocking { port.recognize(image, trace) }
+                    val millis = start.elapsedNow().inWholeMilliseconds
+                    trace.row(sampleId(sample), outcome).put("millis", millis)
+                }
+            }
+            return
+        }
         val rows = JSONArray()
         for (config in engine.configs) {
             val port = engine.open(context, config)
             try {
                 for (i in 0 until samples.length()) {
                     val sample = samples.getJSONObject(i)
-                    val id = sample.getString("id")
-                    require(id.matches(Regex("(penny|rossmann|billa)-[0-9]{3}")))
+                    val id = sampleId(sample)
                     val image = crop(root, sample)
                     val start = TimeSource.Monotonic.markNow()
                     val outcome = runBlocking { port.recognize(image) }
@@ -90,6 +105,15 @@ class OcrBenchmarkTest {
     @Test(expected = AssumptionViolatedException::class)
     fun noArgumentSkipsMeasurement() {
         measure(Bundle())
+    }
+
+    @Test(expected = AssumptionViolatedException::class)
+    fun dumpAloneSkipsMeasurement() {
+        measure(Bundle().apply { putString("ocrDump", "1") })
+    }
+
+    private fun sampleId(sample: JSONObject) = sample.getString("id").also {
+        require(it.matches(Regex("(penny|rossmann|billa)-[0-9]{3}")))
     }
 
     private fun tokens(text: String) = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)

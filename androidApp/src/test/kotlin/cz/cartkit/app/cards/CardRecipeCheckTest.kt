@@ -2,8 +2,17 @@ package cz.cartkit.app.cards
 
 import cz.cartkit.app.testCard
 import cz.cartkit.shared.card.StoreCard
+import cz.cartkit.shared.flyer.BundleError
+import cz.cartkit.shared.flyer.BundleResult
+import cz.cartkit.shared.flyer.CheckResult
+import cz.cartkit.shared.flyer.CheckStatus
 import cz.cartkit.shared.flyer.EndpointCheck
 import cz.cartkit.shared.flyer.EndpointRole
+import cz.cartkit.shared.flyer.RecipeCheckAttempt
+import cz.cartkit.shared.flyer.RecipeCheckScheduler
+import cz.cartkit.shared.flyer.RecipeCheckState
+import cz.cartkit.shared.flyer.RecipeCheckStore
+import cz.cartkit.shared.flyer.RecipeEndpoint
 import cz.cartkit.shared.model.Store
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -16,6 +25,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.testng.annotations.Test
@@ -88,6 +98,56 @@ class CardRecipeCheckTest {
             assertTrue(finished)
             logos.checkWhileCardsOpen(flowOf(rows.value))
             assertEquals(2, calls)
+        } finally { logos.close() }
+    }
+
+    @Test fun disablingLogosDuringAttemptPreservesItsResultAndRetryWindow() = runBlocking {
+        val enabled = MutableStateFlow(true)
+        var release = CompletableDeferred<Unit>()
+        var now = 1_000L
+        var attempts = 0
+        val store = object : RecipeCheckStore {
+            private var saved = RecipeCheckState()
+            override fun read() = saved
+            override fun write(state: RecipeCheckState) { saved = state }
+        }
+        val primary = RecipeEndpoint("https://primary.test", EndpointRole.PRIMARY)
+        val scheduler = RecipeCheckScheduler(BundleResult.Ok(listOf(ByteArray(32))), listOf(primary), store, { now }, Mutex()) {
+            attempts++
+            object : RecipeCheckAttempt {
+                override val contacted = attempts > 1
+                override suspend fun run(): CheckResult {
+                    release.await()
+                    return if (contacted) CheckResult(CheckStatus.SUCCESS)
+                    else CheckResult(CheckStatus.FAILED, BundleError.NETWORK)
+                }
+            }
+        }
+        val logos = CardLogos(null, Dispatchers.Unconfined, enabled) { scheduler.check() }
+        val rows = flowOf(listOf(row(1, "decathlon")))
+        try {
+            logos.checkWhileCardsOpen(rows)
+            assertEquals(1, attempts)
+            enabled.value = false
+            now += 1_000
+            release.complete(Unit)
+            val offline = EndpointCheck(lastAttempt = now, contacted = false, status = CheckStatus.FAILED, error = BundleError.NETWORK)
+            assertEquals(offline, scheduler.state().primary)
+            assertEquals(now + 300_000, scheduler.state().primary.next(now, EndpointRole.PRIMARY))
+
+            now += 300_000
+            logos.checkWhileCardsOpen(rows)
+            assertEquals(1, attempts)
+            enabled.value = true
+            assertEquals(1, attempts)
+            release = CompletableDeferred()
+            logos.checkWhileCardsOpen(rows)
+            assertEquals(2, attempts)
+            enabled.value = false
+            now += 1_000
+            release.complete(Unit)
+            val success = EndpointCheck(lastContact = now, lastAttempt = now, contacted = true, status = CheckStatus.SUCCESS)
+            assertEquals(success, scheduler.state().primary)
         } finally { logos.close() }
     }
 }

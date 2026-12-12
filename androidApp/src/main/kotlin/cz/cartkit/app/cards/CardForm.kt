@@ -15,6 +15,8 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import cz.cartkit.app.ui.components.SectionHeader
+import cz.cartkit.app.ui.theme.LocalCartColors
 import cz.cartkit.shared.CardField
 import cz.cartkit.app.media.ZoomablePhoto
 import cz.cartkit.app.R
@@ -28,6 +30,8 @@ private fun CardInput(value: String, label: Int, change: (String) -> Unit, error
     val location = remember { BringIntoViewRequester() }
     val support = error ?: hint
     OutlinedTextField(value, change, Modifier.fillMaxWidth().focusRequester(focus).bringIntoViewRequester(location),
+        shape = MaterialTheme.shapes.small, colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = LocalCartColors.current.field, unfocusedContainerColor = LocalCartColors.current.field),
         label = { Text(stringResource(label)) }, singleLine = singleLine, isError = error != null,
         placeholder = placeholder?.let { { Text(it) } }, supportingText = support?.let { { Text(stringResource(it)) } })
     LaunchedEffect(error, attempt) {
@@ -55,7 +59,7 @@ internal fun StoreFields(draft: Draft, model: CardsViewModel, nameError: Int? = 
     Text(stringResource(R.string.store_color), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (color in (listOfNotNull(chainColor) + swatches.keys + listOfNotNull(draft.originalStore?.colorArgb)).distinct()) {
-            FilterChip(selected = color == draft.color, onClick = { model.field { it.copy(color = color) } },
+            FilterChip(shape = MaterialTheme.shapes.extraSmall, selected = color == draft.color, onClick = { model.field { it.copy(color = color) } },
                 leadingIcon = {
                     val argb = opaqueStoreColor(color)
                     Box(Modifier.size(18.dp).background(Color(argb), CircleShape)) {
@@ -63,7 +67,7 @@ internal fun StoreFields(draft: Draft, model: CardsViewModel, nameError: Int? = 
                             tint = if (darkInk(argb)) Color.Black else Color.White)
                     }
                 },
-                label = { Text(stringResource(swatches[color] ?: R.string.swatch_store)) }, modifier = Modifier.heightIn(min = 48.dp))
+                label = { Text(stringResource(swatches[color] ?: R.string.swatch_store), style = MaterialTheme.typography.labelMedium) }, modifier = Modifier.heightIn(min = 48.dp))
         }
     }
 }
@@ -115,7 +119,9 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
     LaunchedEffect(issue?.field) { if (issue?.field == CardField.VALUE) revealValue = true }
     val attempt = state.validationAttempt
     CardColumn {
+        SectionHeader(stringResource(R.string.card_shop_section))
         StoreFields(d, model, error(CardField.NAME), attempt)
+        SectionHeader(stringResource(R.string.card_details_section))
         CardInput(d.number, R.string.card_number, { value -> model.field { it.copy(number = value) } },
             error(CardField.NUMBER), attempt)
         Choice(stringResource(R.string.card_format), d.format, BarcodeFormat.entries,
@@ -137,6 +143,7 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
             error(CardField.NOTE), attempt, singleLine = false)
         CardInput(d.date, R.string.card_date, { value -> model.field { it.copy(date = value) } },
             error(CardField.DATE), attempt)
+        SectionHeader(stringResource(R.string.card_appearance_section))
         val tileStyles = TileStyle.entries.filter { it != TileStyle.AUTO || d.chain != null }
         Choice(stringResource(R.string.tile_style), d.tile.takeIf(tileStyles::contains) ?: TileStyle.COLOR, tileStyles, { style -> stringResource(when (style) {
             TileStyle.AUTO -> R.string.tile_logo

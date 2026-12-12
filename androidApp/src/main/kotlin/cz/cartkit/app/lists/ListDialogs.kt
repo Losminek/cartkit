@@ -3,6 +3,8 @@ package cz.cartkit.app.lists
 import android.app.DatePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +25,9 @@ import cz.cartkit.app.cards.Choice
 import cz.cartkit.app.media.PhotoViewer
 import cz.cartkit.app.flyers.FlyerPhotoLink
 import cz.cartkit.shared.FieldLimits
+import cz.cartkit.app.flyers.editPrice
+import cz.cartkit.app.flyers.manualPrice
+import cz.cartkit.shared.ItemSource
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.card.searchKey
 import cz.cartkit.shared.list.canonicalQuantity
@@ -42,14 +47,20 @@ internal fun ListDialogs(state: ListsState, model: ListsViewModel, pick: (ListDi
     key(dialog) {
         when (dialog) {
             is ListDialog.New, is ListDialog.Reuse -> ListForm(state, model, dialog, close)
+            is ListDialog.SaveTemplate -> SaveTemplateDialog(dialog.original, state, model, close)
+            is ListDialog.TemplateActions -> ActionDialog(dialog.original.name, state, close) {
+                Action(R.string.list_rename) { model.dialog(ListDialog.Rename(dialog.original)) }
+                Action(R.string.card_delete) { model.dialog(ListDialog.Delete(dialog.original)) }
+            }
+            is ListDialog.Budget -> BudgetDialog(dialog.original, state, model, close)
             is ListDialog.Rename -> {
                 var name by rememberSaveable { mutableStateOf(dialog.original.name) }
                 FormDialog(R.string.list_rename, state, close, { model.rename(dialog.original, name) }, validName(name)) {
-                    NameField(name) { name = it }
+                    NameField(name, if (dialog.original.template) R.string.template_name else R.string.list_name) { name = it }
                 }
             }
             is ListDialog.Delete -> AlertDialog(onDismissRequest = close,
-                title = { Text(stringResource(R.string.list_delete_confirm, dialog.original.name)) },
+                title = { Text(stringResource(if (dialog.original.template) R.string.template_delete_confirm else R.string.list_delete_confirm, dialog.original.name)) },
                 text = { state.message?.let { ListError(it) } },
                 confirmButton = { TextButton(enabled = !state.busy, onClick = { model.delete(dialog.original) }) { Text(stringResource(R.string.card_delete)) } },
                 dismissButton = { Cancel(close) })
@@ -129,8 +140,8 @@ private fun FormDialog(title: Int, state: ListsState, close: () -> Unit, save: (
 private fun validName(name: String) = name.isNotBlank() && name.length <= FieldLimits.NAME
 
 @Composable
-private fun NameField(value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, change, singleLine = true, label = { Text(stringResource(R.string.list_name)) })
+private fun NameField(value: String, label: Int = R.string.list_name, change: (String) -> Unit) {
+    OutlinedTextField(value, change, singleLine = true, label = { Text(stringResource(label)) })
 }
 
 @Composable
@@ -204,6 +215,57 @@ private fun DayPicker(value: String, change: (String) -> Unit) {
 }
 
 @Composable
+private fun SaveTemplateDialog(original: ShoppingList, state: ListsState, model: ListsViewModel, close: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(original.name) }
+    val matching = remember(state.templates, original) {
+        state.templates.map { it.list }.filter { it.kind == original.kind && it.storeId == original.storeId }
+    }
+    val canSave = validName(name) && !state.busy
+    val atLimit = state.templates.size >= FieldLimits.TEMPLATES
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.template_save)) },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { NameField(name, R.string.template_name) { name = it } }
+                if (atLimit) item { Text(stringResource(R.string.template_limit)) }
+                state.message?.let { error -> item { ListError(error) } }
+                items(matching, key = { it.id.toString() }) { template ->
+                    TextButton(enabled = canSave, onClick = { model.saveTemplate(original, name, template) }) {
+                        Text(stringResource(R.string.template_replace, template.name))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = canSave && !atLimit, onClick = { model.saveTemplate(original, name, null) }) {
+                Text(stringResource(if (matching.isEmpty()) R.string.card_save else R.string.template_save_new))
+            }
+        },
+        dismissButton = { Cancel(close) })
+}
+
+@Composable
+private fun BudgetDialog(original: ShoppingList, state: ListsState, model: ListsViewModel, close: () -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
+    var amount by rememberSaveable { mutableStateOf(original.budgetMinor?.let { editPrice(it, locale) }.orEmpty()) }
+    val parsed = manualPrice(amount)
+    val valid = parsed != null && parsed in 1..FieldLimits.MAX_BUDGET_MINOR
+    FormDialog(R.string.list_budget, state, close, { model.budget(original, parsed) }, valid) {
+        MoneyField(amount, { amount = it }, R.string.list_budget_amount, amount.isNotEmpty() && !valid)
+        if (original.budgetMinor != null) {
+            TextButton(enabled = !state.busy, onClick = { model.budget(original, null) }) {
+                Text(stringResource(R.string.list_budget_remove))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoneyField(value: String, change: (String) -> Unit, label: Int, invalid: Boolean) {
+    OutlinedTextField(value, change, singleLine = true, label = { Text(stringResource(label)) },
+        isError = invalid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+}
+
+@Composable
 private fun ItemEditor(row: ListItem, state: ListsState, model: ListsViewModel) {
     var text by rememberSaveable { mutableStateOf(row.text) }
     val locale = LocalConfiguration.current.locales[0]
@@ -211,22 +273,29 @@ private fun ItemEditor(row: ListItem, state: ListsState, model: ListsViewModel) 
     var unit by rememberSaveable { mutableStateOf(row.unit) }
     var note by rememberSaveable { mutableStateOf(row.note.orEmpty()) }
     var category by rememberSaveable { mutableStateOf(row.category.orEmpty()) }
+    var price by rememberSaveable { mutableStateOf(row.offerPriceMinor?.let { editPrice(it, locale) }.orEmpty()) }
+    val minor = manualPrice(price)
+    val priceAllowed = row.source == ItemSource.MANUAL || row.offerValidTo != null
+    val priceValid = price.isEmpty() || (minor != null && priceAllowed)
     val canonical = canonicalQuantity(quantity.trim())
     FormDialog(R.string.card_edit, state, { model.dialog(null) }, {
-        model.edit(row, text, canonical, unit.takeIf { canonical != null }, category.trim().ifEmpty { null }, note.trim().ifEmpty { null })
-    }, text.isNotBlank() && FieldLimits.itemText(text.trim()) && (quantity.isBlank() || canonical != null)) {
+        model.edit(row, text, canonical, unit.takeIf { canonical != null }, category.trim().ifEmpty { null }, note.trim().ifEmpty { null }, minor)
+    }, text.isNotBlank() && FieldLimits.itemText(text.trim()) && (quantity.isBlank() || canonical != null) && priceValid) {
         OutlinedTextField(text, { text = it }, label = { Text(stringResource(R.string.item_name)) })
         OutlinedTextField(quantity, { quantity = it }, singleLine = true, label = { Text(stringResource(R.string.item_quantity)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         if (canonical != null) Choice(stringResource(R.string.item_unit), unit, listOf(null) + quantityUnits,
             { LocalResources.current.displayUnit(it) ?: stringResource(R.string.item_no_unit) }) { unit = it }
+        MoneyField(price, { price = it }, R.string.fs_price, !priceValid)
+        if (!priceAllowed) Text(stringResource(R.string.list_price_requires_date))
         OutlinedTextField(category, { category = it }, singleLine = true, label = { Text(stringResource(R.string.item_category)) })
         val categories = remember(state.history, category) {
             state.history.mapNotNull { it.category }.distinctBy(::searchKey)
                 .filter { it != category && searchKey(it).startsWith(searchKey(category)) }.take(8)
         }
         if (categories.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            categories.forEach { SuggestionChip(onClick = { category = it }, label = { Text(it) }) }
+            categories.forEach { SuggestionChip(onClick = { category = it }, shape = MaterialTheme.shapes.extraSmall,
+                label = { Text(it, style = MaterialTheme.typography.bodyMedium) }) }
         }
         OutlinedTextField(note, { note = it }, label = { Text(stringResource(R.string.card_note)) })
     }

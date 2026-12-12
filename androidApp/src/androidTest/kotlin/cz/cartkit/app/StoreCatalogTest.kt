@@ -42,7 +42,7 @@ class StoreCatalogTest {
         ui.runOnIdle { ViewModelProvider(ui.activity)[CardsViewModel::class.java].begin() }
         val search = ui.onNode(hasSetTextAction() and hasText(text(R.string.store_search)))
         search.performTextReplacement("decathlon")
-        ui.onNodeWithText(text(R.string.store_yours)).assertIsDisplayed()
+        ui.onNodeWithText(text(R.string.cards_picker_favorites)).assertIsDisplayed()
         val avatar = ui.activity.getString(R.string.store_avatar, "Decathlon", text(R.string.category_sport))
         ui.onNodeWithContentDescription(avatar).assertIsDisplayed()
         search.performTextReplacement("h&m")
@@ -94,7 +94,9 @@ class StoreCatalogTest {
         try {
             ui.runOnIdle {
                 ui.activity.setContent {
-                    StoreTile(row, PhotoFiles(storage.root), logos, readAppearance(enabled.value).logos) {}
+                    cz.cartkit.app.ui.theme.NakupyTheme(Appearance(), false) {
+                        StoreTile(row, PhotoFiles(storage.root), logos, readAppearance(enabled.value).logos) {}
+                    }
                 }
             }
             ui.onNodeWithText("D", useUnmergedTree = true).assertExists()

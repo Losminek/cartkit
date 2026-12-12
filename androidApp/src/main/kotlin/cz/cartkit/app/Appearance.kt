@@ -12,10 +12,15 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import cz.cartkit.app.cards.CardStorage
+import cz.cartkit.app.lists.OpenAisleOrders
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -76,6 +81,23 @@ class AppearanceViewModel(app: Application) : AndroidViewModel(app) {
         emit(Appearance(ioError = true, logos = false))
     }.combine(writeError) { saved, failed -> saved.copy(ioError = saved.ioError || failed) }
         .pendingFirstAppearance(viewModelScope)
+
+    private val resetFailed = MutableStateFlow(false)
+    internal val aisleResetFailed = resetFailed.asStateFlow()
+
+    fun resetAllAisleOrders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                synchronized(CardStorage) {
+                    CardStorage.repository(getApplication()).resetAllAisleOrders()
+                    OpenAisleOrders.reset(getApplication(), null)
+                    CardStorage.changed()
+                }
+                resetFailed.value = false
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { resetFailed.value = true }
+        }
+    }
 
     fun setCardBrightness(value: Boolean) = save { it[cardBrightness] = value }
     fun setLogos(value: Boolean) = save { it[logoPreference] = value }

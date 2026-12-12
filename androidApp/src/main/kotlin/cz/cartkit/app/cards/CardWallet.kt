@@ -1,0 +1,277 @@
+package cz.cartkit.app.cards
+
+import android.graphics.BitmapFactory
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import cz.cartkit.app.R
+import cz.cartkit.app.ui.components.EmptyState
+import cz.cartkit.app.ui.components.SectionHeader
+import cz.cartkit.app.ui.components.StoreAvatar
+import cz.cartkit.app.ui.components.StoreTile as PlasticTile
+import cz.cartkit.app.ui.theme.*
+import cz.cartkit.shared.card.*
+import cz.cartkit.shared.chain.TileImage
+import cz.cartkit.shared.chain.tileImage
+import cz.cartkit.shared.model.Store
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.uuid.Uuid
+
+@Composable
+internal fun cardArtwork(row: StoreCard, files: PhotoFiles?, logos: CardLogos?, enabled: Boolean, edge: Dp): ImageBitmap? {
+    val card = row.card
+    val logo = bundleLogo(logos, row.store.chainId, enabled && card.tileStyle == TileStyle.AUTO.name, edge)
+    val source = tileImage(card.tileStyle, row.store.chainId != null, enabled, logo != null,
+        card.frontPhotoPath != null, card.customImagePath != null)
+    val path = when (source) {
+        TileImage.FRONT -> card.frontPhotoPath
+        TileImage.CUSTOM -> card.customImagePath
+        TileImage.LOGO -> return logo
+        TileImage.INITIAL -> return null
+    }
+    return key(files, card.id, path) {
+        produceState<ImageBitmap?>(null) {
+            if (path != null && files != null) value = withContext(Dispatchers.IO) {
+                val thumb = runCatching { files.thumbnail(files.resolve(PhotoGroup.CARD, card.id, path)) }.getOrNull()
+                thumb?.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+            }
+        }.value
+    }
+}
+
+@Composable
+internal fun StoreTile(row: StoreCard, files: PhotoFiles?, logos: CardLogos?, enabled: Boolean,
+                       face: Modifier = Modifier, open: () -> Unit) {
+    PlasticTile(row.store.name, Color(opaqueStoreColor(row.store.colorArgb)), cardArtwork(row, files, logos, enabled, 184.dp),
+        row.card.favorite, open, Modifier.fillMaxWidth().testTag("card-tile-${row.card.id}"), face)
+}
+
+@Composable
+internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMedia?, boost: Boolean, logos: Boolean,
+                        restore: () -> Unit, sections: @Composable (Store) -> Unit) {
+    var order by rememberSaveable { mutableStateOf(CardOrder.RECENT) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var origin by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromAvatar by rememberSaveable { mutableStateOf(false) }
+    val grid = rememberLazyGridState()
+    val avatarScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val cards = remember(state.rows, order, query) { cardDirectory(state.rows, query, order) }
+    val frequent = remember(state.rows, state.openings) {
+        state.rows.filter { it.card.lastUsedAt != null || it.card.id.toString() in state.openings }.groupBy { it.store.id }.values
+            .sortedWith(compareByDescending<List<StoreCard>> { group -> group.sumOf { state.openings[it.card.id.toString()] ?: 1L } }
+                .thenByDescending { group -> group.maxOf { it.card.lastUsedAt ?: 0L } })
+            .take(8).map { group -> group.maxBy { it.card.lastUsedAt ?: 0L } }
+    }
+    // Keep the source in place while markCardUsed changes both recent order and the avatar row.
+    var departure by remember { mutableStateOf<Pair<List<StoreCard>, List<StoreCard>>?>(null) }
+    fun open(row: StoreCard, avatar: Boolean) {
+        departure = cards to frequent
+        origin = row.card.id.toString()
+        fromAvatar = avatar
+        model.open(row.card.id)
+    }
+    val id = state.selected.takeIf { state.page == Page.DETAIL }
+    val resolver = LocalContext.current.contentResolver
+    val motion = origin != null && (id == null || origin == id.toString()) && Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    BackHandler(enabled = searching && id == null) { searching = false; query = "" }
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        AnimatedContent(id, transitionSpec = {
+            if (motion) fadeIn(tween(160)) togetherWith fadeOut(tween(140))
+            else EnterTransition.None togetherWith ExitTransition.None
+        }, label = "card-wallet") { visibleId ->
+            val leavingGrid = visibleId == null && (id != null || state.busy)
+            val tiles = if (leavingGrid) departure?.first ?: cards else cards
+            val avatars = if (leavingGrid) departure?.second ?: frequent else frequent
+            if (visibleId == null && id == null) LaunchedEffect(Unit) {
+                if (departure != null && origin != null) {
+                    if (fromAvatar) {
+                        grid.scrollToItem(0)
+                        val index = avatars.indexOfFirst { it.card.id.toString() == origin }
+                        if (index >= 0 && avatarScroll.layoutInfo.visibleItemsInfo.none { it.index == index }) avatarScroll.scrollToItem(index)
+                    } else {
+                        val index = tiles.indexOfFirst { it.card.id.toString() == origin }
+                        val target = index + if (!searching && avatars.isNotEmpty()) 2 else 1
+                        if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == target && it.key == origin }) {
+                            grid.scrollToItem(target)
+                        }
+                    }
+                    departure = null
+                }
+            }
+            val flight = this
+            val progress by transition.animateFloat(transitionSpec = { tween(if (motion) 480 else 0) }, label = "card-tilt") {
+                if (it == EnterExitState.Visible) 1f else 0f
+            }
+            @Composable fun face(cardId: Uuid, avatar: Boolean): Modifier {
+                if (!motion || origin != cardId.toString() || (visibleId == null && fromAvatar != avatar)) return Modifier
+                return Modifier.sharedElement(rememberSharedContentState(cardId.toString()), flight,
+                    boundsTransform = { _, _ -> tween(480, easing = CubicBezierEasing(.3f, .7f, .2f, 1f)) })
+                    .graphicsLayer {
+                        val peak = minOf(progress / .55f, (1f - progress) / .45f).coerceIn(0f, 1f)
+                        rotationZ = -2.2f * peak
+                        scaleX = 1f + .03f * peak
+                        scaleY = scaleX
+                        if (fromAvatar && visibleId != null && progress < 1f) {
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape((50 - 46 * progress).toInt())
+                            clip = true
+                        }
+                    }
+            }
+            if (visibleId != null) {
+                state.rows.find { it.card.id == visibleId }?.let { row ->
+                    val entering = motion && origin == visibleId.toString()
+                    val receipt = if (entering) Modifier.animateEnterExit(enter = slideInVertically(tween(340, 480)) { -it },
+                        exit = ExitTransition.None) else Modifier
+                    val rise = with(LocalDensity.current) { 12.dp.roundToPx() }
+                    val content = if (entering) Modifier.animateEnterExit(enter = fadeIn(tween(260, 520)) +
+                        slideInVertically(tween(260, 520)) { rise },
+                        exit = ExitTransition.None) else Modifier
+                    CardDetail(row, model, media, boost && id == visibleId, logos, face(visibleId, fromAvatar), receipt, content, sections)
+                }
+            } else Column(Modifier.fillMaxSize()) {
+                WalletHeading(searching, query, state.rows.isNotEmpty(), { query = it },
+                    { searching = true }, { searching = false; query = "" })
+                if (state.rows.isEmpty()) EmptyState(model::begin, restore, Modifier.verticalScroll(rememberScrollState()))
+                else LazyVerticalGrid(GridCells.Fixed(2), state = grid, modifier = Modifier.fillMaxSize().testTag("cards-grid"),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                    horizontalArrangement = Arrangement.spacedBy(CartSpacing.columnGap),
+                    verticalArrangement = Arrangement.spacedBy(CartSpacing.cardRow)) {
+                    if (!searching && avatars.isNotEmpty()) item(key = "frequent", span = { GridItemSpan(maxLineSpan) }) {
+                        FrequentStores(avatars, avatarScroll, media, logos, { face(it, true) }, { open(it, true) })
+                    }
+                    item(key = "sort", span = { GridItemSpan(maxLineSpan) }) {
+                        SortHeading(order, tiles.size) { order = it }
+                    }
+                    if (tiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(stringResource(R.string.card_no_matches)) }
+                    items(tiles, key = { it.card.id.toString() }) { row ->
+                        Column {
+                            StoreTile(row, media?.files, media?.logos, logos, face(row.card.id, false)) { open(row, false) }
+                            if (order == CardOrder.MANUAL) FlowRow {
+                                TextButton(onClick = { model.move(row.card.id, -1) }) { Text(stringResource(R.string.move_up)) }
+                                TextButton(onClick = { model.move(row.card.id, 1) }) { Text(stringResource(R.string.move_down)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalletHeading(searching: Boolean, query: String, hasCards: Boolean, update: (String) -> Unit,
+                          search: () -> Unit, close: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = CartSpacing.screen).heightIn(min = 64.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (searching) {
+            val focus = remember { FocusRequester() }
+            OutlinedTextField(query, update, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge, label = { Text(stringResource(R.string.card_search)) },
+                trailingIcon = { CardIcon(R.drawable.ic_card_back, R.string.form_back, close) })
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        } else {
+            Text(stringResource(R.string.cards), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+            if (hasCards) CardIcon(R.drawable.ic_card_search, R.string.card_search, search)
+        }
+    }
+}
+
+@Composable
+private fun FrequentStores(rows: List<StoreCard>, scroll: androidx.compose.foundation.lazy.LazyListState,
+                           media: CardMedia?, logos: Boolean, face: @Composable (Uuid) -> Modifier, open: (StoreCard) -> Unit) {
+    Column {
+        SectionHeader(stringResource(R.string.cards_frequent))
+        LazyRow(state = scroll, modifier = Modifier.testTag("frequent-cards"), contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(rows, key = { it.store.id.toString() }) { row ->
+                Column(Modifier.width(76.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_card)) { open(row) },
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.clearAndSetSemantics {}) {
+                        StoreAvatar(row.store.name, Color(opaqueStoreColor(row.store.colorArgb)),
+                            cardArtwork(row, media?.files, media?.logos, logos, 56.dp),
+                            Modifier.size(56.dp).then(face(row.card.id)))
+                    }
+                    Text(row.store.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CardIcon(icon: Int, label: Int, click: () -> Unit) {
+    IconButton(onClick = click) { Icon(painterResource(icon), stringResource(label)) }
+}
+
+@Composable
+private fun SortHeading(order: CardOrder, count: Int, choose: (CardOrder) -> Unit) {
+    fun label(value: CardOrder) = when (value) {
+        CardOrder.RECENT -> R.string.order_recent
+        CardOrder.NAME -> R.string.order_name
+        CardOrder.MANUAL -> R.string.order_manual
+    }
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            TextButton(onClick = { open = true }, modifier = Modifier.testTag("card-sort")) {
+                Text(stringResource(label(order)), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Icon(painterResource(R.drawable.ic_expand_more), stringResource(R.string.card_order), Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = MaterialTheme.shapes.small,
+                containerColor = LocalCartColors.current.menu) {
+                CardOrder.entries.forEach { option ->
+                    DropdownMenuItem(text = { Text(stringResource(label(option)), style = MaterialTheme.typography.bodyMedium) },
+                        modifier = Modifier.semantics { selected = option == order; role = Role.RadioButton },
+                        onClick = { open = false; choose(option) })
+                }
+            }
+        }
+        Text(stringResource(R.string.cards_count, count), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun CardSnackbarHost(host: SnackbarHostState, modifier: Modifier) {
+    SnackbarHost(host, modifier) { data ->
+        Snackbar(shape = MaterialTheme.shapes.extraSmall, action = {
+            data.visuals.actionLabel?.let { label ->
+                TextButton(onClick = data::performAction, shape = MaterialTheme.shapes.extraSmall) {
+                    Text(label, color = MaterialTheme.colorScheme.inversePrimary, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }) { Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium) }
+    }
+}

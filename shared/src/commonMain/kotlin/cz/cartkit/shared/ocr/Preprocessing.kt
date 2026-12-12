@@ -36,15 +36,27 @@ object Preprocessing {
     fun apply(image: OcrImage, config: OcrConfig): OcrImage {
         require(image.failure() == null)
         if (config == OcrConfig.RAW) return image
-        val upscale = (900.0 / min(image.width, image.height)).coerceAtLeast(1.0)
+        val resized = resize(image, 900)
+        if (config != OcrConfig.PRE_BIN) return resized
+        val threshold = otsu(resized.gray)
+        return resized.copy(gray = ByteArray(resized.gray.size) {
+            if ((resized.gray[it].toInt() and 255) <= threshold) 0 else -1
+        })
+    }
+
+    /** Same bilinear filter and four-megapixel ceiling for full crops and price regions. */
+    fun resize(image: OcrImage, shortSide: Int): OcrImage {
+        require(shortSide > 0 && image.width > 0 && image.height > 0 &&
+            image.width.toLong() * image.height == image.gray.size.toLong())
+        val upscale = (shortSide.toDouble() / min(image.width, image.height)).coerceAtLeast(1.0)
         val scale = min(upscale, sqrt(4_000_000.0 / image.gray.size))
         fun size(side: Int): Int {
-            if (scale == upscale && upscale > 1 && side == min(image.width, image.height)) return 900
+            if (scale == upscale && upscale > 1 && side == min(image.width, image.height)) return shortSide
             return (side * scale).toInt().coerceAtLeast(1)
         }
         val width = size(image.width)
         val height = size(image.height)
-        val resized = if (width == image.width && height == image.height) image else {
+        return if (width == image.width && height == image.height) image else {
             // Centre-to-centre bilinear interpolation keeps antialiased glyph edges.
             val pixels = ByteArray(width * height)
             val columns = DoubleArray(width) { coordinate(it, image.width, width) }
@@ -68,11 +80,6 @@ object Preprocessing {
             }
             OcrImage(width, height, pixels)
         }
-        if (config != OcrConfig.PRE_BIN) return resized
-        val threshold = otsu(resized.gray)
-        return resized.copy(gray = ByteArray(resized.gray.size) {
-            if ((resized.gray[it].toInt() and 255) <= threshold) 0 else -1
-        })
     }
 
     private fun coordinate(index: Int, source: Int, target: Int) =

@@ -109,8 +109,9 @@ internal class BundleHarness {
     val store = MemoryStore()
     fun client(keys: List<ByteArray> = listOf(a.pub, b.pub), revoked: Set<String> = emptySet(),
                storage: RecipeStorage = store, crypto: RecipeCrypto = BcRecipeCrypto,
-               instant: Instant = Instant.parse(issueTime), bundled: BundledRecipeSource = BundledRecipeSource(::apkBytes)) =
-        RecipeBundles(BundleVerifier(crypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, keys, revoked), storage, bundled) { instant }
+               instant: Instant = Instant.parse(issueTime), bundled: BundledRecipeSource = BundledRecipeSource(::apkBytes),
+               appVersion: Int = SCHEMA_2_MIN_APP) =
+        RecipeBundles(BundleVerifier(crypto, appVersion, SUPPORTED_RECIPE_SCHEMA, keys, revoked), storage, bundled) { instant }
     val manager = client()
     init { manager.activate(bundle(a)).ok() }
     fun reject(candidate: BundleBytes, reason: BundleError, client: RecipeBundles = manager) {

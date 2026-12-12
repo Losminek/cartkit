@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 internal data class OfferSelection(val page: Int?, val area: NormRect?, val item: FlyerItem? = null,
     val layer: OcrSuggestion? = null)
 internal data class OfferTargets(val lists: List<ShoppingList>, val default: Uuid?, val chainName: String,
-    val storeNames: Map<Uuid, String>)
+    val storeNames: Map<Uuid, String>, val matchingStores: Set<Uuid> = emptySet(),
+    val storeColors: Map<Uuid, Long> = emptyMap())
 
 internal class ViewerTarget {
     private var chosen = false
@@ -38,14 +39,18 @@ internal data class OfferPreview(
     val saveFailed: Boolean = false, val targetsUnavailable: Boolean = false,
     val chainName: String = "", val storeNames: Map<Uuid, String> = emptyMap(),
     val loadingHd: Boolean = false, val shopPrice: Boolean = false,
+    val quantity: String = "", val matchingStores: Set<Uuid> = emptySet(), val storeColors: Map<Uuid, Long> = emptyMap(),
     val editedName: Boolean = false, val editedPrice: Boolean = false,
 ) {
+    val quantityValid get() = quantity.isEmpty() || cz.cartkit.shared.list.canonicalQuantity(quantity) != null
     val targetMissing: Boolean get() = !targetsUnavailable && target != null && lists.none { it.id == target }
     fun withTargets(active: List<ShoppingList>?) = copy(lists = active.orEmpty(), targetsUnavailable = active == null)
 }
 
-internal fun editPrice(minor: Long, locale: Locale) = String.format(locale, "%d%s%02d", minor / 100,
-    DecimalFormatSymbols.getInstance(locale).decimalSeparator, minor % 100)
+internal fun editPrice(minor: Long, locale: Locale): String {
+    val separator = if (DecimalFormatSymbols.getInstance(locale).decimalSeparator == ',') ',' else '.'
+    return String.format(Locale.ROOT, "%d%c%02d", minor / 100, separator, minor % 100)
+}
 
 internal fun manualPrice(value: String): Long? {
     if (!Regex("""[0-9]{1,5}([.,][0-9]{0,2})?""").matches(value)) return null
@@ -196,6 +201,7 @@ internal class FlyerEditor(private val model: FlyersViewModel, private val scope
                 draft.value = OfferPreview(selection, meta.to, targets.lists, viewerTarget.resolve(targets.default),
                     product?.name ?: layer?.name.orEmpty(), initialPrice?.let { editPrice(it, locale) }.orEmpty(),
                     scratch, false, chainName = targets.chainName, storeNames = targets.storeNames, loadingHd = hd,
+                    matchingStores = targets.matchingStores, storeColors = targets.storeColors,
                     shopPrice = manual && shop != null && layer?.priceMinor == null)
                 scratch = null
                 preparing.value = false
@@ -270,11 +276,12 @@ internal class FlyerEditor(private val model: FlyersViewModel, private val scope
         val current = draft.value ?: return
         if (current.saving || current.targetMissing || current.targetsUnavailable || owner != key) return
         val price = manualPrice(current.price)
-        if (current.price.isNotEmpty() && price == null) return
+        if ((current.price.isNotEmpty() && price == null) || !current.quantityValid) return
         val revision = generation
         val selection = current.selection
         val data = FlyerListDraft(key, if (selection.item == null) ItemSource.FLYER_CROP else ItemSource.FLYER_ITEM,
             selection.page, selection.area, current.name, price, current.validTo,
+            quantity = cz.cartkit.shared.list.canonicalQuantity(current.quantity),
             productPageMissing = selection.item != null && selection.area != null && current.photo == null)
         stopPreparation()
         val saving = current.copy(saving = true, loadingHd = false, saveFailed = false)

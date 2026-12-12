@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,7 +34,11 @@ import androidx.glance.layout.*
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import cz.cartkit.app.Palette
+import cz.cartkit.app.ui.theme.fixedScheme
 import cz.cartkit.app.MainActivity
+import cz.cartkit.app.lists.OpenAisleOrders
+import cz.cartkit.app.lists.additionOrderStores
 import cz.cartkit.app.displayUnit
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
@@ -47,17 +50,26 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
-private val surface = ColorProvider(Color.White, Color(0xFF141E28))
-private val ink = ColorProvider(Color(0xFF0B1A24), Color(0xFFE8F1F5))
-private val muted = ColorProvider(Color(0xFF4E6372), Color(0xFF93A6B3))
+private val day = fixedScheme(Palette.NETKIT, dark = false)
+private val night = fixedScheme(Palette.NETKIT, dark = true)
+private val surface = ColorProvider(day.surfaceContainer, night.surfaceContainer)
+private val ink = ColorProvider(day.onSurface, night.onSurface)
+private val accent = ColorProvider(day.primary, night.primary)
+private val muted = ColorProvider(day.onSurfaceVariant, night.onSurfaceVariant)
 
 internal data class WidgetDrawing(val selected: Uuid?, val list: ShoppingList?, val remaining: Int, val rows: List<ListItem>)
 
-internal fun widgetDrawing(repo: ShoppingRepository, selected: Uuid?): WidgetDrawing {
-    val list = selected?.let(repo::shoppingList)?.takeIf { it.deletedAt == null }
+internal fun widgetDrawing(context: Context, repo: ShoppingRepository, selected: Uuid?, byAddition: Set<String> = emptySet()): WidgetDrawing {
+    val list = selected?.let(repo::shoppingList)?.takeIf { it.deletedAt == null && !it.template }
     if (list == null || list.archived) return WidgetDrawing(selected, list, 0, emptyList())
-    return WidgetDrawing(selected, list, repo.remainingItemCount(list.id).toInt(), repo.firstRemainingItems(list.id, 100))
+    val order = OpenAisleOrders.widget(context, repo, list)
+    val count = repo.remainingItemCount(list.id)
+    val rows = if (order?.available == true && list.storeId?.toString() !in byAddition) {
+        order.sorted(repo.firstRemainingItems(list.id, count)).take(100)
+    } else repo.firstRemainingItems(list.id, 100)
+    return WidgetDrawing(selected, list, count.toInt(), rows)
 }
 
 internal fun cleanListPhotos(app: Application) {
@@ -66,12 +78,24 @@ internal fun cleanListPhotos(app: Application) {
     catch (_: Exception) { /* Render the list and retry cleanup on the next visit. */ }
 }
 
+// Do not suspend while holding the storage monitor. A redraw must not publish old preferences
+// with the version of a newer toggle. The initial frame and subsequent publications use this path.
+internal suspend fun <T> withWidgetOrder(app: Application, draw: (Set<String>) -> T): T {
+    while (true) {
+        val version = CardStorage.version.value
+        val stores = try { app.additionOrderStores.first() } catch (_: java.io.IOException) { emptySet() }
+        synchronized(CardStorage) {
+            if (version == CardStorage.version.value) return draw(stores)
+        }
+    }
+}
+
 private suspend fun load(app: Application, widget: Int) = withContext(Dispatchers.IO) {
-    synchronized(CardStorage) {
+    withWidgetOrder(app) { byAddition ->
         val repo = CardStorage.repository(app)
         cleanListPhotos(app)
         val selected = canonicalId(bindings(app).getString(widget.toString(), null))
-        CardStorage.version.value to widgetDrawing(repo, selected)
+        nextListFrameVersion() to widgetDrawing(app, repo, selected, byAddition)
     }
 }
 
@@ -83,7 +107,10 @@ class ListWidget : GlanceAppWidget() {
     override suspend fun onDelete(context: Context, glanceId: GlanceId) {
         val widget = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
         withContext(Dispatchers.IO) {
-            synchronized(CardStorage) { bindings(context).edit().remove(widget.toString()).apply() }
+            synchronized(CardStorage) {
+                bindings(context).edit().remove(widget.toString()).apply()
+                CardStorage.requestWidgetUpdate(context.applicationContext as Application)
+            }
         }
     }
 
@@ -119,7 +146,7 @@ private fun WidgetBody(context: Context, widget: Int, drawing: WidgetDrawing) {
         else -> WidgetLink.OPEN
     }
     val open = actionStartActivity(link(context, widget, drawing.selected, kind))
-    val panel = GlanceModifier.fillMaxSize().appWidgetBackground().background(surface).cornerRadius(16.dp)
+    val panel = GlanceModifier.fillMaxSize().appWidgetBackground().background(surface).cornerRadius(20.dp)
     if (list == null || list.archived) {
         val notice = when {
             list != null -> R.string.widget_archived
@@ -144,7 +171,7 @@ private fun WidgetBody(context: Context, widget: Int, drawing: WidgetDrawing) {
         val add: @Composable () -> Unit = {
             Image(ImageProvider(R.drawable.ic_widget_add), context.getString(R.string.widget_add),
                 GlanceModifier.size(48.dp).clickable(actionStartActivity(link(context, widget, list.id, WidgetLink.ADD)))
-                    .padding(12.dp), colorFilter = ColorFilter.tint(ink))
+                    .padding(12.dp), colorFilter = ColorFilter.tint(accent))
         }
         val narrow = LocalSize.current.width < 110.dp
         if (narrow) {

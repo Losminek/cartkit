@@ -1,0 +1,21 @@
+<resources>
+    <string name="validity_starts">Starts %1$s</string>
+    <string name="validity_ends_today">Ends today</string>
+    <string name="empty_wallet_hint">Add your first card to keep it handy at checkout.</string>
+    <string name="empty_wallet_import">Using Catima? You can import its backup in Settings.</string>
+    <string name="flyer_open_for_store">Open flyer for %1$s</string>
+    <string name="list_left">Left</string>
+    <string name="list_cart_subtitle">%1$s, %2$d in cart</string>
+    <string name="list_cart_count">%1$d in cart</string>
+    <string name="list_from_screenshot">From screenshot</string>
+    <string name="list_from_flyer">From flyer</string>
+    <string name="list_recent">Recent</string>
+    <string name="dialog_close">Close</string>
+    <string name="list_no_recent">No purchases yet.</string>
+    <string name="list_offer_expired">Expired %1$s</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_about">About</string>
+    <string name="lists_by_day">By day</string>
+    <string name="lists_by_store">By store</string>
+    <string name="lists_free">Other lists</string>
+</resources>

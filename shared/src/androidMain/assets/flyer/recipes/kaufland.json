@@ -33,6 +33,7 @@
     },
     {
       "op": "emit",
+      "cover": ["{flyer.teasers.teaser_w150}", "{flyer.thumbnailUrl}"],
       "id": "{flyer.id}",
       "name": "{flyer.name} – {group.name}",
       "from": "{flyer.offerStartDate}",

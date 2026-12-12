@@ -22,7 +22,7 @@ class ReminderEngineTest {
         val nine = Instant.parse("2026-03-23T09:00:00Z")
         var now = nine.plusSeconds(300)
         val store = Store(Uuid.random(), 0, 0, null, 1, "U dubu", null, 42, 0, false, null, null)
-        val list = ShoppingList(Uuid.random(), 0, 0, null, 1, "Nákup", ListKind.STORE, store.id, null, false, null)
+        val list = ShoppingList(Uuid.random(), 0, 0, null, 1, "Nákup", ListKind.STORE, store.id, null, false, null, template = false, budgetMinor = null)
         val rule = Reminder(Uuid.random(), 0, 0, null, 1, store.id, 1, 540, true)
         var rules = listOf(rule)
         var remaining = 1L

@@ -132,7 +132,7 @@ private fun validateStep(s: JsonObject, phase: String, known: Set<String>, local
         "range" -> "value"
         "paginate" -> "url rows total as groupBy?"
         "emit" -> when (phase) {
-            "list" -> "id name from to region? detail? token? count?"
+            "list" -> "id name from to region? detail? token? count? cover?"
             "pages" -> "number images? variants? cropVariant? text? overlay? searchLayer?"
             else -> "name price? fallbackPrice? originalPrice? unit? rect? scale? page?"
         }
@@ -148,6 +148,7 @@ private fun validateStep(s: JsonObject, phase: String, known: Set<String>, local
         val value = s[key] ?: if (key == field) reject("Chybí pole " + key) else continue
         when (key) {
             "url" -> validateUrl(value.string(), known, urls)
+            "cover" -> alternatives(value).forEach { validateUrl(it, known, urls) }
             "cropVariant" -> checkRecipe(s["images"]?.obj()?.containsKey(value.string()) == true,
                 "Varianta výřezu musí být klíčem images")
             "images" -> {
@@ -208,7 +209,7 @@ private fun validateLiteral(text: String) {
     checkRecipe(text.length <= MAX_EXPR && '{' !in text && '}' !in text, "Očekáván literál")
 }
 
-/** K5: set.value a where.prefix přijímají jeden řetězec nebo pole 1–2 řetězců.
+/** set.value, where.prefix a emit.cover přijímají jeden řetězec nebo pole 1–2 řetězců.
  * Jediná šablona set vyžaduje hodnotu (DATA). Dvojice vybere první neprázdnou nebo vrátí "". */
 internal fun alternatives(value: JsonElement): List<String> {
     if (value !is JsonArray) return listOf(value.string())

@@ -57,7 +57,11 @@ class ListImportTest {
         return Uri.parse("content://${testPackage}.images/$name")
     }
 
-    @Test fun listMenuPickerReturnsImageToTheSameList() {
+    @Test fun listMenuPickerReturnsImageToTheSameList() = checkScreenshotPicker(fromChip = false)
+
+    @Test fun screenshotChipReturnsImageToTheSameList() = checkScreenshotPicker(fromChip = true)
+
+    private fun checkScreenshotPicker(fromChip: Boolean) {
         val uri = imageUri()
         val ctx = ui.activity
         val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
@@ -72,8 +76,12 @@ class ListImportTest {
             ui.onNode(hasText(ctx.getString(R.string.lists)) and hasClickAction()).performClick()
             ui.waitUntil(10_000) { ui.onAllNodesWithText(target.name).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText(target.name).performClick()
-            ui.onNodeWithText(ctx.getString(R.string.list_more)).performClick()
-            ui.onNodeWithText(ctx.getString(R.string.shared_screenshot)).performClick()
+            if (fromChip) {
+                ui.onNodeWithText(ctx.getString(R.string.list_from_screenshot)).performScrollTo().performClick()
+            } else {
+                ui.onNodeWithContentDescription(ctx.getString(R.string.list_more)).performClick()
+                ui.onNodeWithText(ctx.getString(R.string.shared_screenshot)).performClick()
+            }
             ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
             val form = (model.page.value as ImportPage.Item).form
             assertEquals(target.id, form.target)

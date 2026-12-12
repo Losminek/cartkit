@@ -19,7 +19,6 @@ import cz.cartkit.shared.list.FlyerToList
 import cz.cartkit.shared.list.ItemPhotos
 import cz.cartkit.shared.model.ChainBranch
 import cz.cartkit.shared.model.FlyerBranchRefresh
-import cz.cartkit.shared.model.Store
 import cz.cartkit.shared.ocr.OcrPort
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
@@ -47,7 +46,6 @@ internal data class FlyerServices(
     val service: FlyerRefresher,
     val preferences: DataStore<Preferences>,
     val check: () -> EndpointCheck,
-    val now: () -> Long = System::currentTimeMillis,
     val ocr: (Application) -> OcrPort = { TesseractOcr(it) },
 )
 
@@ -65,6 +63,7 @@ internal data class ChainView(
     val hasReadablePage: Boolean,
     val hasRecipe: Boolean,
     val hasCard: Boolean,
+    val storeId: Uuid? = null,
 )
 internal data class FlyerScreenState(
     val selected: Set<String> = emptySet(),
@@ -86,9 +85,11 @@ internal data class ViewerActions(
 internal class FlyersViewModel(
     services: Lazy<FlyerServices>,
     scope: CoroutineScope,
+    val now: () -> Long = System::currentTimeMillis,
     private val loadActions: (suspend (FlyerKey) -> FlyerActions)? = null,
 ) : ViewModel(scope) {
-    constructor(create: () -> FlyerServices) : this(lazy(create), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+    constructor(now: () -> Long = System::currentTimeMillis, create: () -> FlyerServices) :
+        this(lazy(create), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), now)
 
     private val env by services
     val editor = FlyerEditor(this, viewModelScope)
@@ -97,10 +98,11 @@ internal class FlyersViewModel(
     private var actionJob: Job? = null
     private var viewerKey: FlyerKey? = null
 
-    fun bindViewer(key: FlyerKey) {
+    fun bindViewer(key: FlyerKey, initialList: Uuid? = null) {
         if (viewerKey == key) return
         closeViewer()
         viewerKey = key
+        initialList?.let(editor::chooseTarget)
     }
 
     fun pauseViewer(key: FlyerKey) {
@@ -146,7 +148,7 @@ internal class FlyersViewModel(
     }
 
     override fun onCleared() = closeViewer()
-    constructor(app: Application) : this({
+    constructor(app: Application) : this(create = {
         val recipes = CardStorage.recipes(app)
         FlyerServices(CardStorage.repository(app), requireNotNull(recipes.bundles()),
             requireNotNull(recipes.flyers()), app.flyerPreferences,
@@ -159,11 +161,6 @@ internal class FlyersViewModel(
     private val progress = MutableStateFlow(emptySet<String>())
     val refreshing = progress.asStateFlow()
 
-    private fun cardChains(localStores: List<Store> = env.repo.stores()): Set<String> {
-        val stores = env.repo.cards().mapTo(mutableSetOf()) { it.storeId }
-        return localStores.filter { it.id in stores }.mapNotNull { it.chainId }.toSet()
-    }
-
     private fun selected(prefs: Preferences) = selectedFlyerChains(env.repo, prefs)
 
     private suspend fun chainSelected(chain: String) = chain in selected(env.preferences.data.first())
@@ -172,9 +169,11 @@ internal class FlyersViewModel(
         val active = requireNotNull((env.bundles.state() as? BundleResult.Ok)?.value)
         val prefs = env.preferences.data.first()
         val localStores = env.repo.stores()
-        val cardChains = cardChains(localStores)
+        val ownedStoreIds = env.repo.cards().mapTo(mutableSetOf()) { it.storeId }
+        val cardChains = localStores.filter { it.id in ownedStoreIds }.mapNotNull { it.chainId }.toSet()
         val selected = (prefs[selectionKey] ?: cardChains).intersect(IN_APP_FLYER_CHAINS)
-        val now = env.now()
+        val now = now()
+        val today = flyerDay(now).toString()
         val cache = env.repo.flyers
         val rows = ChainCatalog.entries.map { catalog ->
             val id = catalog.id
@@ -193,14 +192,15 @@ internal class FlyersViewModel(
                 return refreshDecision(id, selected, stores, branchId, manual, now, chain, receipt?.succeededAt)
             }
             val error = chain?.failure?.let { code -> FailureKind.entries.find { it.name == code } }
-            val listed = if (hasRecipe && validBranch) cache.listed(id, key) else emptyList()
+            val listed = if (hasRecipe && validBranch) cache.listed(id, key, today) else emptyList()
             val readable = id in selected && error == FailureKind.NETWORK && listed.any { flyer ->
                 env.service.hasReadablePage(FlyerKey(id, key, flyer.id), ::canOpenCachedPage)
             }
-            val store = localStores.firstOrNull { it.chainId == id }
+            val store = localStores.firstOrNull { it.chainId == id && it.id in ownedStoreIds }
+                ?: localStores.firstOrNull { it.chainId == id }
             ChainView(id, store?.name ?: catalog.name, store?.colorArgb ?: catalog.color, stores, branch,
                 listed, receipt, decision(false), decision(true), error, readable,
-                hasRecipe, id in cardChains)
+                hasRecipe, id in cardChains, store?.id)
         }
         mutable.value = FlyerScreenState(selected, rows, active, if (settings) env.check() else null,
             if (settings) env.service.cacheBytes() else 0, now, showKupi = prefs[showKupiKey] ?: true)
@@ -217,9 +217,10 @@ internal class FlyersViewModel(
 
     suspend fun open(ids: Set<String>, manualChain: String?, deferred: (String, RefreshDecision) -> Unit) {
         read()
-        env.service.onOpen(ids, state.value.selected, manualChain) { id, outcome ->
+        env.service.onOpen(ids, state.value.selected, manualChain, coverSelected = ::chainSelected, listStored = { read() }) { id, outcome ->
             read()
-            if (id == manualChain && outcome is RefreshOutcome.Deferred) deferred(id, outcome.decision)
+            if (id == manualChain && outcome is RefreshOutcome.Deferred)
+                withContext(Dispatchers.Main.immediate) { deferred(id, outcome.decision) }
         }
         read()
     }
@@ -227,8 +228,9 @@ internal class FlyersViewModel(
     suspend fun refresh(ids: Set<String>, deferred: (String, RefreshDecision) -> Unit) {
         val selected = selected(env.preferences.data.first())
         for (id in ids.intersect(selected)) {
-            val result = env.service.refresh(id, selected, manual = true)
-            if (result is RefreshOutcome.Deferred) deferred(id, result.decision)
+            val result = env.service.refresh(id, selected, manual = true, coverSelected = ::chainSelected, listStored = { read() })
+            if (result is RefreshOutcome.Deferred)
+                withContext(Dispatchers.Main.immediate) { deferred(id, result.decision) }
             read()
         }
     }
@@ -261,6 +263,8 @@ internal class FlyersViewModel(
 
     fun cachedMetadata(key: FlyerKey) = env.service.cachedMetadata(key)
 
+    suspend fun cachedCover(key: FlyerKey) = env.service.cachedCover(key)
+
     suspend fun cachedPage(key: FlyerKey, number: Int) = env.service.cachedPage(key, number)
 
     fun createOcr(app: Application) = env.ocr(app)
@@ -274,7 +278,7 @@ internal class FlyersViewModel(
         val storeIds = matching.map { it.id }.toSet()
         val name = matching.firstOrNull { it.id in cards }?.name ?: ChainCatalog.entries.first { it.id == chain }.name
         return OfferTargets(activeLists().sortedByDescending { it.storeId in storeIds }, FlyerToList(env.repo).defaultList(chain)?.id,
-            name, stores.associate { it.id to it.name })
+            name, stores.associate { it.id to it.name }, storeIds, stores.associate { it.id to it.colorArgb })
     }
 
     fun save(app: Application, target: Uuid?, draft: FlyerListDraft,

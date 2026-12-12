@@ -15,8 +15,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -25,6 +29,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.media.PhotoCodec
 import cz.cartkit.app.media.PhotoProfile
+import cz.cartkit.app.ui.theme.NakupyType
 import cz.cartkit.shared.card.PhotoSlot
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.CardsViewModel
@@ -110,6 +115,16 @@ class CardDraftTest {
             ui.waitUntil(5_000) { ui.onAllNodes(barcode).fetchSemanticsNodes().isNotEmpty() }
             ui.onNode(barcode).assertIsDisplayed()
             ui.onNodeWithText(number).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(number).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(layouts))
+            }
+            val style = layouts.single().layoutInput.style
+            assertEquals(18.sp, style.fontSize)
+            assertEquals(24.sp, style.lineHeight)
+            assertEquals(FontWeight.Medium, style.fontWeight)
+            assertEquals(NakupyType.cardNumber, style.fontFamily)
+            assertEquals(NakupyType.receiptNumber.letterSpacing, style.letterSpacing)
             assertEquals("C-0007", saved.customerNumber)
             ui.onNodeWithText("C-0007").performScrollTo().assertIsDisplayed()
             for ((action, expected) in listOf(R.string.copy_customer_number to "C-0007", R.string.copy_card_number to number)) {
@@ -201,7 +216,7 @@ class CardDraftTest {
                 activity.setContent {
                     val density = Density(LocalDensity.current.density, fontScale = 1.3f)
                     CompositionLocalProvider(LocalDensity provides density) {
-                        MaterialTheme {
+                        cz.cartkit.app.ui.theme.NakupyTheme(Appearance(), false) {
                             Column(Modifier.width(240.dp).verticalScroll(rememberScrollState())) {
                                 StoreFields(requireNotNull(model.state.collectAsState().value.draft), model)
                             }

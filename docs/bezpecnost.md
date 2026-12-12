@@ -12,7 +12,25 @@ Databáze, fotky a cache jsou v soukromém prostoru aplikace. Automatická syst�
 
 Volitelné číslo zákazníka patří ke kartě a přenáší se vlastní ZIP zálohou. Tlačítkem Kopírovat jej předáte do systémové schránky.
 
+Šablony nákupů a nastavené rozpočty se ukládají do vlastní ZIP zálohy. Z časů a pořadí odškrtnutí položek v detailu nebo ve widgetu si CartKit v telefonu odvozuje pořadí pro obchod a případně prodejnu. Rozpracovaná odškrtnutí, naučené pořadí a počet nákupů jsou jen místní. Widget uchovává snímek pořadí v soukromém úložišti aplikace. Tyto údaje o řazení se do zálohy ani do sdíleného seznamu nepřenášejí. Šablony, výpočet ceny, rozpočet i řazení fungují bez přístupu k síti.
+
+Otevření karty také zvýší místní počítadlo. Podle součtu otevření karet jednoho obchodu CartKit řadí často používané obchody. Počty zůstávají jen v telefonu, mimo synchronizaci, zálohu i sdílenou kartu.
+
 Přes nabídku Sdílet může CartKit přijmout text nebo jeden obrázek. Akce „Přidat ze snímku obrazovky“ otevře systémový výběr fotek. Výběr oblasti a rozpoznání textu probíhají v telefonu. Po potvrzení se výřez uloží jako fotka položky. Zahrne se do vlastní zálohy a při dalším sdílení seznamu jej můžete přiložit jako fotku z galerie. [Sdílení obrázků a textu](funkce/seznamy.md)
+
+Před zobrazením dialogu pro sdílení karty připraví CartKit nešifrovaný ZIP v soukromé
+mezipaměti mimo dosah FileProvideru. Dialog zobrazí rozsah sdílení a upozorní na vynechané
+nečitelné fotky. Při zrušení dialogu nebo opuštění detailu CartKit pracovní kopii smaže.
+Pokud proces s otevřeným dialogem zanikne, CartKit zbytek uklidí při prvním otevření
+úložiště v novém procesu.
+
+Teprve po potvrzení přesune CartKit ZIP do `cache/card-share/` a otevře systémovou
+nabídku sdílení. Vybraná aplikace získá dočasný přístup ke čtení jediného URI.
+
+Archiv obsahuje vybranou kartu, čitelné fotky a údaje obchodu bez souřadnic. Čas posledního
+použití, příznaky oblíbených a pořadí se při sdílení vynulují. Po uplynutí 24 hodin od
+potvrzení se sdílený ZIP smaže při dalším otevření úložiště v novém procesu nebo při
+potvrzení dalšího sdílení.
 
 ## 3. Síť a recepty
 
@@ -24,7 +42,7 @@ Recept určuje povolené operace nad daty. Interpret a seznamy povolených host�
 
 Loga se stahují jako součást podepsané sady z GitHub Releases společně s recepty. CartKit sadu kontroluje při otevření Letáků nebo detailu karty podporovaného řetězce. Sadu CartKit kontroluje také při zobrazení záložky Karty (výchozí záložka, typicky po spuštění aplikace), pokud máte zapnutou volbu „Loga obchodů“ a alespoň jednu kartu známého řetězce. Stejná pravidla platí při přidání první takové karty. Plánovač dovolí další pokus nejdřív 24 h od posledního kontaktu, po chybě před kontaktem za 5 min. Weby obchodů se kvůli logům nekontaktují. Volba „Loga obchodů“ řídí jejich zobrazení. Po zapnutí log v Nastavení se podmínky vyhodnotí při dalším zobrazení Karet. Po vypnutí log už běžící kontrola doběhne. Přibalená sada v APK loga neobsahuje, místo nich se zobrazí barva a iniciála. Stažená loga zůstávají v aktivní sadě mimo vlastní ZIP zálohu.
 
-Obrázky letáků se ukládají do místní cache. Výřez vytvořený přímo v prohlížeči letáků je součástí vlastní ZIP zálohy a při systémovém sdílení seznamu se vynechá.
+Po úspěšné obnově seznamu letáků v popředí stáhne CartKit z povolených hostů letáků až osm různých obálek na řetězec, postupně a při stejné obnově. Po úspěchu připadá další automatická obnova na dobu nejdříve za 24 hodin pro stejný řetězec a prodejnu. Ruční obnova vyžaduje odstup alespoň 15 minut od kontaktu s řetězcem. Hlídání na pozadí obálky vynechává. Obálky a stránky jsou v místní cache mimo zálohu. Výřez uložený z prohlížeče letáků jako fotka položky se do vlastní ZIP zálohy zahrne a při systémovém sdílení seznamu se vynechá.
 
 ## 5. Aktualizace aplikace
 

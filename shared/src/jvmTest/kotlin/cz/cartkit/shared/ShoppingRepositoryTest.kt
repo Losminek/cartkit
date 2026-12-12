@@ -66,6 +66,49 @@ class ShoppingRepositoryTest : CustomerNumberRepositoryTest() {
         assertTrue(next.storeId != deleted.id)
     }
 
+    @Test fun undoRestoresScrubbedCardAndStoreAsSuccessorsWithLocalUsage() {
+        val store = repo.createStore("U dubu", 42)
+        val card = repo.createCard(store.id, "0001", "CODE_128", "001")
+        repo.editCard(card.id) { it.copy(customerNumber = "C9", note = "zimní") }
+        repo.markCardUsed(card.id)
+        val original = repo.markCardUsed(card.id)
+        val deleted = requireNotNull(repo.deleteCardForUndo(card.id))
+        assertTrue(repo.cards().isEmpty())
+        assertTrue(repo.stores().isEmpty())
+        assertEquals("", repo.cards(true).single().number)
+        assertTrue(repo.usageCounts().isEmpty())
+        repo.undoCardDeletion(deleted)
+        val restored = repo.cards().single()
+        assertTrue(restored.updatedAt > original.updatedAt)
+        assertEquals(original.copy(rev = original.rev + 2, updatedAt = restored.updatedAt), restored)
+        val restoredStore = repo.stores().single()
+        assertEquals(store.copy(rev = store.rev + 2, updatedAt = restoredStore.updatedAt), restoredStore)
+        assertEquals(2L, repo.usageCounts()[card.id.toString()])
+        assertFailsWith<StaleCardDraft> { repo.undoCardDeletion(deleted) }
+    }
+
+    @Test fun deleteCommitsWithoutUndoWhenTombstoneCannotHaveASuccessor() {
+        val card = customCard("U studánky")
+        driver.execute(null, "UPDATE card SET rev = 9007199254740991", 0)
+        kotlin.test.assertNull(repo.deleteCardForUndo(card.id))
+        assertTrue(repo.cards().isEmpty())
+        val tombstone = repo.cards(true).single()
+        assertEquals(1L shl 53, tombstone.rev)
+        assertEquals("", tombstone.number)
+        assertTrue(tombstone.deletedAt != null)
+    }
+
+    @Test fun openingAtSyncLimitOnlyIncrementsLocalCount() {
+        val card = customCard("U studánky")
+        driver.execute(null, "UPDATE card SET rev = 9007199254740992", 0)
+        val before = repo.snapshot()
+        assertFailsWith<cz.cartkit.shared.backup.ImportFailure> { repo.markCardUsed(card.id) }
+        assertTrue(repo.usageCounts().isEmpty())
+        assertEquals(before.cards.single(), repo.markCardUsed(card.id, allowReadAtSyncLimit = true))
+        assertEquals(before, repo.snapshot())
+        assertEquals(mapOf(card.id.toString() to 1L), repo.usageCounts())
+    }
+
     @Test fun customCardReusesItsListStoreAfterDeletion() {
         val first = customCard("U lípy")
         val list = repo.createShoppingList("Pátek", ListKind.STORE, storeId = first.storeId)

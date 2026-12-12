@@ -17,7 +17,7 @@ obnovu nevyvolají. Síťová práce končí při opuštění obrazovky nebo zas
 | Selhání po kontaktu | Automaticky za 1 h, při dalším selhání za 4 h, poté za 24 h. Úspěch řadu selhání ukončí. |
 | HTTP 429 nebo 503 u seznamu, akcí, stránek, podkladu či vrstvy | `Retry-After` v sekundách nebo jako HTTP datum platí pro celý řetězec včetně ručních pokusů, nejdéle 24 h. Bez použitelné hlavičky platí odstup po selhání. |
 
-Obnova seznamu volá pouze `listCurrent`. Až otevření letáku načte popis stránek přes `pages`.
+Obnova načítá seznam přes `listCurrent` a při úspěchu v popředí může stáhnout dostupné obálky (§5). Až otevření letáku načte popis stránek přes `pages`.
 Pokud zatím žádné stránky nemá, může otevření zopakovat pokus za 5 min po selhání před kontaktem,
 jinak za 15 min, případně později podle zákazu serveru. Po úspěchu se seznam stránek znovu načítá
 jen po HTTP 403/404 u obrázku a s rozestupem alespoň 15 min. Prohlížeč stahuje obrázek zobrazené
@@ -106,6 +106,8 @@ Otevření letáku načte zvlášť `spreads.json`. Smoke vyžaduje hlavní „V
 Od verze 1.0 vyžaduje změna gramatiky nové `schemaVersion`. Volitelné kořenové pole
 `listRequests` pro samostatný recept i vazbu omezuje seznam na 1–16 kontaktů, výchozí
 hodnota je 16.
+Volitelné pole `cover` v kroku `emit` fáze `list` přijímá šablonu URL nebo stejně jako `set.value` jednu až dvě alternativy. Autor je seřadí od nejmenší. Interpret vybere první platnou URL na hostu řetězce. Kaufland nabízí náhled na šířku 150 px a záložní `thumbnailUrl`. Síťová sada s tímto polem musí nastavit `minAppVersionCode` alespoň na `10100`. Ve veřejném vydání jsou obálky poprvé dostupné v CartKitu 1.2.0 (`10200`). Starší klient tak vyhodnotí kompatibilitu už z hlavičky sady. Příkazy `ReleaseCli manifest` a `verify` kontrolují minimum síťové sady podle konstanty `COVER_MIN_APP`. Přibalená sada v APK 1.2.0 má `keyId = "apk"` a ponechává minimum schématu 2 (10002), protože se dodává přímo s klientem, který obálkám rozumí.
+
 Nová pole receptu lze vydat v síťové sadě pouze s `minAppVersionCode` první verze, která jim rozumí. Podle D44 má sada r2 s polem `cropVariant` schéma 2 a vyžaduje `minAppVersionCode = 10002` (CartKit 1.0.2). CartKit 1.0.1 odmítne sadu už při kontrole hlavičky a dál používá přibalené recepty.
 
 ### K7 – obrazový překryv stránky (D39)
@@ -250,6 +252,8 @@ obnovu letáků s poslední přijatou nebo přibalenou sadou.
 ## 5. Cache a data
 
 SQLDelight ukládá metadata pod klíčem `(chainId, branchId, sourceId)`, stránky navíc podle čísla.
+Po úspěšném uložení seznamu v popředí se stáhne nejvýše osm různých obálek. Služba pro každou obsadí společnou bránu a obě povolení médií. Jeden požadavek přijme nejvýše 512 KiB, přesměrování ukončí přenos. Selhání obálky zachová úspěšný seznam i diagnostiku pobočky.
+
 Podklady leží ve `filesDir/flyers/<chainId>/<sha256>.img`. Otisk vychází z ověřené URL včetně
 query, aby různé varianty nesdílely nesprávný obrázek. Zápis končí atomickým přejmenováním.
 Složeninu identifikuje dvojice otisků URL skutečně použitého podkladu a vrstvy. Při změně

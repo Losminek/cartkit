@@ -116,10 +116,22 @@ class ItemPhotos(root: File) {
     }
 
     fun reuse(repo: ShoppingRepository, original: ShoppingList, name: String, date: String?,
-              readableThumbnail: (File) -> Boolean, onMissingPhoto: () -> Unit = {}): ShoppingList {
+              readableThumbnail: (File) -> Boolean, onMissingPhoto: () -> Unit = {}): ShoppingList =
+        withCopies(readableThumbnail, onMissingPhoto) { repo.reuseList(original, name, date, it) }
+
+    fun saveAsTemplate(repo: ShoppingRepository, original: ShoppingList, name: String, replace: ShoppingList?,
+                       readableThumbnail: (File) -> Boolean, onMissingPhoto: () -> Unit = {}): ShoppingList =
+        withCopies(readableThumbnail, onMissingPhoto) { repo.saveAsTemplate(original, name, replace, it) }
+
+    fun createFromTemplate(repo: ShoppingRepository, original: ShoppingList, readableThumbnail: (File) -> Boolean,
+                           onMissingPhoto: () -> Unit = {}): TemplateResult =
+        withCopies(readableThumbnail, onMissingPhoto) { repo.createFromTemplate(original, it) }
+
+    private fun <T> withCopies(readableThumbnail: (File) -> Boolean, onMissingPhoto: () -> Unit,
+                               operation: ((ListItem, Uuid) -> ItemPhoto?) -> T): T {
         val copies = mutableListOf<Pair<Uuid, ItemPhoto>>()
         try {
-            return repo.reuseList(original, name, date) { old, newId ->
+            return operation { old, newId ->
                 val image = try {
                     if (!exists(old)) null else files.resolve(PhotoGroup.ITEM, old.id, requireNotNull(old.photoPath))
                         .takeIf { it.sha256() == old.photoSha256 }

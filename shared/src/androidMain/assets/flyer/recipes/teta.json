@@ -34,6 +34,7 @@
     },
     {
       "op": "emit",
+      "cover": "{leaflet.data.file.url}",
       "id": "{leaflet.data.link|base}",
       "name": "{leaflet.data.name}",
       "detail": "{leaflet.data.link}",

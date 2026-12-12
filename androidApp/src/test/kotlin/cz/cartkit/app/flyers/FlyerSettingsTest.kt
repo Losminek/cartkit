@@ -7,10 +7,22 @@ import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlin.test.*
 import org.testng.annotations.Test
 
 class FlyerSettingsTest {
+    @Test fun flyerDayChangesAtPragueMidnightInWinterAndSummer() = runBlocking {
+        for (midnight in listOf("2026-12-06T23:00:00Z", "2026-06-06T22:00:00Z")) {
+            val instant = java.time.Instant.parse(midnight)
+            val before = java.time.LocalDate.parse(midnight.substringBefore('T'))
+            val ticks = listOf(instant.toEpochMilli() - 1, instant.toEpochMilli()).iterator()
+            val days = withTimeout(1_000) { flyerDays(ticks::next).take(2).toList() }
+            assertEquals(listOf(before, before.plusDays(1)), days)
+        }
+    }
+
     @Test fun refreshWaitUsesOnlyTimeOnTheSameLocalDay() {
         val zone = java.time.ZoneId.of("Europe/Prague")
         val locale = java.util.Locale.forLanguageTag("cs-CZ")

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.cards.CardStorage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -15,6 +16,27 @@ import java.util.concurrent.TimeUnit
 class CardStoragePathsTest {
     private val storage = ListStorageRule()
     @get:Rule val rule: TestRule = storage
+
+    @Test fun firstRepositoryOpenRemovesAbandonedShareDraft() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val abandoned = storage.root.resolve("card-drafts/share-abandoned")
+        assertTrue(abandoned.mkdirs())
+        abandoned.resolve("card.zip").writeText("test")
+
+        CardStorage.repository(app)
+        assertFalse(abandoned.exists())
+    }
+
+    @Test fun firstRepositoryOpenPreservesShareDraftFromThisProcess() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val draft = CardStorage.photoScratch(app).resolve("share-active")
+        assertTrue(draft.mkdir())
+        val archive = draft.resolve("card.zip")
+        archive.writeText("test")
+
+        CardStorage.repository(app)
+        assertEquals("test", archive.readText())
+    }
 
     @Test fun bothPathsAreAvailableWhileStorageMonitorIsHeld() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application

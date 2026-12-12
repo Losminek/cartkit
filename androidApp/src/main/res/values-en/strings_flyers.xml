@@ -6,6 +6,7 @@
     <string name="fl_all_chains">Show all retailers</string>
     <string name="fl_storage_error">Flyer data could not be read or saved.</string>
     <string name="fl_none_selected">Choose retailers in Settings to see their flyers.</string>
+    <string name="fl_none_selected_title">No retailers followed yet</string>
     <string name="fl_disabled">This retailer is disabled in Settings.</string>
     <string name="fl_wait">Refresh available at %1$s</string>
     <string name="fl_updated">Updated %1$s</string>
@@ -53,6 +54,10 @@
     <string name="fl_manual">Manual refresh · %1$s</string>
     <string name="fl_available">now</string>
     <string name="fl_counter">%1$d / %2$d</string>
+    <plurals name="fl_page_position">
+        <item quantity="one">Page %1$d of %2$d page</item>
+        <item quantity="other">Page %1$d of %2$d pages</item>
+    </plurals>
     <string name="fl_jump">Jump to page</string>
     <string name="fl_page_number">Page number (1 to %1$d)</string>
     <string name="fl_go">Go</string>
@@ -72,4 +77,10 @@
     <string name="fl_refresh">Refresh flyers</string>
     <string name="fl_offline_empty">Connection failed. There are no saved flyers for this retailer.</string>
     <string name="fl_branch_action">%1$s · %2$s</string>
+    <plurals name="fl_issue_count">
+        <item quantity="one">%1$d flyer</item>
+        <item quantity="other">%1$d flyers</item>
+    </plurals>
+    <string name="fl_store_lists">Lists for this store</string>
+    <string name="fl_other_lists">Other lists</string>
 </resources>

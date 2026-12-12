@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import cz.cartkit.app.lists.OpenAisleOrders
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.activeStoreCards
 import cz.cartkit.app.cards.widget.CardDrawing
@@ -34,7 +35,13 @@ internal class WidgetFrames<T>(private val unbound: T) {
 
 internal val listFrames = WidgetFrames(WidgetDrawing(null, null, 0, emptyList()))
 
+// Assigned under CardStorage for initial reads and publications, including redraws
+// caused only by a released detail snapshot or a completed trip.
+private var listFrameVersion = 0L
+internal fun nextListFrameVersion() = ++listFrameVersion
+
 internal data class WidgetSnapshot(
+    val listVersion: Long,
     val version: Long,
     val lists: Result<Map<Int, WidgetDrawing>>,
     val single: Result<Map<Int, CardDrawing>>,
@@ -58,21 +65,23 @@ private fun CardWidgetKind.drawings(context: Context, tiles: Map<Uuid, CardTile>
         }
     }
 
-internal fun widgetSnapshot(app: Application): WidgetSnapshot = synchronized(CardStorage) {
+internal fun widgetSnapshot(app: Application, byAddition: Set<String> = emptySet()): WidgetSnapshot = synchronized(CardStorage) {
     val repo = CardStorage.repository(app)
     val lists = readKind {
         val saved = bindings(app).all
         if (saved.isNotEmpty()) cleanListPhotos(app)
-        buildMap {
+        val drawings = buildMap {
             for ((key, raw) in saved) {
                 val id = key.toIntOrNull() ?: continue
-                put(id, widgetDrawing(repo, canonicalId(raw)))
+                put(id, widgetDrawing(app, repo, canonicalId(raw), byAddition))
             }
         }
+        OpenAisleOrders.retainWidgets(app, drawings.values.mapNotNull { it.list })
+        drawings
     }
     val rows = readKind { repo.activeStoreCards() }
     val tiles = readKind { rows.getOrThrow().tilesById() }
-    WidgetSnapshot(CardStorage.version.value, lists,
+    WidgetSnapshot(nextListFrameVersion(), CardStorage.version.value, lists,
         readKind { CardWidgetKind.SINGLE.drawings(app, tiles.getOrThrow()) },
         readKind { CardWidgetKind.FAVORITES.drawings(app, tiles.getOrThrow()) }, rows)
 }

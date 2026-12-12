@@ -8,7 +8,7 @@
   („Sobota 6. 12.“) nebo **volný**.
 - Píše položky bodově: rychlé psaní, Enter = další položka, našeptávač z historie a volitelně
   množství a jednotka („2 ks“, „1 kg“) parsované z textu („2x mléko“).
-- Odškrtnuté položky se přesunou do sekce „V košíku (N)“. Obě části se řadí podle pozice a UUID.
+- Odškrtnuté položky se přesunou do sekce „V košíku (N)“. Košík se vždy řadí podle pozice a UUID. U zbývajících položek lze využít naučené pořadí obchodu (D51).
   Dlouhé podržení i vlastní akce přístupnosti otevřou úpravy, fotku, přesun nebo smazání.
   Akce Vrátit ve snackbaru vyžaduje shodnou revizi tombstonu a aktivní nearchivovaný seznam.
   Při chybějící fotce nebo miniatuře se položka vrátí bez médií. Obnova zálohy čekající vrácení ruší.
@@ -21,6 +21,58 @@
   „Použít znovu“ vytvoří seznam stejného typu, u denního nabídne datum.
   Aktivní položky zkopíruje v pořadí pozic jako nenakoupené, s novými UUID, vlastními kopiemi
   fotografií a zdrojem MANUAL. Odkaz na leták se do kopie nepřenáší.
+
+### Řazení podle obchodu (D51)
+
+Při odškrtávání v detailu nebo ve widgetu se telefon učí pořadí nákupu. Odškrtnutí z více
+seznamů jednoho obchodu se posuzují společně. Nákup se započítá od tří položek během alespoň
+dvou minut. Mezera delší než 45 minut oddělí další návštěvu. Po dvou nákupech se při otevření
+detailu použije pořadí prodejny, pokud už má dost dat. Jinak se použije pořadí obchodu.
+Položky bez shody v názvu, jeho prvním významovém slově nebo kategorii jsou nahoře.
+
+Štítek nad položkami uvádí počet nákupů. Vypnutím přepínače se detail i widget vrátí
+k pořadí přidání. Telefon si volbu pamatuje pro každý obchod zvlášť. Otevřený detail
+používá stejná naučená pořadí až do zavření, i když další nákup mezitím učení zpřesní.
+Pozice položek, revize i pořadí v textu a QR zůstávají při přepnutí stejné. Šablona
+zobrazuje položky podle přidání. Přepínač a reset obchodu nabízí až běžný nákupní seznam.
+
+V menu seznamu lze potvrdit „Zapomenout pořadí obchodu“. U obchodu s řetězcem tato akce
+vymaže také naučená pořadí prodejen celého řetězce. Nastavení → Seznamy → Smazat naučená
+pořadí vymaže učení všech obchodů včetně rozpracovaných nákupů. Položky a stav košíku
+zůstanou v seznamu. Pořadí se počítá pouze v telefonu a nepřenáší se zálohou.
+
+### Šablony nákupů (D50)
+
+V menu detailu seznamu vyberte **Uložit jako šablonu**. Název se předvyplní podle seznamu.
+Pokud už máte šablonu stejného typu a obchodu, můžete vybrat konkrétní šablonu k nahrazení
+nebo uložit další. Od 50 šablon lze stávající dál používat, přejmenovat, nahradit a smazat.
+Limit 50 platí při ukládání nové šablony. Obnova i sloučení zálohy zachovají všechny
+platné šablony, i když jejich výsledný počet překročí 50. Další novou šablonu lze uložit,
+až počet klesne pod 50.
+
+Sekce **Šablony** je nad aktivními seznamy a řadí názvy bez ohledu na velikost písmen a diakritiku.
+**Vytvořit** otevře cílový seznam a oznámí počet přidaných položek. Pokud některé přeskočí, uvede i jejich počet.
+U obchodu s aktivním seznamem přidá jen položky, které mezi nenakoupenými chybějí podle názvu.
+Jinak vznikne nový seznam s rozpočtem šablony. Denní seznam dostane dnešní datum v Praze.
+Položky se kopírují jako nenakoupené s vlastními fotkami, bez cen a bez odkazu na leták.
+Dlouhým podržením karty lze šablonu přejmenovat nebo po potvrzení smazat.
+
+### Odhad ceny seznamu a rozpočet (D52)
+
+Pokud má alespoň jedna položka cenu nebo je nastavený rozpočet, pod lištou detailu se zobrazí odhad za celý seznam
+a částka za odškrtnuté položky v košíku. U kusů, balení a množství bez jednotky se cena
+násobí množstvím (výchozí 1) a zaokrouhlí na haléře za položku. U hmotnosti a objemu se
+cena započítá jednou. V takovém případě nebo při chybějící ceně označí odhad znak ≈.
+Souhrn uvádí počet položek bez ceny i počet započtených prošlých cen, pokud se v seznamu vyskytují.
+
+V menu aktivního seznamu lze v **Rozpočet…** zadat kladnou částku do 99 999,99 Kč nebo uložený
+rozpočet odebrat. Pruh ukazuje podíl odhadu na rozpočtu. Text uvádí zbývající částku, při překročení
+ukáže rozdíl ve výstražné barvě. TalkBack přečte odhad, košík i stav rozpočtu společně.
+Doplnění existujícího seznamu ze šablony zachová jeho vlastní rozpočet.
+
+V dialogu **Upravit** lze cenu za položku zadat s čárkou i tečkou nebo ji vyprázdněním odebrat.
+Ruční položka může mít cenu bez data. U položky z letáku vyžaduje zadání ceny původní datum
+platnosti, které zůstane zachované i po odebrání ceny.
 
 ## 1a. Fotka u položky (D17)
 
@@ -52,7 +104,8 @@
 
 ## 2. Sdílení (D7)
 
-- Export začíná názvem na samostatném řádku, pak položkami v pořadí detailu, například
+- Export začíná názvem na samostatném řádku, pak nenakoupenými a nakonec nakoupenými položkami.
+  V každé skupině se pro text i QR používá pořadí přidání (pozice a UUID), například
   `- [ ] 2 ks mléko` a `- [x] 1,5 kg brambory`. Desetinný oddělovač odpovídá jazyku.
   Prázdný seznam se nesdílí. Volba příloh zkopíruje fotky do cache pro systémové sdílení.
 - Parser oddělí na začátku číslo s x/× nebo s jednotkou. Na konci rozpozná x/×, kusy a balení.

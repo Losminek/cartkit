@@ -63,7 +63,7 @@ class FlyerToListTest : ListDb() {
     }
 
     @Test fun fieldsSurviveEditsUndoAndBackup() {
-        val added = useCase.add(list.id, draft.copy(name = "?!"), "Lípa", "Položka z letáku Lípa")
+        val added = useCase.add(list.id, draft.copy(name = "?!", quantity = "2.5"), "Lípa", "Položka z letáku Lípa")
         assertEquals("Položka z letáku Lípa", added.text)
         val other = repo.createShoppingList("Další")
         val edited = repo.editListItem(added.id) { it.copy(text = "Upraveno") }
@@ -77,6 +77,7 @@ class FlyerToListTest : ListDb() {
         assertEquals(draft.key.branch, stored.flyerBranchId)
         assertEquals(draft.priceMinor, stored.offerPriceMinor)
         assertEquals(draft.validTo, stored.offerValidTo)
+        assertEquals("2.5", stored.quantity)
         assertEquals(added.flyerRef(), stored.flyerRef())
         val original = repo.snapshot()
         val json = original.encode()

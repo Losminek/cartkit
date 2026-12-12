@@ -355,6 +355,13 @@
         "token": {
           "$ref": "#/$defs/value"
         },
+        "cover": {
+          "description": "Šablona URL nebo 1–2 alternativy v pořadí od nejmenší obálky. Použije se první platná URL.",
+          "oneOf": [
+            { "$ref": "#/$defs/value" },
+            { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/value" } }
+          ]
+        },
         "count": {
           "$ref": "#/$defs/value"
         }

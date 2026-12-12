@@ -164,7 +164,7 @@ internal fun DataSnapshot.redactTombstones(now: Long) = copy(
         customerNumber = null, note = null, frontPhotoPath = null, backPhotoPath = null, customImagePath = null, lastUsedAt = null,
         validUntil = null, favorite = false, position = 0, barcodeEncoding = null, tileStyle = "AUTO") },
     lists = lists.map { if (it.deletedAt == null) it else it.copy(createdAt = 0, name = "", kind = ListKind.FREE, storeId = null,
-        date = null, archived = false, branchId = null) },
+        date = null, archived = false, branchId = null, template = false, budgetMinor = null) },
     watchTerms = watchTerms.map { if (it.deletedAt == null) it else it.copy(text = DELETED_WATCH_TEXT) },
     items = items.map {
         val deleted = it.deletedAt ?: return@map it

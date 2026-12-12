@@ -10,7 +10,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -18,6 +17,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import cz.cartkit.app.SettingAction
+import cz.cartkit.app.SettingSwitch
 import cz.cartkit.app.R
 import cz.cartkit.shared.flyer.*
 import java.time.Instant
@@ -36,10 +37,9 @@ internal fun FlyerSettings(openSelection: (String) -> Unit, initiallyExpanded: B
         }
     }
     val expansion = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
-    OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth().bringIntoViewRequester(settingsLocation).semantics { stateDescription = expansion }) {
-        Text(stringResource(R.string.fl_settings))
-        Icon(painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more), null)
-    }
+    SettingAction(R.string.fl_settings, R.drawable.ic_flyers, click = { expanded = !expanded },
+        modifier = Modifier.bringIntoViewRequester(settingsLocation).semantics { stateDescription = expansion },
+        trailing = if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more)
     if (!expanded) return
     ForegroundFlyers { model ->
         val state by model.state.collectAsState()
@@ -67,13 +67,9 @@ internal fun FlyerSettings(openSelection: (String) -> Unit, initiallyExpanded: B
                 WebChain(model, row, state.recipes?.release?.sequence, header = true, logos = false)
             }
             val label = stringResource(R.string.fl_kupi_setting)
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = label }
-                .toggleable(state.showKupi, role = Role.Switch) { enabled ->
-                    scope.launch { model.perform { model.showKupi(enabled) } }
-                }, verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f))
-                Switch(state.showKupi, onCheckedChange = null)
-            }
+            SettingSwitch(R.string.fl_kupi_setting, R.drawable.ic_flyers, state.showKupi,
+                onChange = { enabled -> scope.launch { model.perform { model.showKupi(enabled) } } },
+                modifier = Modifier.semantics { contentDescription = label })
         }
         Text(stringResource(R.string.fl_cache, Formatter.formatFileSize(LocalContext.current, state.bytes)))
         OutlinedButton(onClick = { confirm = true }) { Text(stringResource(R.string.fl_clear)) }

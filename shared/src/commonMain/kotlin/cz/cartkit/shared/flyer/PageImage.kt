@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+internal const val COVER_IMAGE_BYTES = 512 * 1024
 const val PAGE_IMAGE_BYTES = 8 * 1024 * 1024
 
 fun imageVariant(images: Map<String, String>, width: Int): String? {
@@ -27,18 +28,19 @@ internal fun PageImages.cropUrl(): String? {
     }.maxByOrNull { it.first }?.second
 }
 
-internal suspend fun pageImage(port: HttpPort, chain: String, url: String, redirects: Int = MAX_REDIRECTS): ByteArray {
+internal suspend fun pageImage(port: HttpPort, chain: String, url: String, redirects: Int = MAX_REDIRECTS,
+                               maxBytes: Int = PAGE_IMAGE_BYTES): ByteArray {
     val policy = UrlPolicy(chain)
     var target = policy.safeUrl(url)
     var contacted = false
     try {
         repeat(redirects + 1) { hop ->
             currentCoroutineContext().ensureActive()
-            val response = port.get(target, mapOf("User-Agent" to HTTP_USER_AGENT), PAGE_IMAGE_BYTES)
+            val response = port.get(target, mapOf("User-Agent" to HTTP_USER_AGENT), maxBytes)
             contacted = true
             when (response.status) {
                 in 200..299 -> {
-                    limit(response.body.size <= PAGE_IMAGE_BYTES, "Velký obrázek")
+                    limit(response.body.size <= maxBytes, "Velký obrázek")
                     if (LogoPolicy.type(response.body) == null) {
                         val head = response.body.decodeToString(endIndex = minOf(response.body.size, CHALLENGE_PREFIX))
                         if (isChallenge(head)) throw RecipeError("Výzva serveru",

@@ -12,6 +12,7 @@
     {"op": "each", "path": "group.flyers", "as": "flyer"},
     {
       "op": "emit",
+      "cover": "{flyer.thumbnailUrl}",
       "id": "{flyer.id}",
       "name": "{flyer.name}",
       "from": "{flyer.offerStartDate}",

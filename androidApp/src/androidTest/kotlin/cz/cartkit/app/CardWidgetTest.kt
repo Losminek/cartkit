@@ -123,6 +123,21 @@ class CardWidgetTest {
         }
     }
 
+    @Test fun listWidgetOffersActiveListAndHidesItsTemplate() {
+        val (list, template) = synchronized(CardStorage) {
+            val repo = storage.repo
+            val list = repo.createShoppingList("Výlet")
+            list to repo.saveAsTemplate(list, "Víkendový základ") { _, _ -> null }
+        }
+        val id = bind(ListWidgetReceiver::class.java)
+        configure(ListWidgetConfigActivity::class.java, id) { result ->
+            ready(list.name)
+            ui.onNodeWithText(template.name).assertDoesNotExist()
+            ui.onNodeWithText(list.name).performClick()
+            assertEquals(Activity.RESULT_OK, result.awaitResult().resultCode)
+        }
+    }
+
     @Test fun saveSingleCardAndDeleteBinding() {
         val kind = CardWidgetKind.SINGLE
         val id = bind(kind.receiver)

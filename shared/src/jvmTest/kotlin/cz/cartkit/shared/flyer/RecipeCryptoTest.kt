@@ -3,8 +3,11 @@ package cz.cartkit.shared.flyer
 import cz.cartkit.shared.backup.sha256
 import java.security.MessageDigest
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import kotlin.test.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 // Veřejné vektory RFC 8032 §7.1, TEST 1–3. Každý obsahuje jen veřejný klíč, zprávu a podpis.
 private val RFC8032_TEST_1 = listOf("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
@@ -18,6 +21,11 @@ private val RFC8032_TEST_3 = listOf("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3
     "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
 
 class RecipeCryptoTest {
+    private fun writePublicKey(path: Path, key: ByteArray): Path {
+        val der = "302a300506032b6570032100".hexToByteArray() + key
+        return Files.writeString(path, "-----BEGIN PUBLIC KEY-----\n" + Base64.getEncoder().encodeToString(der) + "\n-----END PUBLIC KEY-----\n")
+    }
+
     @Test fun streamFileAndRecipeDigestAgreeAcrossBuffers() = tempDir { dir ->
         val bytes = ByteArray(20_000) { (it * 31).toByte() }
         val file = Files.write(dir.resolve("payload"), bytes).toFile()
@@ -60,7 +68,7 @@ class RecipeCryptoTest {
         tempDir { elsewhere ->
             val original = Files.writeString(elsewhere.resolve("original"), "preserve")
             Files.createSymbolicLink(dir.resolve("manifest.json"), original)
-            val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", SCHEMA_2_MIN_APP.toString())
+            val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", COVER_MIN_APP.toString())
             assertEquals(BundleError.PATH, assertFailsWith<BundleException> { releaseCommand(args) }.reason)
             assertTrue(Files.isSymbolicLink(dir.resolve("manifest.json")))
             // Exercise the existing atomic publication guarantee if a link appears after preflight.
@@ -92,20 +100,18 @@ class RecipeCryptoTest {
     @Test fun releaseCliRoundTripAndDeterminism() = tempDir { dir ->
         val h = BundleHarness()
         for ((path, bytes) in apkBytes().files.toList().reversed()) Files.write(dir.resolve(path), bytes)
-        val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", SCHEMA_2_MIN_APP.toString())
+        val args = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", COVER_MIN_APP.toString())
         releaseCommand(args)
         val path = dir.resolve("manifest.json")
         val raw = Files.readAllBytes(path)
         releaseCommand(args)
         assertContentEquals(raw, Files.readAllBytes(path))
-        val paths = BundleVerifier(BcRecipeCrypto, SCHEMA_2_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(h.a.pub)).header(Envelope(raw, h.a.sign(raw))).files().map { it.path }
+        val paths = BundleVerifier(BcRecipeCrypto, COVER_MIN_APP, SUPPORTED_RECIPE_SCHEMA, listOf(h.a.pub)).header(Envelope(raw, h.a.sign(raw))).files().map { it.path }
         assertEquals(paths.sorted(), paths)
         val signature = h.a.sign(raw)
         Files.write(dir.resolve("manifest.sig"), signature)
         tempDir { keys ->
-            val pem = keys.resolve("public.pem")
-            val der = "302a300506032b6570032100".hexToByteArray() + h.a.pub
-            Files.writeString(pem, "-----BEGIN PUBLIC KEY-----\n" + Base64.getEncoder().encodeToString(der) + "\n-----END PUBLIC KEY-----\n")
+            val pem = writePublicKey(keys.resolve("public.pem"), h.a.pub)
             assertContentEquals(h.a.pub, publicKey(pem))
             releaseCommand(arrayOf("pubkey", pem.toString()))
             val verify = arrayOf("verify", dir.toString(), pem.toString())
@@ -114,17 +120,65 @@ class RecipeCryptoTest {
             releaseCommand(verify)
             tempDir { newer ->
                 for ((name, data) in apkBytes().files) Files.write(newer.resolve(name), data)
-                releaseCommand(arrayOf("manifest", newer.toString(), "3", issueTime, h.a.id, "--min-app", (SCHEMA_2_MIN_APP + 1).toString()))
+                releaseCommand(arrayOf("manifest", newer.toString(), "3", issueTime, h.a.id, "--min-app", (COVER_MIN_APP + 1).toString()))
                 Files.write(newer.resolve("manifest.sig"), h.a.sign(Files.readAllBytes(newer.resolve("manifest.json"))))
                 val command = arrayOf("verify", newer.toString(), pem.toString())
                 releaseCommand(command)
-                releaseCommand(command + arrayOf("--app-version", (SCHEMA_2_MIN_APP + 1).toString()))
+                releaseCommand(command + arrayOf("--app-version", (COVER_MIN_APP + 1).toString()))
                 assertContains(assertFailsWith<IllegalStateException> {
-                    releaseCommand(command + arrayOf("--app-version", SCHEMA_2_MIN_APP.toString()))
+                    releaseCommand(command + arrayOf("--app-version", COVER_MIN_APP.toString()))
                 }.message.orEmpty(), "NEWER_APP")
             }
         }
-        val active = h.manager.activate(BundleBytes(Envelope(raw, signature), directoryFiles(dir))).ok()
+        // Sada s obálkami vyžaduje aplikaci, která pole cover zná (COVER_MIN_APP).
+        val active = h.client(appVersion = COVER_MIN_APP).activate(BundleBytes(Envelope(raw, signature), directoryFiles(dir))).ok()
         assertEquals(3L, active.release.sequence)
+    }
+
+    @Test fun networkSetWithCoversRequiresAppThatKnowsCovers() = tempDir { dir ->
+        val h = BundleHarness()
+        for ((path, bytes) in apkBytes().files) Files.write(dir.resolve(path), bytes)
+        assertTrue(usesCover(apkBytes().files))
+        val old = arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", SCHEMA_2_MIN_APP.toString())
+        assertEquals(BundleError.VALIDATION, assertFailsWith<BundleException> { releaseCommand(old) }.reason)
+        releaseCommand(arrayOf("manifest", dir.toString(), "3", issueTime, h.a.id, "--min-app", COVER_MIN_APP.toString()))
+    }
+
+    @Test fun releaseCliChecksTemplateOnlyCoverForManifestAndSignedDirectory() = tempDir { dir ->
+        val signer = TestSigner()
+        val files = legacyApk().files + ("chains.json" to apkBytes().files.getValue("chains.json"))
+        for ((path, bytes) in files) Files.write(dir.resolve(path), bytes)
+        assertFalse(usesCover(files))
+        val manifest = arrayOf("manifest", dir.toString(), "3", issueTime, signer.id, "--min-app")
+        val path = dir.resolve("manifest.json")
+        val signature = dir.resolve("manifest.sig")
+        releaseCommand(manifest + SCHEMA_2_MIN_APP.toString())
+        Files.write(signature, signer.sign(Files.readAllBytes(path)))
+        verifyDirectory(dir, signer.pub, SCHEMA_2_MIN_APP).ok()
+
+        Files.delete(signature)
+        val template = dir.resolve("publitas.json")
+        Files.writeString(template, Files.readString(template).replaceFirst("\"id\":", "\"cover\": \"{base|base}\", \"id\":"))
+        val minimum = COVER_MIN_APP - 1
+        val rejected = assertFailsWith<BundleException> { releaseCommand(manifest + minimum.toString()) }
+        assertEquals(BundleError.VALIDATION, rejected.reason)
+        assertEquals("emit.cover vyžaduje --min-app ≥ $COVER_MIN_APP", rejected.message)
+        releaseCommand(manifest + COVER_MIN_APP.toString())
+        Files.write(signature, signer.sign(Files.readAllBytes(path)))
+        verifyDirectory(dir, signer.pub, COVER_MIN_APP).ok()
+
+        // Bypass makeManifest to exercise verify on an authentic but incompatible manifest.
+        val incompatible = bundle(signer, 3, directoryFiles(dir)) {
+            JsonObject(it + ("minAppVersionCode" to JsonPrimitive(minimum)))
+        }
+        Files.write(path, incompatible.envelope.manifest)
+        Files.write(signature, incompatible.envelope.signature)
+        tempDir { keys ->
+            val pem = writePublicKey(keys.resolve("public.pem"), signer.pub)
+            val failure = assertFailsWith<IllegalStateException> {
+                releaseCommand(arrayOf("verify", dir.toString(), pem.toString()))
+            }
+            assertContains(failure.message.orEmpty(), "Sestavte manifest znovu příkazem manifest … --min-app $COVER_MIN_APP (nebo vyšší).")
+        }
     }
 }

@@ -1,13 +1,13 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:padding="12dp" android:background="?android:attr/colorBackground">
+    android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_panel">
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="@string/widget_preview_title" android:textStyle="bold" android:textSize="16sp"
-        android:textColor="?android:attr/textColorPrimary" />
+        android:textColor="@color/widget_ink" />
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="@string/widget_preview_count" android:textColor="?android:attr/textColorSecondary" />
+        android:text="@string/widget_preview_count" android:textColor="@color/widget_muted" />
     <CheckBox android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="@string/widget_preview_milk" android:textColor="?android:attr/textColorPrimary" />
+        android:text="@string/widget_preview_milk" android:textColor="@color/widget_ink" />
     <CheckBox android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="@string/widget_preview_bread" android:textColor="?android:attr/textColorPrimary" />
+        android:text="@string/widget_preview_bread" android:textColor="@color/widget_ink" />
 </LinearLayout>

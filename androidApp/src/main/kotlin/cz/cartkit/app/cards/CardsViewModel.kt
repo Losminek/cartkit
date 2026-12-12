@@ -1,6 +1,7 @@
 package cz.cartkit.app.cards
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -11,8 +12,6 @@ import cz.cartkit.app.media.PhotoCodec
 import cz.cartkit.app.media.PreparedPhoto
 import cz.cartkit.app.nav.AppTarget
 import cz.cartkit.app.nav.quickCard
-import cz.cartkit.shared.backup.ImportFailure
-import cz.cartkit.shared.backup.ImportIssue
 import cz.cartkit.shared.card.*
 import cz.cartkit.shared.FieldLimits
 import cz.cartkit.shared.StaleCardDraft
@@ -27,7 +26,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -65,6 +69,7 @@ data class CardFieldError(val field: CardField, val message: Int)
 data class CardsState(
     val rows: List<StoreCard> = emptyList(), val page: Page = Page.GRID,
     val favoriteChains: Set<String> = emptySet(),
+    val openings: Map<String, Long> = emptyMap(), val undoId: Uuid? = null,
     val selected: Uuid? = null, val draft: Draft? = null, val error: Int? = null,
     val invalidCode: BarcodeError? = null, val fieldError: CardFieldError? = null, val validationAttempt: Long = 0,
     val busy: Boolean = false,
@@ -73,6 +78,19 @@ data class CardsState(
 )
 
 internal data class CardMedia(val files: PhotoFiles, val logos: CardLogos)
+
+internal data class BarcodeInput(val format: String, val value: String, val encoding: String?) {
+    constructor(card: Card) : this(card.barcodeFormat, card.barcodeValue, card.barcodeEncoding)
+
+    fun render(): RenderedBarcode {
+        val type = BarcodeFormat.entries.find { it.name == format }
+        val square = type == BarcodeFormat.AZTEC || type == BarcodeFormat.QR_CODE || type == BarcodeFormat.DATA_MATRIX
+        val image = generateBarcode(type, value, encoding, 720, if (square) 720 else 240)
+        return RenderedBarcode(this, (image as? BarcodeImage.Ready)?.matrix?.toBitmap())
+    }
+}
+
+internal data class RenderedBarcode(val input: BarcodeInput, val bitmap: Bitmap?)
 
 class CardsViewModel internal constructor(private val app: Application, changes: Flow<Long>?) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, CardStorage.version)
@@ -83,6 +101,15 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     private val scanner: BarcodeScanner by lazy { NativeScanner() }
     private val mutable = MutableStateFlow(CardsState())
     val state = mutable.asStateFlow()
+    internal val detailBarcode by lazy {
+        state.map { current ->
+            if (current.page == Page.DETAIL) current.rows.find { it.card.id == current.selected }?.let { BarcodeInput(it.card) }
+            else null
+        }.distinctUntilChanged().map { it?.render() }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
+    private var deletion: cz.cartkit.shared.CardDeletion? = null
+    private var deletionGeneration = 0L
     private var pendingTarget: (() -> Unit)? = null
     private data class Capture(val file: File, val slot: PhotoSlot, val draftId: Uuid)
     private var pendingCapture: Capture? = null
@@ -93,24 +120,24 @@ class CardsViewModel internal constructor(private val app: Application, changes:
 
     private fun observeStorage(changes: Flow<Long>) {
         viewModelScope.launch {
-            var first = true
             changes.collect {
                 try {
-                    val (latest, favorites, cleanupFailed) = io {
-                        val rows = rows()
-                        var failed = false
-                        if (first) {
-                            mutableMedia.value = CardMedia(files, CardStorage.logos(app))
+                    val cleanupFailed = if (mutableMedia.value == null) {
+                        val (media, failed) = io {
+                            val media = CardMedia(files, CardStorage.logos(app))
                             CardStorage.photoScratch(app)
-                            failed = runCatching { cleanPhotos() }.isFailure
-                            first = false
+                            media to runCatching { cleanPhotos() }.isFailure
                         }
-                        Triple(rows, repo.stores().filter { it.favorite }.mapNotNull { it.chainId }.toSet(), failed)
+                        mutableMedia.value = media
+                        failed
+                    } else false
+                    val (latest, openings, favorites) = io {
+                        Triple(rows(), repo.usageCounts(), repo.stores().filter { it.favorite }.mapNotNull { it.chainId }.toSet())
                     }
                     mutable.update { state ->
                         if (state.page == Page.DETAIL && latest.none { it.card.id == state.selected })
-                            state.copy(rows = latest, favoriteChains = favorites, page = Page.GRID, selected = null)
-                        else state.copy(rows = latest, favoriteChains = favorites, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
+                            state.copy(rows = latest, openings = openings, favoriteChains = favorites, page = Page.GRID, selected = null)
+                        else state.copy(rows = latest, openings = openings, favoriteChains = favorites, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
@@ -122,7 +149,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     private fun rows() = repo.activeStoreCards()
     private fun cleanPhotos() {
         val keep = repo.cards().flatMap { listOfNotNull(it.frontPhotoPath, it.backPhotoPath, it.customImagePath) }
-        files.collect(PhotoGroup.CARD, keep.toSet())
+        files.collect(PhotoGroup.CARD, keep.toSet() + CardStorage.retainedPhotoPaths())
     }
 
     private fun action(external: Boolean = false, block: suspend () -> Unit) {
@@ -147,7 +174,12 @@ class CardsViewModel internal constructor(private val app: Application, changes:
         }
     }
 
-    fun begin() { mutable.update { it.copy(page = Page.STORES, draft = Draft(), error = null) } }
+    fun begin() {
+        val current = state.value
+        if (current.busy && !current.resolvingTarget) return
+        current.draft?.prepared?.values?.forEach { it.discard() }
+        mutable.update { it.copy(page = Page.STORES, draft = Draft(), error = null) }
+    }
     fun choose(chain: Chain?, customName: String = "") = action {
         val existing = chain?.let { c -> io { repo.stores().firstOrNull { it.chainId == c.id } } }
         mutable.update { it.copy(page = Page.METHOD, draft = Draft(originalStore = existing, chain = chain?.id,
@@ -193,13 +225,8 @@ class CardsViewModel internal constructor(private val app: Application, changes:
 
     /** Caller holds CardStorage from target lookup through publication. */
     private fun openActive(id: Uuid): List<StoreCard> {
-        try {
-            repo.markCardUsed(id)
-            CardStorage.changed()
-        } catch (failure: ImportFailure) {
-            // A card at the sync limit is still readable.
-            if (failure.issue != ImportIssue.SYNC_RANGE) throw failure
-        }
+        repo.markCardUsed(id, allowReadAtSyncLimit = true)
+        CardStorage.changed()
         return rows()
     }
 
@@ -255,6 +282,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
         mutable.update { it.copy(rows = refreshed) }
     }
     fun edit(row: StoreCard) {
+        if (state.value.busy) return
         val (card, store) = row
         val paths = buildMap {
             card.frontPhotoPath?.let { put(PhotoSlot.FRONT, it) }
@@ -337,14 +365,43 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     }
 
     fun delete(id: Uuid) = action {
-        val (refreshed, cleanupFailed) = io {
-            repo.deleteCard(id)
+        val (refreshed, undoId, cleanupFailed) = io {
+            val deleted = repo.deleteCardForUndo(id)
+            deletion = deleted
+            deletionGeneration = CardStorage.restoreGeneration
+            if (deleted == null) CardStorage.releaseUndoPhotos(this)
+            else CardStorage.retainUndoPhotos(this, with(deleted.card) { listOfNotNull(frontPhotoPath, backPhotoPath, customImagePath) })
+            val cleanupFailed = deleted == null && runCatching { cleanPhotos() }.isFailure
             CardStorage.changed()
-            rows() to runCatching { cleanPhotos() }.isFailure
+            Triple(rows(), deleted?.card?.id, cleanupFailed)
         }
-        mutable.update { it.copy(rows = refreshed, selected = null, page = Page.GRID,
+        mutable.update { it.copy(rows = refreshed, selected = null, page = Page.GRID, undoId = undoId,
             error = if (cleanupFailed) R.string.photo_cleanup else null) }
     }
+
+    fun finishDeletion(id: Uuid, undo: Boolean) {
+        viewModelScope.launch {
+            try {
+                io {
+                    val deleted = deletion?.takeIf { it.card.id == id } ?: return@io
+                    try {
+                        if (undo) {
+                            if (deletionGeneration != CardStorage.restoreGeneration) throw StaleCardDraft()
+                            repo.undoCardDeletion(deleted)
+                            CardStorage.changed()
+                        }
+                    } finally {
+                        CardStorage.releaseUndoPhotos(this@CardsViewModel)
+                        deletion = null
+                        cleanPhotos()
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
+            finally { mutable.update { if (it.undoId == id) it.copy(undoId = null) else it } }
+        }
+    }
+
     fun removePhoto(slot: PhotoSlot) {
         state.value.draft?.prepared?.get(slot)?.discard()
         field { d -> d.copy(paths = d.paths - slot, prepared = d.prepared - slot) }
@@ -410,6 +467,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
         }
     }
     override fun onCleared() {
+        CardStorage.releaseUndoPhotos(this)
         pendingCapture?.file?.delete()
         state.value.draft?.prepared?.values?.forEach { it.discard() }
         super.onCleared()

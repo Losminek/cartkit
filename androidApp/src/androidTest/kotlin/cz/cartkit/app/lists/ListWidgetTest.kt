@@ -23,6 +23,7 @@ import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.lists.widget.*
+import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.model.ShoppingList
 import kotlin.coroutines.CoroutineContext
 import kotlin.uuid.Uuid
@@ -122,23 +123,44 @@ class ListWidgetTest {
     }
 
     @Test fun drawingLimitsVisibleRowsAndTracksArchiveAndDeletion() {
+        val app = ui.activity.application
         synchronized(CardStorage) {
             val repo = storage.repo
+            val template = repo.saveAsTemplate(list, "Šablona") { _, _ -> null }
+            assertNull(widgetDrawing(app, repo, template.id).list)
             val checked = repo.itemsForList(list.id).single()
             repo.setItemChecked(list.id, checked.id, true)
             val added = (1..101).map { repo.createListItem(list.id, "Čaj $it") }
-            assertNull(widgetDrawing(repo, null).selected)
-            val shown = widgetDrawing(repo, list.id)
+            assertNull(widgetDrawing(app, repo, null).selected)
+            val shown = widgetDrawing(app, repo, list.id)
             assertEquals(101, shown.remaining)
             assertEquals(added.take(100), shown.rows)
             repo.setArchived(list, true)
-            val archived = widgetDrawing(repo, list.id)
+            val archived = widgetDrawing(app, repo, list.id)
             assertTrue(archived.list!!.archived)
             assertTrue(archived.rows.isEmpty())
             repo.deleteShoppingList(list.id)
-            val missing = widgetDrawing(repo, list.id)
+            val missing = widgetDrawing(app, repo, list.id)
             assertNull(missing.list)
             assertEquals(list.id, missing.selected)
+        }
+    }
+
+    @Test fun finishingAStoreTripRequestsAWidgetRedraw() {
+        val app = ui.activity.application
+        synchronized(CardStorage) {
+            val repo = CardStorage.repository(app)
+            val store = repo.createStore("U Lípy", 42)
+            val shopping = repo.createShoppingList("Víkend", ListKind.STORE, store.id)
+            val row = repo.createListItem(shopping.id, "Čaj")
+            drain()
+            val before = draws
+            assertTrue(repo.setItemChecked(shopping.id, row.id, true))
+            drain()
+            assertEquals(before, draws)
+            repo.setArchived(shopping, true)
+            drain()
+            assertEquals(before + 1, draws)
         }
     }
 

@@ -15,4 +15,11 @@ class OfferEditPriceTest {
         assertEquals("12,90", editPrice(1290, Locale.forLanguageTag("cs-CZ")))
         assertEquals("12.90", editPrice(1290, Locale.ENGLISH))
     }
+
+    @Test fun prefilledPriceCanBeSavedWithArabicDigitsConfigured() {
+        val locale = Locale.forLanguageTag("ar-EG-u-nu-arab")
+        val price = editPrice(1205, locale)
+        assertEquals("12.05", price)
+        assertEquals(1205L, manualPrice(price))
+    }
 }

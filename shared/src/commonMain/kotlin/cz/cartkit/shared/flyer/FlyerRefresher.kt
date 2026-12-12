@@ -87,6 +87,8 @@ class FlyerRefresher(
     }
 
     suspend fun onOpen(chains: Set<String>, selected: Set<String>, manualChain: String? = null,
+                       coverSelected: suspend (String) -> Boolean = { it in selected },
+                       listStored: suspend () -> Unit = {},
                        completed: suspend (String, RefreshOutcome) -> Unit = { _, _ -> }): Map<String, RefreshOutcome> {
         val supported = chains.intersect(IN_APP_FLYER_CHAINS)
         if (supported.isEmpty()) return emptyMap()
@@ -94,11 +96,14 @@ class FlyerRefresher(
         try { checkRecipes() } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The active local recipe set remains usable. */ }
         return eligible.associateWith { chain ->
-            refresh(chain, selected, manual = chain == manualChain).also { completed(chain, it) }
+            refresh(chain, selected, manual = chain == manualChain, coverSelected = coverSelected, listStored = listStored)
+                .also { completed(chain, it) }
         }
     }
 
-    suspend fun refresh(chain: String, selected: Set<String>, manual: Boolean): RefreshOutcome {
+    suspend fun refresh(chain: String, selected: Set<String>, manual: Boolean,
+                        coverSelected: suspend (String) -> Boolean = { it in selected },
+                        listStored: suspend () -> Unit = {}): RefreshOutcome {
         if (chain !in selected || chain !in IN_APP_FLYER_CHAINS)
             return RefreshOutcome.Deferred(RefreshDecision(RefreshReason.NOT_SELECTED))
         while (true) {
@@ -117,6 +122,11 @@ class FlyerRefresher(
             }
             try {
                 val result = exclusive { refreshList(chain, selected, manual) }
+                if (result is RefreshOutcome.Finished && result.result is FlyerResult.Success &&
+                    result.batch != null && currentCoroutineContext()[WatchTransfer] == null) {
+                    listStored()
+                    refreshCovers(result.batch, result.result.value, coverSelected)
+                }
                 finishFlight(chain, mine)
                 mine.result.complete(result)
                 return result
@@ -168,6 +178,42 @@ class FlyerRefresher(
         }
         clean(chain)
         return RefreshOutcome.Finished(result, batch)
+    }
+
+    /** D45 serializes each cover with both metadata and other media. Releasing the gate
+     * between covers lets a queued page request proceed before the next thumbnail. */
+    private suspend fun refreshCovers(batch: WatchBatch, rows: List<FlyerMeta>, selected: suspend (String) -> Boolean) {
+        val chain = batch.chain
+        for (row in rows.filter { it.cover != null }.distinctBy { it.cover }.take(8)) {
+            currentCoroutineContext().ensureActive()
+            val key = FlyerKey(chain, batch.branch, row.id)
+            val url = requireNotNull(row.cover)
+            try {
+                val continueBatch = exclusive {
+                    if (!branchAllowed(active(), key) || !serverRestriction(cache.state(chain), now()).allowed) return@exclusive false
+                    val path = files.path(chain, url)
+                    val needsDownload = cacheLock.withLock { cache.flyer(key)?.cover == url && files.read(path) == null }
+                    if (!selected(chain)) return@exclusive false
+                    if (!needsDownload) return@exclusive true
+                    // This flight still owns the list. An intervening page contact only
+                    // invalidates the watch continuation; later covers must not revive it.
+                    val continuation = batch.takeIf { contacts.value[chain]?.batch === it }
+                    val port = policyPort(key, images, before = {}, batch = continuation,
+                        contact = { cache.recordContact(chain, now()) },
+                        throttle = { cache.mediaFailure(key, it, now(), image = true, reportBranch = false) })
+                    val bytes = pageImage(port, chain, url, redirects = 0, maxBytes = COVER_IMAGE_BYTES)
+                    cacheLock.withLock {
+                        if (cache.flyer(key)?.cover != url || row.to < today()) return@withLock
+                        val room = FLYER_CACHE_BYTES - bytes.size
+                        if (files.sizes().values.sum() > room) cache.clean(files, today(), viewer?.key, chain, room)
+                        if (files.sizes().values.sum() <= room) files.write(path, bytes)
+                    }
+                    true
+                }
+                if (!continueBatch) return
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the list and its successful branch receipt. */ }
+        }
     }
 
     internal suspend fun productActions(key: FlyerKey, allowNetwork: suspend () -> Boolean): FlyerActions = exclusive {
@@ -441,6 +487,10 @@ class FlyerRefresher(
     }
 
     fun cachedMetadata(key: FlyerKey): FlyerMeta? = cache.flyer(key)?.meta()
+
+    suspend fun cachedCover(key: FlyerKey): ByteArray? = cacheLock.withLock {
+        cache.flyer(key)?.cover?.let { files.read(files.path(key.chain, it)) } ?: cachedImage(key, 1)
+    }
 
     suspend fun cachedPage(key: FlyerKey, number: Int): ByteArray? = cacheLock.withLock {
         cachedImage(key, number)

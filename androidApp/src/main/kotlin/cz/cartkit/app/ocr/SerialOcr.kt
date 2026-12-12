@@ -16,7 +16,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** The worker unregisters the JNI callback before clearing/recycling the native object. */
-internal class OcrCall(private val deadline: TimeMark) {
+internal class OcrCall(private val deadline: TimeMark, val observePass: OcrPassObserver? = null) {
     @Volatile var best: OcrResult? = null
         private set
 
@@ -62,10 +62,12 @@ internal class SerialOcr(
     private var active: OcrCall? = null
     private var pending: CompletableDeferred<OcrOutcome>? = null
 
-    override suspend fun recognize(image: OcrImage): OcrOutcome {
+    override suspend fun recognize(image: OcrImage) = recognize(image, null)
+
+    suspend fun recognize(image: OcrImage, observePass: OcrPassObserver?): OcrOutcome {
         image.failure()?.let { return OcrOutcome.Failure(it) }
         // The native worker and the caller share one deadline, including time queued at the gate.
-        val call = OcrCall(TimeSource.Monotonic.markNow() + timeoutMillis.milliseconds)
+        val call = OcrCall(TimeSource.Monotonic.markNow() + timeoutMillis.milliseconds, observePass)
         return try {
             withTimeoutOrNull(timeoutMillis) {
                 gate.lock()

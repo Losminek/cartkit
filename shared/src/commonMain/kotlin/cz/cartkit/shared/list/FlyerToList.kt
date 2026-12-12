@@ -20,7 +20,7 @@ fun offerState(validTo: String, today: String) =
 
 data class FlyerListDraft(val key: FlyerKey, val source: ItemSource, val page: Int?, val area: NormRect?,
                          val name: String, val priceMinor: Long?, val validTo: String,
-                         val productPageMissing: Boolean = false)
+                         val productPageMissing: Boolean = false, val quantity: String? = null)
 
 interface FlyerItemPhoto {
     fun publish(owner: Uuid): ItemPhoto
@@ -74,7 +74,7 @@ class FlyerToList(private val repo: ShoppingRepository) {
                         require(it.source == PhotoSource.FLYER)
                     }
                     row.withFlyerRef(ref).withPhoto(attachment).copy(offerPriceMinor = draft.priceMinor,
-                        offerValidTo = draft.validTo)
+                        offerValidTo = draft.validTo, quantity = draft.quantity)
                 }
             }
         } catch (failure: Exception) {

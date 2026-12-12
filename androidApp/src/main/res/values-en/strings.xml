@@ -150,6 +150,31 @@
     <string name="list_reused_without_photo">The list was copied. Some photos are missing or damaged.</string>
     <string name="list_date_pattern">EEEE, MMM d</string>
     <string name="list_empty">Empty list</string>
+    <string name="templates">Templates</string>
+    <string name="template_name">Template name</string>
+    <string name="template_save">Save as template</string>
+    <string name="template_save_new">Save as new</string>
+    <string name="template_replace">Replace template %1$s</string>
+    <string name="template_create">Create</string>
+    <string name="template_create_from">Create from template %1$s</string>
+    <string name="template_actions">Template options</string>
+    <string name="template_delete_confirm">Delete template %1$s?</string>
+    <string name="template_limit">You can save up to 50 templates.</string>
+    <string name="list_budget_menu">Budget…</string>
+    <string name="list_budget">Budget</string>
+    <string name="list_budget_amount">Budget (CZK)</string>
+    <string name="list_budget_remove">Remove budget</string>
+    <string name="list_budget_remaining">%1$s remaining</string>
+    <string name="list_budget_over">over budget by %1$s</string>
+    <string name="list_price_requires_date">A flyer item needs an expiry date to have a price.</string>
+    <plurals name="template_added">
+        <item quantity="one">Added %1$d item.</item>
+        <item quantity="other">Added %1$d items.</item>
+    </plurals>
+    <plurals name="template_created">
+        <item quantity="one">Added %1$d, %2$d item was already on the list.</item>
+        <item quantity="other">Added %1$d, %2$d items were already on the list.</item>
+    </plurals>
     <plurals name="list_archive_count">
         <item quantity="one">Archive · %1$d list</item>
         <item quantity="other">Archive · %1$d lists</item>
@@ -190,6 +215,18 @@
     <string name="export_data_size">There are too many records. Backup data exceeds 5 MiB.</string>
     <string name="export_entity_count">The number of stores, cards, lists or items exceeds the backup limit.</string>
     <string name="export_missing_item_photo">An item photo file is missing.</string>
+    <string name="list_total_estimate">Estimate %1$s</string>
+    <string name="list_total_approx">Estimate ≈ %1$s</string>
+    <string name="list_total_approx_spoken">Estimate approximately %1$s</string>
+    <string name="list_total_cart">in cart %1$s</string>
+    <plurals name="list_total_missing">
+        <item quantity="one">%1$d item without a price</item>
+        <item quantity="other">%1$d items without a price</item>
+    </plurals>
+    <plurals name="list_total_expired">
+        <item quantity="one">%1$d expired price</item>
+        <item quantity="other">%1$d expired prices</item>
+    </plurals>
     <plurals name="list_remaining">
         <item quantity="one">%1$d of %2$d remaining</item>
         <item quantity="other">%1$d of %2$d remaining</item>
@@ -279,7 +316,6 @@
     <string name="format_rss_14">GS1 DataBar</string>
     <string name="format_rss_expanded">GS1 DataBar Expanded</string>
     <string name="store_search">Search stores</string>
-    <string name="store_yours">Your stores</string>
     <string name="store_add_custom">Add “%1$s” as a custom store</string>
     <string name="fl_logo_count">Logos in this bundle: %1$d</string>
     <string name="store_avatar">%1$s, %2$s</string>
@@ -294,4 +330,12 @@
     <string name="category_fuel">Fuel</string>
     <string name="category_kids">Toys and children</string>
     <string name="category_other">Other</string>
+    <string name="list_aisle_failed">Could not load or change the store order.</string>
+    <string name="list_by_addition">Addition order</string>
+    <string name="list_aisle_forget">Forget store order</string>
+    <string name="list_aisle_reset_all">Clear learned orders</string>
+    <string name="list_aisle_confirm_store">Forget the learned order for %1$s?</string>
+    <string name="list_aisle_confirm_chain">Forget the learned order for %1$s and all branches of its chain?</string>
+    <string name="list_aisle_confirm_all">Clear learned orders and pending learning data for all stores?</string>
+    <string name="list_aisle_order">Store order · shopping trips: %d</string>
 </resources>

@@ -58,10 +58,13 @@ internal fun WatchHeader(open: Boolean, show: () -> Unit) {
             style = MaterialTheme.typography.headlineMedium)
         if (!open) {
             val count = state.hits.count { it.seenAt == null }
-            TextButton(onClick = show) {
-                Icon(painterResource(R.drawable.ic_reminder), null)
-                Text(stringResource(R.string.watch_title))
-                if (count > 0) Badge { Text(count.toString()) }
+            FilledTonalButton(onClick = show, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(painterResource(R.drawable.ic_reminder), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.watch_title), style = MaterialTheme.typography.bodyMedium)
+                if (count > 0) Badge(Modifier.padding(start = 4.dp).sizeIn(minWidth = 22.dp, minHeight = 22.dp)) {
+                    Text(count.toString(), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -70,7 +73,8 @@ internal fun WatchHeader(open: Boolean, show: () -> Unit) {
 @Composable
 internal fun WatchlistScreen(visit: Long) {
     val vm = model()
-    val state by vm.state.collectAsState()
+    // Keep the interval builder and its deferred item lambdas on the same publication.
+    val state = vm.state.collectAsState().value
     val added by vm.addedTo.collectAsState()
     val prompt by vm.prompt.collectAsState()
     val error by vm.error.collectAsState()
@@ -109,9 +113,11 @@ internal fun WatchlistScreen(visit: Long) {
     var viewerPage by rememberSaveable { mutableIntStateOf(-1) }
     var diagnostics by remember { mutableStateOf(false) }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Button(onClick = { editingId = null; edit = true }) { Text(stringResource(R.string.watch_new_term)) } }
+        item(key = "new-term", contentType = "action") {
+            Button(onClick = { editingId = null; edit = true }) { Text(stringResource(R.string.watch_new_term)) }
+        }
         for (term in state.terms) {
-            item(term.id.toString()) {
+            item(key = term.id.toString(), contentType = "term") {
                 Column {
                     val ids = term.chains.split(',').filter(String::isNotEmpty)
                     val requested = ids.ifEmpty { state.selected.sorted() }
@@ -133,7 +139,10 @@ internal fun WatchlistScreen(visit: Long) {
                     }
                 }
             }
-            items(state.hits.filter { it.termId == term.id }) { hit ->
+            items(state.hitsByTerm[term.id].orEmpty(), key = { hit ->
+                // Bundle-saveable composite primary key from Watch.sq.
+                arrayListOf(hit.termId.toString(), hit.chainId, hit.branchId, hit.flyerId, hit.hitKey)
+            }, contentType = { "hit" }) { hit ->
                 val title = state.titles[hit.key()].orEmpty()
                 val label = if (hit.source == "PAGE_TEXT") stringResource(R.string.watch_page, hit.page ?: 1L) else hit.label
                 val price = hit.price?.let { displayCzk(it, locale) }
@@ -151,7 +160,7 @@ internal fun WatchlistScreen(visit: Long) {
                 }
             }
         }
-        item {
+        item(key = "settings", contentType = "settings") {
             Toggle(stringResource(R.string.watch_background), state.bg, change = ::background)
             Toggle(stringResource(R.string.watch_metered), state.mobile) { vm.setMetered(it) }
             if (state.mobile) Text(stringResource(R.string.watch_metered_usage))

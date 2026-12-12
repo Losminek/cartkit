@@ -6,6 +6,7 @@
     <string name="fl_all_chains">Zobrazit všechny řetězce</string>
     <string name="fl_storage_error">Data letáků se nepodařilo načíst nebo uložit.</string>
     <string name="fl_none_selected">V Nastavení vyberte řetězce, jejichž letáky chcete sledovat.</string>
+    <string name="fl_none_selected_title">Zatím nesledujete žádný řetězec</string>
     <string name="fl_disabled">Řetězec není vybraný v Nastavení.</string>
     <string name="fl_wait">Obnovit půjde v %1$s</string>
     <string name="fl_updated">Aktualizováno %1$s</string>
@@ -53,6 +54,12 @@
     <string name="fl_manual">Ruční obnova · %1$s</string>
     <string name="fl_available">nyní</string>
     <string name="fl_counter">%1$d / %2$d</string>
+    <plurals name="fl_page_position">
+        <item quantity="one">Stránka %1$d, celkem %2$d stránka</item>
+        <item quantity="few">Stránka %1$d, celkem %2$d stránky</item>
+        <item quantity="many">Stránka %1$d, celkem %2$d stránky</item>
+        <item quantity="other">Stránka %1$d, celkem %2$d stránek</item>
+    </plurals>
     <string name="fl_jump">Přejít na stránku</string>
     <string name="fl_page_number">Číslo stránky (1 až %1$d)</string>
     <string name="fl_go">Přejít</string>
@@ -74,4 +81,12 @@
     <string name="fl_refresh">Obnovit letáky</string>
     <string name="fl_offline_empty">Připojení se nezdařilo. Pro tento řetězec nejsou uložené žádné letáky.</string>
     <string name="fl_branch_action">%1$s · %2$s</string>
+    <plurals name="fl_issue_count">
+        <item quantity="one">%1$d leták</item>
+        <item quantity="few">%1$d letáky</item>
+        <item quantity="many">%1$d letáků</item>
+        <item quantity="other">%1$d letáků</item>
+    </plurals>
+    <string name="fl_store_lists">Seznamy pro obchod</string>
+    <string name="fl_other_lists">Ostatní</string>
 </resources>

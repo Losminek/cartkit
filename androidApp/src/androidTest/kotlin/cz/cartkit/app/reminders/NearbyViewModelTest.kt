@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.R
@@ -15,6 +16,7 @@ import cz.cartkit.app.reminders.nearby.LocationFix
 import cz.cartkit.app.reminders.nearby.LocationPort
 import cz.cartkit.app.reminders.nearby.NearbyViewModel
 import cz.cartkit.app.reminders.nearby.lastNearbyAttempt
+import cz.cartkit.app.reminders.nearby.nearbySuggestionsEnabled
 import cz.cartkit.shared.reminder.Coordinates
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
@@ -57,7 +59,6 @@ class NearbyViewModelTest {
     private var previousAttempt: Long? = null
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync { action() }
     private fun start() = main { registry.handleLifecycleEvent(Lifecycle.Event.ON_START) }
-    private fun stop() = main { registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP) }
     private fun store() = synchronized(CardStorage) { storage.repo.snapshot().stores.single() }
 
     @Before fun setup() = runBlocking {
@@ -82,6 +83,8 @@ class NearbyViewModelTest {
     @After fun reset() {
         main { registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
         runBlocking {
+            // This fixture constructs the ViewModel without a ViewModelStore owner.
+            model.viewModelScope.coroutineContext.job.cancelAndJoin()
             app.reminderStore.edit { prefs ->
                 val saved = previous
                 if (saved == null) prefs.remove(nearbySuggestions) else prefs[nearbySuggestions] = saved
@@ -121,101 +124,140 @@ class NearbyViewModelTest {
         assertEquals(saved.rev + 1, store().rev)
     }
 
-    // The JUnit timeout guards the whole test if an expected event never occurs.
-    @Test(timeout = 60_000) fun suggestionsUseStartedLifecycleThrottleAndOneHourDismissal() = runBlocking {
+    private suspend fun <T> step(name: String, limitMs: Long, action: suspend () -> T): T = try {
+        withTimeout(limitMs) { action() }
+    } catch (e: TimeoutCancellationException) {
+        throw AssertionError("$name timed out after $limitMs ms (clock=$now, state=${model.state.value})", e)
+    } catch (e: AssertionError) {
+        throw AssertionError("$name: ${e.message}", e)
+    }
+
+    // Ten I/O steps at 15 s plus STOP at 20 s, with headroom for JUnit.
+    @Test(timeout = 180_000) fun suggestionsUseStartedLifecycleThrottleAndOneHourDismissal() = runBlocking {
         val shop = store()
         suspend fun awaitShopBanner() = model.state.first { it.banner?.store?.id == shop.id }
-        storage.repo.editStore(shop.id) { it.copy(latitude = point.latitude, longitude = point.longitude) }
-        main { model.enable(true) }
-        app.reminderStore.data.first { it[nearbySuggestions] == true }
-        assertEquals(0, calls)
-        start()
-        assertNotNull(awaitShopBanner().banner?.cardId)
-        stop()
-        assertNull(model.state.value.banner)
-        now = 599_997L
-        start()
-        awaitShopBanner()
-        assertEquals(1, calls)
-        main { model.hide() }
-        assertNull(model.state.value.banner)
-        val dismissalEnds = now + 3_600_000L
-        stop()
-
-        // reserveAttempt reads the first instant. Only the subsequent display decision
-        // for the cached shop can read the last millisecond of the ten-minute interval.
-        nextClockRead.set(599_998L)
-        now = 599_999L
-        start()
-        lastClockRead.first { it == 599_999L }
-        main {
-            assertNull(model.state.value.banner)
-            assertEquals(1, calls)
+        suspend fun enter() = withContext(Dispatchers.Main) {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            assertEquals(Lifecycle.State.STARTED, registry.currentState)
         }
-        stop()
+        suspend fun leave() = withContext(Dispatchers.Main) {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            assertEquals(Lifecycle.State.CREATED, registry.currentState)
+            assertNull(model.state.value.banner)
+        }
 
-        now = 600_000L
+        step("Enable suggestions while stopped", 15_000) {
+            storage.repo.editStore(shop.id) { it.copy(latitude = point.latitude, longitude = point.longitude) }
+            withContext(Dispatchers.Main) { model.enable(true) }
+            app.reminderStore.nearbySuggestionsEnabled().first { it }
+            assertEquals(true, app.reminderStore.data.first()[nearbySuggestions])
+            assertEquals(0, calls)
+        }
+        step("First START shows the shop and card", 15_000) {
+            enter()
+            assertNotNull(awaitShopBanner().banner?.cardId)
+            leave()
+        }
+        now = 599_997L
+        val dismissalEnds = now + 3_600_000L
+        step("Return within ten minutes and dismiss the cached shop", 15_000) {
+            enter()
+            awaitShopBanner()
+            assertEquals(1, calls)
+            withContext(Dispatchers.Main) { model.hide() }
+            assertNull(model.state.value.banner)
+            leave()
+        }
+        step("Reservation at 599999 ms is throttled and the cached shop stays hidden", 15_000) {
+            // The first read is in the reservation. The distinct second instant acknowledges
+            // that refresh reached the display decision even though the banner stays null.
+            nextClockRead.set(599_999L)
+            now = 600_000L
+            enter()
+            lastClockRead.first { it == 600_000L }
+            withContext(Dispatchers.Main) {
+                assertNull(model.state.value.banner)
+                assertEquals(1, calls)
+            }
+            assertEquals(0L, app.reminderStore.data.first()[lastNearbyAttempt])
+            leave()
+        }
+
         val entered = CompletableDeferred<Long>()
         val cancelled = CompletableDeferred<Pair<CancellationException, Long>>()
-        fix = {
-            // readFix's coroutine timeout uses real time. The throttle clock above is frozen.
-            entered.complete(SystemClock.uptimeMillis())
-            try {
-                awaitCancellation()
-            } catch (cause: CancellationException) {
-                cancelled.complete(cause to SystemClock.uptimeMillis())
-                throw cause
+        val startedAt = step("Reservation at 600000 ms starts a location request", 15_000) {
+            fix = {
+                entered.complete(SystemClock.uptimeMillis())
+                try {
+                    awaitCancellation()
+                } catch (cause: CancellationException) {
+                    cancelled.complete(cause to SystemClock.uptimeMillis())
+                    throw cause
+                }
             }
+            enter()
+            val started = entered.await()
+            assertEquals(600_000L, app.reminderStore.data.first()[lastNearbyAttempt])
+            started
         }
-        start()
-        val startedAt = entered.await()
-        main {
-            assertFalse("Request ended before ON_STOP", cancelled.isCompleted)
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        }
-        val (cause, cancelledAt) = cancelled.await()
-        assertFalse("readFix timed out: $cause", cause is TimeoutCancellationException)
-        val elapsedMs = cancelledAt - startedAt
-        assertTrue("Cancellation took ${elapsedMs}ms", elapsedMs < 20_000L)
-        assertNull(model.state.value.banner)
-
-        now = dismissalEnds - 2
-        fix = {
-            // Only the display decision after this fix can see the final millisecond.
-            now = dismissalEnds - 1
-            LocationFix(point, 5.0)
-        }
-        start()
-        lastClockRead.first { it == dismissalEnds - 1 }
-        // The decision publishes the banner on Main immediately after reading the clock.
-        main { assertNull(model.state.value.banner) }
-        stop()
-        now = dismissalEnds
-        start()
-        awaitShopBanner()
-        assertEquals(3, calls)
-        stop()
-        now += 600_000L
-        val distant = CompletableDeferred<Unit>()
-        fix = { distant.complete(Unit); LocationFix(point.copy(latitude = point.latitude + 0.02), 5.0) }
-        start()
-        distant.await()
-        main { assertNull(model.state.value.banner) }
-        stop()
-        main { model.enable(false) }
-        app.reminderStore.data.first { it[nearbySuggestions] == false }
-        assertTrue(model.state.value.enabled)
-        val checksBeforeStart = precisionChecks
-        val before = calls
-        now += 600_000L
-        start()
-        model.state.first { !it.enabled }
-        main {
+        step("STOP cancels the pending request before its location timeout", 20_000) {
+            withContext(Dispatchers.Main) {
+                assertFalse("Request ended before ON_STOP", cancelled.isCompleted)
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                assertEquals(Lifecycle.State.CREATED, registry.currentState)
+            }
+            val (cause, cancelledAt) = cancelled.await()
+            assertFalse("readFix timed out: $cause", cause is TimeoutCancellationException)
+            val elapsedMs = cancelledAt - startedAt
+            assertTrue("Cancellation took ${elapsedMs}ms", elapsedMs < 20_000L)
             assertNull(model.state.value.banner)
-            assertEquals(checksBeforeStart, precisionChecks)
-            assertEquals(before, calls)
         }
-        stop()
+        step("Last millisecond of dismissal keeps the shop hidden", 15_000) {
+            now = dismissalEnds - 2
+            fix = {
+                now = dismissalEnds - 1
+                LocationFix(point, 5.0)
+            }
+            enter()
+            lastClockRead.first { it == dismissalEnds - 1 }
+            withContext(Dispatchers.Main) { assertNull(model.state.value.banner) }
+            leave()
+        }
+        step("Dismissal expires at exactly one hour", 15_000) {
+            now = dismissalEnds
+            enter()
+            awaitShopBanner()
+            assertEquals(3, calls)
+            leave()
+        }
+        step("Distant fix leaves the banner hidden", 15_000) {
+            now += 600_000L
+            val distant = CompletableDeferred<Unit>()
+            fix = { distant.complete(Unit); LocationFix(point.copy(latitude = point.latitude + 0.02), 5.0) }
+            enter()
+            distant.await()
+            withContext(Dispatchers.Main) { assertNull(model.state.value.banner) }
+            leave()
+        }
+        step("Disable suggestions while stopped", 15_000) {
+            withContext(Dispatchers.Main) { model.enable(false) }
+            app.reminderStore.nearbySuggestionsEnabled().first { !it }
+            assertEquals(false, app.reminderStore.data.first()[nearbySuggestions])
+            assertTrue(model.state.value.enabled)
+        }
+        step("Next START observes disabled suggestions without accessing location", 15_000) {
+            val checksBeforeStart = precisionChecks
+            val before = calls
+            now += 600_000L
+            enter()
+            model.state.first { !it.enabled }
+            withContext(Dispatchers.Main) {
+                assertNull(model.state.value.banner)
+                assertEquals(checksBeforeStart, precisionChecks)
+                assertEquals(before, calls)
+            }
+            leave()
+        }
     }
 
     @Test fun noFixCancelsTheOutstandingRequestAndLeavesStoreUnchanged() = runBlocking {

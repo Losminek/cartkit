@@ -2,6 +2,8 @@ package cz.cartkit.app.reminders.nearby
 
 import android.app.Application
 import android.os.SystemClock
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.lifecycle.AndroidViewModel
@@ -19,6 +21,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal val lastNearbyAttempt = longPreferencesKey("nearby_elapsed_ms")
+
+// On a cold subscription DataStore can read the old file while a write already has
+// its new version. Queue the initial read behind that write before acting on the opt-in.
+internal fun DataStore<Preferences>.nearbySuggestionsEnabled(): Flow<Boolean> =
+    data.withIndex().map { (index, snapshot) ->
+        val prefs = if (index == 0) updateData { it } else snapshot
+        prefs[nearbySuggestions] == true
+    }.distinctUntilChanged()
 
 internal data class NearbyScreen(
     val enabled: Boolean = false,
@@ -48,7 +58,7 @@ internal class NearbyViewModel(
         foreground = scope
         scope.launch {
             try {
-                app.reminderStore.data.map { it[nearbySuggestions] == true }.distinctUntilChanged().collectLatest { enabled ->
+                app.reminderStore.nearbySuggestionsEnabled().collectLatest { enabled ->
                     mutable.update { it.copy(enabled = enabled, banner = null) }
                     if (!enabled) {
                         match = null

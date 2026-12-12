@@ -1,0 +1,31 @@
+ALTER TABLE shoppingList ADD COLUMN template INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shoppingList ADD COLUMN budgetMinor INTEGER;
+
+CREATE TABLE aisleCheck (
+    listId TEXT NOT NULL,
+    itemId TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    branchScope TEXT,
+    nameKey TEXT NOT NULL,
+    headKey TEXT,
+    categoryKey TEXT,
+    checkedAt INTEGER NOT NULL,
+    PRIMARY KEY (listId, itemId)
+);
+
+CREATE INDEX aisleCheckByTime ON aisleCheck(listId, checkedAt);
+
+CREATE TABLE aisleRank (
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    rank REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    seenAt INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+);
+
+CREATE TABLE aisleScope (
+    scope TEXT NOT NULL PRIMARY KEY,
+    sessions INTEGER NOT NULL,
+    lastAt INTEGER NOT NULL
+);

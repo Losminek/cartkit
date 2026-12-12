@@ -156,6 +156,7 @@ internal class Run(
         for ((key, expr) in step) {
             length += when (key) {
                 "images", "variants" -> imageUrls(step, env, urls, env["imageOrigin"].scalar()).values.sumOf { it.length }
+                "cover" -> env.coverUrl(step, urls)?.length ?: 0
                 "searchLayer" -> 0 // D40. Fetched text has independent per-page and phase limits.
                 "overlay" -> pageOverlay(step, env, urls, env["imageOrigin"].scalar())?.length ?: 0
                 else -> env.render(expr.string(), urls)?.length ?: 0

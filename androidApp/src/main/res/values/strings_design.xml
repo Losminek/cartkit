@@ -1,0 +1,21 @@
+<resources>
+    <string name="validity_starts">Začíná %1$s</string>
+    <string name="validity_ends_today">Končí dnes</string>
+    <string name="empty_wallet_hint">Přidejte první kartu, ať ji máte u pokladny po ruce.</string>
+    <string name="empty_wallet_import">Používáte Catimu? V Nastavení můžete importovat její zálohu.</string>
+    <string name="flyer_open_for_store">Otevřít leták obchodu %1$s</string>
+    <string name="list_left">Zbývá</string>
+    <string name="list_cart_subtitle">%1$s, %2$d v košíku</string>
+    <string name="list_cart_count">%1$d v košíku</string>
+    <string name="list_from_screenshot">Ze snímku obrazovky</string>
+    <string name="list_from_flyer">Z letáku</string>
+    <string name="list_recent">Naposledy</string>
+    <string name="dialog_close">Zavřít</string>
+    <string name="list_no_recent">Zatím tu nejsou žádné nákupy.</string>
+    <string name="list_offer_expired">Platnost skončila %1$s</string>
+    <string name="settings_appearance">Vzhled</string>
+    <string name="settings_about">O aplikaci</string>
+    <string name="lists_by_day">Podle dne</string>
+    <string name="lists_by_store">Podle obchodu</string>
+    <string name="lists_free">Volné seznamy</string>
+</resources>

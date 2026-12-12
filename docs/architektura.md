@@ -8,9 +8,17 @@
 
 Identitu obchodů, karet, seznamů a položek určuje UUID. Záznamy nesou čas změny, revizi a při smazání tombstone. Obnova používá tyto údaje při sloučení. Fotografie a miniatury se ukládají do soukromých souborů aplikace. Uživatelský ZIP přenáší snapshot a média podle [formátu zálohy](funkce/zalohy-migrace.md). Relační model je v [SQLDelight schématu](../shared/src/commonMain/sqldelight/cz/cartkit/shared/model/Shopping.sq).
 
+Šablona nákupu je archivovaný seznam s příznakem `template`. Má vlastní UUID a kopie fotografií položek. Rozpočet seznamu je volitelná částka v haléřích. Obojí se přenáší v záloze. Při doplnění existujícího seznamu se zachová jeho rozpočet.
+
+Místní tabulky `aisleCheck`, `aisleRank` a `aisleScope` uchovávají rozpracovaná odškrtnutí a naučené pořadí obchodu či prodejny. Po dvou použitelných nákupech může aplikace zobrazit položky podle tohoto pořadí. Widget si v soukromých předvolbách ukládá počet započtených nákupů a snímek naučeného pořadí. Původní pozice zůstávají podkladem pro sdílení a zálohu.
+
+Tabulka `cardUsage` uchovává počet otevření pro každou kartu na tomto zařízení. Peněženka je sčítá podle obchodu. Tabulka je mimo datový model zálohy a synchronizace.
+
 ## 3. Letáky a hlídání
 
 Interpret přijímá katalog, recepty a šablony jako data. Před síťovým požadavkem omezuje cílové hosty i rozpočet. Stránky, nabídky a časy obnov se ukládají lokálně. Z výřezu stránky vytvoří aplikace položku seznamu po potvrzení náhledu. Hledané výrazy se vyhodnocují nad místními daty. [Formát a ověření receptů](funkce/letaky.md) · [Přidání z letáku](funkce/letak-do-seznamu.md) · [Hlídání akcí](funkce/watchlist.md)
+
+Při úspěšné obnově seznamu v popředí se stáhnou dostupné obálky z povolených hostů letáků. Adresa obálky patří k místnímu záznamu letáku, obrázek do cache. Síťová sada s polem `emit.cover` musí vyžadovat alespoň `versionCode 10100`. Přibalenou sadu dodává přímo příslušné APK.
 
 ## 4. Rozhraní Androidu
 

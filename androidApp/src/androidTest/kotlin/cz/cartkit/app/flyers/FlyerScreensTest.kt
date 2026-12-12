@@ -9,6 +9,7 @@ import android.os.Process
 import androidx.compose.ui.geometry.Offset
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -83,7 +84,7 @@ class FlyerScreensTest {
         model = ui.runOnIdle {
             val f = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = FlyersViewModel { env.services } as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = FlyersViewModel(env.now::get) { env.services } as T
             }
             ViewModelProvider(ui.activity, f)[FlyersViewModel::class.java]
         }
@@ -91,7 +92,12 @@ class FlyerScreensTest {
 
     private fun label(id: Int, vararg args: Any) = ui.activity.getString(id, *args)
     private fun click(id: Int) {
-        val button = ui.onNode(hasText(label(id)) and hasClickAction())
+        val matcher = when (id) {
+            R.string.form_back, R.string.fl_jump -> hasContentDescription(label(id))
+            R.string.fs_add -> hasTestTag("save-flyer-item") and hasText(label(id))
+            else -> hasText(label(id))
+        }
+        val button = ui.onNode(matcher and hasClickAction())
         if (!button.isDisplayed()) button.performScrollTo()
         button.performClick()
     }
@@ -109,6 +115,25 @@ class FlyerScreensTest {
         ui.onNodeWithTag("flyer-list").performTouchInput { swipeDown() }
     }
     private fun listCalls() = env.requests.count { "/overview?" in it }
+
+    @Test fun expiredFlyerDisappearsAtPragueMidnightWithoutAnotherRequest() {
+        val midnight = env.end.plusDays(1).atStartOfDay(java.time.ZoneId.of("Europe/Prague")).toInstant().toEpochMilli()
+        env.now.set(midnight - 60_000)
+        runBlocking { env.services.preferences.edit { it[selectionKey] = setOf("lidl") } }
+        tab(R.string.flyers)
+        expect(env.title)
+        expect(label(R.string.validity_ends_today))
+        waitFor { ui.onAllNodesWithTag("flyer-list").fetchSemanticsNodes().isNotEmpty() }
+        val requests = env.requests.toList()
+        val checks = env.recipeChecks.get()
+
+        env.now.set(midnight)
+        ui.mainClock.advanceTimeBy(60_000)
+        expect(label(R.string.fl_empty))
+        ui.onNodeWithText(env.title).assertDoesNotExist()
+        assertEquals(requests, env.requests.toList())
+        assertEquals(checks, env.recipeChecks.get())
+    }
 
     private fun openSyntheticPage(): SemanticsNodeInteraction {
         env.largePage = true
@@ -267,11 +292,12 @@ class FlyerScreensTest {
         fun field(id: Int) = ui.onNode(hasSetTextAction() and hasText(label(id)))
         field(R.string.item_name).performTextReplacement("Zachovaný výřez")
         field(R.string.fs_price).performTextReplacement("23,50")
+        field(R.string.item_quantity).performTextReplacement("2,5")
         expect(label(R.string.fs_target, "Sadová", target.name))
         val photo = requireNotNull(model.editor.preview.value?.photo)
         storage.repo.deleteShoppingList(target.id)
         val replacement = storage.repo.createShoppingList("Náhradní seznam")
-        val add = ui.onNode(hasText(label(R.string.fs_add)) and hasClickAction())
+        val add = ui.onNode(hasTestTag("save-flyer-item") and hasText(label(R.string.fs_add)) and hasClickAction())
         add.performScrollTo().performClick()
         val choose = hasText("Vybrat cílový seznam") or hasText("Choose a destination list")
         waitFor { ui.onAllNodes(choose).fetchSemanticsNodes().isNotEmpty() }
@@ -295,14 +321,39 @@ class FlyerScreensTest {
         assertEquals(replacement.id, item.listId)
         assertEquals("Zachovaný výřez", item.text)
         assertEquals(2350L, item.offerPriceMinor)
+        assertEquals("2.5", item.quantity)
         assertTrue(storage.root.resolve(requireNotNull(item.photoPath)).isFile)
         assertTrue(storage.root.resolve(requireNotNull(item.thumbnailPath)).isFile)
         assertScratchEmpty()
     }
 
+    @Test fun openingFlyersFromAListUsesThatListAndShowReturnsToIt() {
+        val target = storage.repo.createShoppingList("Výlet do kopců")
+        env.largePage = true
+        env.testOcr = OcrPort { OcrOutcome.Failure(OcrFailure.TIMEOUT) }
+        tab(R.string.lists)
+        expect(target.name)
+        ui.onNodeWithText(target.name).performClick()
+        ui.onNodeWithText(label(R.string.list_from_flyer)).performScrollTo().performClick()
+        expect(env.title)
+        ui.onNodeWithText(env.title).performClick()
+        val page = label(R.string.fl_page_desc, 1, 4)
+        waitFor { ui.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
+        wholePage(ui.onNodeWithContentDescription(page))
+        waitFor { model.editor.preview.value?.target == target.id }
+        ui.onNode(hasSetTextAction() and hasText(label(R.string.item_name))).performTextReplacement("Ovesné vločky")
+        click(R.string.fs_add)
+        expect(label(R.string.fs_added, target.name))
+        click(R.string.fs_show)
+        expect(label(R.string.item_input))
+        expect("Ovesné vločky")
+        assertEquals(target.id, storage.repo.listItems().single().listId)
+    }
+
     @Test fun accessibleCropCanBeEditedRotatedSavedAndReopenedOffline() {
         val target = storage.repo.createShoppingList("Košík")
         storage.repo.createShoppingList("Druhý seznam")
+        val template = storage.repo.saveAsTemplate(target, "Šablona na víkend") { _, _ -> null }
         env.testOcr = OcrPort {
             OcrOutcome.Failure(OcrFailure.TIMEOUT)
         }
@@ -322,13 +373,15 @@ class FlyerScreensTest {
         val current = requireNotNull(model.editor.preview.value)
         assertNull(current.target)
         ui.onNodeWithText(label(R.string.list_new_for, "Sadová")).performScrollTo().performClick()
+        expect(target.name)
+        ui.onNodeWithText(template.name).assertDoesNotExist()
         ui.onNodeWithText(target.name).performClick()
         ui.activityRule.scenario.recreate()
         expect(target.name)
         field(R.string.item_name).assertTextContains(itemName)
         field(R.string.fs_price).assertTextContains("19,90")
         // Two activation callbacks before recomposition exercise the synchronous write guard.
-        val action = ui.onNodeWithText(label(R.string.fs_add)).fetchSemanticsNode()
+        val action = ui.onNode(hasTestTag("save-flyer-item") and hasText(label(R.string.fs_add))).fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!
         ui.runOnIdle { action(); action() }
         expect(label(R.string.fs_added, target.name))
@@ -355,7 +408,9 @@ class FlyerScreensTest {
         waitFor { ui.onAllNodesWithContentDescription(second).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before, env.requests.toList())
         // The list toolbar behind the photo dialog has its own Back action.
-        val dialogBack = ui.onNode(hasAnyAncestor(isDialog()) and hasText(label(R.string.form_back)) and hasClickAction())
+        // Since 1.1 the viewer toolbar has a Back icon; the "page gone" dialog keeps its Back text button.
+        val back = label(R.string.form_back)
+        val dialogBack = ui.onNode(hasAnyAncestor(isDialog()) and (hasContentDescription(back) or hasText(back)) and hasClickAction())
         dialogBack.performClick()
         val cache = storage.root.resolve("flyers")
         val pageFile = cache.resolve(DiskFlyerImages(cache.toPath()).path("lidl", "https://imgproxy.leaflets.schwarz/test/2"))
@@ -370,7 +425,7 @@ class FlyerScreensTest {
         assertEquals(before, env.requests.toList())
         dialogBack.performClick()
         click(R.string.item_photo_close)
-        click(R.string.list_more)
+        ui.onNodeWithContentDescription(label(R.string.list_more)).performClick()
         click(R.string.list_share_photos)
         expect(label(R.string.fs_share_notice))
         assertScratchEmpty()
@@ -545,6 +600,7 @@ class FlyerScreensTest {
         runBlocking { env.services.preferences.edit { it[selectionKey] = emptySet() } }
         tab(R.string.flyers)
         expect(label(R.string.fl_none_selected))
+        expect(label(R.string.fl_none_selected_title))
         click(R.string.fl_settings)
         waitFor { ui.onAllNodes(hasText("Sadová") and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(hasText("Sadová") and isToggleable()).assertIsOff()
@@ -707,7 +763,7 @@ class FlyerScreensTest {
         assertEquals(before, env.requests.size)
         ui.onNodeWithContentDescription(firstPage).performTouchInput { swipeLeft() }
         expect(label(R.string.fl_offline))
-        expect(label(R.string.fl_web))
+        ui.onNodeWithContentDescription(label(R.string.fl_web)).assertHasClickAction()
         assertEquals(before + 1, env.requests.size)
     }
 
@@ -717,10 +773,18 @@ class FlyerScreensTest {
         ui.onNodeWithText(env.title).performClick()
         fun page(n: Int) = label(R.string.fl_page_desc, n, 4)
         fun waitPage(n: Int) = waitFor { ui.onAllNodesWithContentDescription(page(n)).fetchSemanticsNodes().isNotEmpty() }
+        fun assertCounter(n: Int) {
+            val position = ui.activity.resources.getQuantityString(R.plurals.fl_page_position, 4, n, 4)
+            ui.onNodeWithContentDescription(label(R.string.fl_jump)).assertHasClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, position))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        }
         waitPage(1)
+        assertCounter(1)
         assertEquals(1, env.requests.count { "/test/" in it })
         ui.onNodeWithContentDescription(page(1)).performTouchInput { swipeLeft() }
         waitPage(2)
+        assertCounter(2)
         env.badPage = 4
         val viewerWindow = ui.runOnIdle { WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() } }
         click(R.string.fl_jump)
@@ -753,6 +817,7 @@ class FlyerScreensTest {
         env.now.addAndGet(31_000)
         retryPage()
         waitPage(4)
+        assertCounter(4)
         assertEquals(3, pageFourRequests())
         ui.activityRule.scenario.recreate()
         waitPage(4)

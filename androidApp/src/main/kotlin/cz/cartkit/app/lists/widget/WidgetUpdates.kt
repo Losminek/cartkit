@@ -46,13 +46,13 @@ internal class WidgetUpdates(
 }
 
 internal fun widgetUpdates(app: Application) = WidgetUpdates(widgetScope, timeoutMillis = 5 * KIND_TIMEOUT_MS) {
-    val snapshot = widgetSnapshot(app)
+    val snapshot = withWidgetOrder(app) { byAddition -> widgetSnapshot(app, byAddition) }
     fun installed(provider: Class<out GlanceAppWidgetReceiver>) =
         AppWidgetManager.getInstance(app).getAppWidgetIds(ComponentName(app, provider)).isNotEmpty()
 
     redrawPass(KIND_TIMEOUT_MS, lists = {
         if (installed(ListWidgetReceiver::class.java)) {
-            listFrames.publish(snapshot.version, snapshot.lists.getOrThrow())
+            listFrames.publish(snapshot.listVersion, snapshot.lists.getOrThrow())
             ListWidget().updateAll(app)
         }
     }, card = {

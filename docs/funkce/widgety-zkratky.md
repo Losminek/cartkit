@@ -13,7 +13,12 @@ Widgety seznamu a karet používají AndroidX Glance.
 V 05 je widget seznamu ve stylu Systémový. Při vložení vyžaduje výběr aktivního
 nearchivovaného seznamu. Hlavička otevře detail, „+“ zaměří vstup. Při šířce pod 110 dp mají název a tlačítko vlastní řádky.
 Launcher může widget zúžit až na 64 dp. Zbývající počet zahrnuje
-všechny nenakoupené položky, posouvat lze prvních 100. U fotografie se zobrazí ikona.
+všechny nenakoupené položky. Widget vybere prvních 100 až po seřazení. U seznamu obchodu
+použije stejné pořadí podle uliček a stejnou uloženou volbu „Podle přidání“ jako detail.
+Při otevřeném detailu používají oba jeho snímek naučeného pořadí. Při nákupu pouze z plochy
+si widget pamatuje zobrazené pořadí. I když první klepnutí po několika dnech uzavře minulý
+nákup, zbývající položky drží pořadí až do uzavření rozpracovaného nákupu. Odškrtnutí z plochy
+se započítává do učení stejně jako klepnutí v aplikaci. U fotografie se zobrazí ikona.
 Bez výběru nebo po ztrátě seznamu (včetně nahrazení zálohy) nabídne widget konfiguraci.
 Archivovaný seznam otevře jen ke čtení. Od API 31 vykresluje launcher XML náhled
 v jazyce systému. Umístěný widget používá jazyk aplikace. Při rozdílném nastavení

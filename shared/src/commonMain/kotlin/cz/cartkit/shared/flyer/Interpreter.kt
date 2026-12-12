@@ -51,7 +51,7 @@ class Interpreter(
                 if (flyers.size == REFRESH_FLYERS) omitted++
                 else {
                     val flyer = FlyerMeta(id, out.required("name"), from, to,
-                        out.value("region"), out.value("detail"), out.value("token"), out.integer("count"))
+                        out.value("region"), out.value("detail"), out.value("token"), out.integer("count"), env.coverUrl(step, urls))
                     account()
                     flyers += flyer
                 }

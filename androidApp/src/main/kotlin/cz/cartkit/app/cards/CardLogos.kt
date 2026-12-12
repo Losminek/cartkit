@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.*
 internal class CardLogos(
     bundles: RecipeBundles?,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val logosEnabled: Flow<Boolean> = flowOf(true),
     private val checkRecipes: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -38,12 +39,13 @@ internal class CardLogos(
     }
 
     // Při zapnutých logách sleduje karty obrazovka. Běžící kontrolu drží CardStorage i po odchodu.
-    // O termínu dalšího kontaktu rozhoduje společný plánovač Karet a Letáků.
+    // Volbu čteme před předáním plánovači, aby mohl zaznamenat skutečný výsledek pokusu.
     @Synchronized private fun requestCheck() {
         if (checkJob?.isActive == true) return
         checkJob = scope.launch {
-            try { checkRecipes() }
-            catch (e: CancellationException) { throw e }
+            try {
+                if (logosEnabled.first()) checkRecipes()
+            } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Dlaždice dál používají aktivní sadu. */ }
         }
     }

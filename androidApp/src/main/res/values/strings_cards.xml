@@ -1,0 +1,18 @@
+<resources>
+    <string name="cards_frequent">Často používané</string>
+    <string name="cards_count">Karty: %1$d</string>
+    <string name="cards_picker_favorites">Oblíbené</string>
+    <string name="cards_all_categories">Vše</string>
+    <string name="card_more_actions">Další akce karty</string>
+    <string name="card_full_code">Kód přes celou obrazovku</string>
+    <string name="card_share">Sdílet kartu</string>
+    <string name="card_share_contents">Příjemci předáte číslo karty a uložené číslo zákazníka, fotky a poznámku.</string>
+    <string name="card_share_omitted">Některé fotky se nepodařilo přečíst a v archivu budou chybět.</string>
+    <string name="card_deleted_message">Karta byla smazána</string>
+    <string name="card_photos_title">Fotky karty</string>
+    <string name="card_add_photo">Přidat fotku</string>
+    <string name="card_last_used">Naposledy použita %1$s</string>
+    <string name="card_details_section">Údaje karty</string>
+    <string name="card_appearance_section">Vzhled karty</string>
+    <string name="card_shop_section">Obchod</string>
+</resources>

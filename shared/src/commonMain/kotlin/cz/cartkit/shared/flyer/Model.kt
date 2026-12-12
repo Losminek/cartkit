@@ -2,7 +2,7 @@ package cz.cartkit.shared.flyer
 
 data class FlyerMeta(
     val id: String, val name: String, val from: String, val to: String, val region: String?,
-    val detail: String? = null, val token: String? = null, val count: Int? = null
+    val detail: String? = null, val token: String? = null, val count: Int? = null, val cover: String? = null
 )
 data class PageRef(val number: Int, val images: Map<String, String>, val text: String?, val overlay: String? = null,
                    val blocks: List<PennyTextBlock> = emptyList(), val searchChecked: Boolean = false, val cropVariant: String? = null,

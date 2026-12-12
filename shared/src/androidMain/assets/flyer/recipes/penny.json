@@ -11,6 +11,7 @@
     {"op": "dates", "value": "{tile.content.1.text}"},
     {
       "op": "emit",
+      "cover": "{tile.content.0.linkUrl|base}/files/assets/flash/pages/page0001_s.png",
       "id": "{tile.content.0.kontentId}",
       "name": "Penny leták {tile.content.1.text}",
       "from": "{dayFrom}",

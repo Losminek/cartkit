@@ -121,7 +121,7 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
 
     private val date = LocalDate.now(ZoneId.of("Europe/Prague"))
     private val start = date.minusDays(1)
-    private val end = date.plusDays(10)
+    val end = date.plusDays(10)
     private val detail = "https://endpoints.leaflets.schwarz/synthetic-pages"
     private val png by lazy {
         val b = Bitmap.createBitmap(if (largePage) 2000 else 32, if (largePage) 3000 else 48, Bitmap.Config.ARGB_8888)
@@ -179,6 +179,7 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
                     "\u0002" + (1..text.length).joinToString("\u0003") { (it * 10).toString() }
                 okJson("2\n" + block("Hruška", 350) + "\n" + block("23,50", 500))
             }
+            url == "https://files.rewe.co.at/PennyIntLeaflet/CZ/test/files/assets/flash/pages/page0001_s.png" -> HttpResult(200, image(1))
             url.contains("/page-html5-substrates/") -> HttpResult(200, image(1))
             url == "https://www.billa.cz/api/content/page?slug=akcni-letaky" ->
                 okJson("""[{"component":"teaser","linkPage":"/letaky-billa"}]""")
@@ -219,7 +220,7 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
     private val prefs = PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) {
         root.resolve("selection.preferences_pb")
     }
-    val services = FlyerServices(repo, bundles, service, prefs, { scheduler().state().primary }, now::get,
+    val services = FlyerServices(repo, bundles, service, prefs, { scheduler().state().primary },
         ocr = { context -> testOcr ?: cz.cartkit.app.ocr.TesseractOcr(context) })
 
     fun close() { runBlocking { job.cancelAndJoin() } }

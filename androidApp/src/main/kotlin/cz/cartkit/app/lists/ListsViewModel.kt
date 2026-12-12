@@ -13,6 +13,8 @@ import cz.cartkit.app.media.PreparedPhoto
 import cz.cartkit.app.media.THUMB_EDGE
 import cz.cartkit.app.media.TransferPhotoCodec
 import cz.cartkit.shared.backup.ImportFailure
+import cz.cartkit.shared.FieldLimits
+import cz.cartkit.shared.card.searchKey
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.PhotoSource
 import cz.cartkit.shared.card.PhotoFiles
@@ -45,6 +47,9 @@ internal sealed interface ListDialog {
     data class Rename(val original: ShoppingList) : ListDialog
     data class Delete(val original: ShoppingList) : ListDialog
     data class Reuse(val original: ShoppingList) : ListDialog
+    data class SaveTemplate(val original: ShoppingList) : ListDialog
+    data class TemplateActions(val original: ShoppingList) : ListDialog
+    data class Budget(val original: ShoppingList) : ListDialog
     data class Actions(val original: ListItem) : ListDialog
     data class Edit(val original: ListItem) : ListDialog
     data class Move(val original: ListItem) : ListDialog
@@ -59,9 +64,13 @@ internal fun localListDay(instant: Instant, zone: ZoneId): String = instant.atZo
 
 internal data class ListsState(
     val overview: List<ListSummary> = emptyList(),
+    val templates: List<ListSummary> = emptyList(),
+    val templateResult: TemplateResult? = null,
     val stores: List<Store> = emptyList(),
     val history: List<ListItem> = emptyList(),
     val items: List<ListItem> = emptyList(),
+    val aisleSessions: Long = 0,
+    val aisleEnabled: Boolean = true,
     val selected: Uuid? = null,
     val dialog: ListDialog? = null,
     val draft: ItemDraft = ItemDraft(),
@@ -69,6 +78,7 @@ internal data class ListsState(
     val message: Int? = null,
     val busy: Boolean = false,
     val focusEntry: Boolean = false,
+    val browsingFlyers: Boolean = false,
     val generation: Long = CardStorage.restoreGeneration,
 ) {
     val current get() = overview.firstOrNull { it.list.id == selected }
@@ -83,9 +93,23 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     // All reads, mutations and scratch-file ownership changes are ordered on this lane.
     private val worker = Dispatchers.IO.limitedParallelism(1)
 
+    private var additionStores = emptySet<String>()
+
     init {
         viewModelScope.launch(worker) {
-            CardStorage.version.collect { guarded { refresh() } }
+            val preferences = app.additionOrderStores.retryWhen { cause, _ ->
+                if (cause !is java.io.IOException) return@retryWhen false
+                message(R.string.list_aisle_failed)
+                emit(emptySet())
+                kotlinx.coroutines.delay(1000)
+                true
+            }
+            combine(CardStorage.version, preferences) { _, stores -> stores }.collect { stores ->
+                guarded {
+                    additionStores = stores
+                    refresh()
+                }
+            }
         }
     }
 
@@ -101,26 +125,44 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     private fun refresh() {
         val stores = repo.stores()
         val selectable = repo.selectableStores(stores)
-        val overview = repo.overview(localListDay(Instant.now(), ZoneId.systemDefault()), stores)
+        val (templates, overview) = repo.overview(localListDay(Instant.now(), ZoneId.systemDefault()), stores,
+            includeTemplates = true).partition { it.list.template }
+        val orderedTemplates = templates.sortedWith(compareBy<ListSummary> { searchKey(it.list.name) }.thenBy { it.list.id })
         val previous = state.value
         val current = overview.find { it.list.id == previous.selected }
         val restored = previous.generation != CardStorage.restoreGeneration
         val reset = restored || current == null || current.list.archived
         if (reset) previous.draft.photo?.files?.discard()
-        val rows = current?.let { repo.itemsForList(it.list.id) }.orEmpty()
+        val order = OpenAisleOrders.detail(app, this, repo, current?.list)
+        val enabled = current?.list?.storeId?.toString() !in additionStores
+        val rows = current?.let { displayItems(it.list, order, enabled) }.orEmpty()
         val history = if (current != null && !current.list.archived) repo.itemHistory() else emptyList()
         mutable.update {
-            it.copy(overview = overview, stores = selectable, history = history, items = rows, selected = current?.list?.id,
+            val target = templateTarget(it.dialog)
+            it.copy(overview = overview, templates = orderedTemplates, stores = selectable,
+                history = history, items = rows, selected = current?.list?.id,
+                aisleSessions = order?.sessions ?: 0, aisleEnabled = enabled,
                 draft = if (reset) ItemDraft() else it.draft,
+                browsingFlyers = !reset && it.browsingFlyers,
+                templateResult = it.templateResult?.takeIf { result -> !restored && result.list.id == current?.list?.id },
                 undo = if (restored) null else it.undo,
                 dialog = when {
-                    restored && (it.dialog is ListDialog.New || it.dialog is ListDialog.Share || it.dialog is ListDialog.Qr) -> null
+                    restored && (target != null || it.dialog is ListDialog.SaveTemplate || it.dialog is ListDialog.Budget ||
+                        it.dialog is ListDialog.New || it.dialog is ListDialog.Share || it.dialog is ListDialog.Qr) -> null
                     (restored || current?.list?.archived == true) && it.dialog is ListDialog.Photo -> null
-                    current == null && it.dialog !is ListDialog.New -> null
+                    current == null && it.dialog !is ListDialog.New &&
+                        (target == null || templates.none { template -> template.list.id == target.id }) -> null
                     else -> it.dialog
                 },
                 generation = CardStorage.restoreGeneration)
         }
+    }
+
+    private fun templateTarget(dialog: ListDialog?): ShoppingList? = when (dialog) {
+        is ListDialog.TemplateActions -> dialog.original
+        is ListDialog.Rename -> dialog.original.takeIf { it.template }
+        is ListDialog.Delete -> dialog.original.takeIf { it.template }
+        else -> null
     }
 
     fun enterTab() {
@@ -142,19 +184,46 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
             val list = open.id?.let(repo::shoppingList)?.takeIf { it.deletedAt == null }
             if (state.value.selected != list?.id) navigate(list?.id)
             refresh()
-            mutable.update { it.copy(focusEntry = open.quickAdd && list != null && !list.archived) }
+            mutable.update { it.copy(browsingFlyers = false, focusEntry = open.quickAdd && list != null && !list.archived) }
         } }
     }
+
+    fun browseFlyers(open: Boolean) { mutable.update { it.copy(browsingFlyers = open && it.current?.list?.archived == false) } }
 
     fun focusedEntry() { mutable.update { it.copy(focusEntry = false) } }
 
     private fun navigate(id: Uuid?, dialog: ListDialog? = null) {
         state.value.draft.photo?.files?.discard()
-        if (id != null && repo.shoppingList(id)?.let { !it.archived && it.deletedAt == null } == true)
-            rememberUsedList(app, id)
-        val rows = id?.let { repo.itemsForList(it) }.orEmpty()
+        val list = id?.let(repo::shoppingList)?.takeIf { it.deletedAt == null }
+        if (list != null && !list.archived) rememberUsedList(app, list.id)
+        val order = OpenAisleOrders.detail(app, this, repo, list)
+        val enabled = list?.storeId?.toString() !in additionStores
+        val rows = list?.let { displayItems(it, order, enabled) }.orEmpty()
         val history = if (id == null) emptyList() else repo.itemHistory()
-        mutable.update { it.copy(selected = id, items = rows, history = history, dialog = dialog, draft = ItemDraft(), undo = null, message = null, focusEntry = false) }
+        mutable.update { it.copy(selected = id, items = rows, history = history, dialog = dialog, draft = ItemDraft(),
+            aisleSessions = order?.sessions ?: 0, aisleEnabled = enabled,
+            undo = null, message = null, templateResult = null, focusEntry = false, browsingFlyers = false) }
+    }
+
+    private fun displayItems(list: ShoppingList, order: AisleOrder?, enabled: Boolean): List<ListItem> {
+        val rows = repo.itemsForList(list.id)
+        return if (enabled && order?.available == true) order.sorted(rows) else rows
+    }
+
+    fun setAisleEnabled(store: Uuid, enabled: Boolean) {
+        viewModelScope.launch(worker) {
+            try { app.setAisleOrderEnabled(store, enabled) }
+            catch (_: java.io.IOException) { message(R.string.list_aisle_failed) }
+        }
+    }
+
+    fun forgetAisles(store: Store) = write {
+        val stores = repo.stores()
+        if (store !in stores) throw StaleListDraft()
+        repo.resetAisleOrder(store.id)
+        val affected = stores.filter { it.id == store.id || (store.chainId != null && it.chainId == store.chainId) }
+        OpenAisleOrders.reset(app, affected.mapTo(mutableSetOf()) { it.id })
+        changed()
     }
 
     fun open(id: Uuid?) { viewModelScope.launch(worker) { guarded { navigate(id) } } }
@@ -205,12 +274,50 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
         changed()
     }
     fun delete(original: ShoppingList) = write(R.string.list_changed) {
-        if (repo.shoppingLists().find { it.id == original.id } != original) throw StaleListDraft()
+        if (repo.shoppingList(original.id) != original) throw StaleListDraft()
         repo.deleteShoppingList(original.id)
         changed()
         navigate(null)
     }
     fun reuse(original: ShoppingList, name: String, date: String?) {
+        copyWithPhotos(original) { readable, missing ->
+            val copy = photos.reuse(repo, original, name, date, readable, missing)
+            changed()
+            navigate(copy.id)
+        }
+    }
+
+    fun saveTemplate(original: ShoppingList, name: String, replace: ShoppingList?) {
+        copyWithPhotos(original) { readable, missing ->
+            if (replace == null && repo.templates().size >= FieldLimits.TEMPLATES) {
+                message(R.string.template_limit)
+            } else {
+                photos.saveAsTemplate(repo, original, name.trim(), replace, readable, missing)
+                changed()
+            }
+        }
+    }
+
+    fun createFromTemplate(original: ShoppingList) {
+        if (state.value.selected != null) return
+        copyWithPhotos(original) { readable, missing ->
+            val result = photos.createFromTemplate(repo, original, readable, missing)
+            changed()
+            navigate(result.list.id)
+            mutable.update { it.copy(templateResult = result) }
+        }
+    }
+
+    fun templateResultShown(result: TemplateResult) {
+        mutable.update { if (it.templateResult === result) it.copy(templateResult = null) else it }
+    }
+
+    fun budget(original: ShoppingList, amount: Long?) = write(R.string.list_changed) {
+        repo.editShoppingList(original.id, original) { it.copy(budgetMinor = amount) }
+        changed()
+    }
+
+    private fun copyWithPhotos(original: ShoppingList, copy: ((File) -> Boolean, () -> Unit) -> Unit) {
         val readable = mutableSetOf<File>()
         write(R.string.list_changed, prepare = {
             val rows = synchronized(CardStorage) { repo.itemsForList(original.id) }
@@ -224,9 +331,7 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
             }
         }) {
             var missingPhoto = false
-            val copy = photos.reuse(repo, original, name, date, readable::contains) { missingPhoto = true }
-            changed()
-            navigate(copy.id)
+            copy(readable::contains) { missingPhoto = true }
             if (missingPhoto) message(R.string.list_reused_without_photo)
         }
     }
@@ -288,9 +393,10 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
             }
         } }
     }
-    fun edit(original: ListItem, text: String, quantity: String?, unit: String?, category: String?, note: String?) = write {
+    fun edit(original: ListItem, text: String, quantity: String?, unit: String?, category: String?, note: String?,
+             priceMinor: Long? = original.offerPriceMinor) = write {
         repo.editListItem(original.id, original) {
-            it.copy(text = text.trim(), quantity = quantity, unit = unit, category = category, note = note)
+            it.copy(text = text.trim(), quantity = quantity, unit = unit, category = category, note = note, offerPriceMinor = priceMinor)
         }
         changed()
     }
@@ -393,7 +499,10 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     override fun onCleared() {
         // The ViewModel scope is already cancelled. Finish behind any in-flight camera write
         // on its IO lane, without waiting for the global media lock on the activity thread.
-        CoroutineScope(worker).launch { synchronized(CardStorage) { state.value.draft.photo?.files?.discard() } }
+        CoroutineScope(worker).launch { synchronized(CardStorage) {
+            OpenAisleOrders.close(app, this@ListsViewModel)
+            state.value.draft.photo?.files?.discard()
+        } }
         super.onCleared()
     }
 }

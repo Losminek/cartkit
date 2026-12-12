@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 
 data class FlyerKey(val chain: String, val branch: String, val source: String)
 internal fun FlyerRow.key() = FlyerKey(chainId, branchId, sourceId)
-internal fun FlyerRow.meta() = FlyerMeta(sourceId, name, validFrom, validTo, region, detail, token, pageCount?.toInt())
+internal fun FlyerRow.meta() = FlyerMeta(sourceId, name, validFrom, validTo, region, detail, token, pageCount?.toInt(), cover)
 
 interface FlyerImageFiles {
     fun path(chain: String, url: String): String
@@ -38,7 +38,8 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
             state.failure, state.status, state.contacted))
     }
     internal fun record(state: FlyerRefresh) = q.setChainRefresh(state)
-    fun listed(chain: String, branch: String) = q.listedFlyers(chain, branch, businessDay(clock.now().toString())).executeAsList().map { it.meta() }
+    fun listed(chain: String, branch: String, today: String = businessDay(clock.now().toString())) =
+        q.listedFlyers(chain, branch, today).executeAsList().map { it.meta() }
     internal fun flyer(k: FlyerKey) = q.cachedFlyer(k.chain, k.branch, k.source).executeAsOneOrNull()
     internal fun pages(k: FlyerKey) = q.cachedPages(k.chain, k.branch, k.source).executeAsList()
     internal fun page(k: FlyerKey, number: Int) = q.cachedPage(k.chain, k.branch, k.source, number.toLong()).executeAsOneOrNull()
@@ -52,9 +53,9 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
         q.unlistFlyers(chain, branch)
         for (m in rows) {
             val row = FlyerRow(chain, branch, m.id, m.name, m.from, m.to, m.region, m.detail, m.token,
-                m.count?.toLong(), 1, null, 0, itemsAttemptedAt = null)
+                m.count?.toLong(), 1, null, 0, itemsAttemptedAt = null, cover = m.cover)
             q.insertFlyer(row)
-            q.updateFlyer(m.name, m.from, m.to, m.region, m.detail, m.token, m.count?.toLong(), chain, branch, m.id)
+            q.updateFlyer(m.name, m.from, m.to, m.region, m.detail, m.token, m.count?.toLong(), m.cover, chain, branch, m.id)
         }
         // A successful list clears the chain's backoff. Diagnostics retain the last real
         // branch error, without reporting the provisional crash receipt as a failure.
@@ -166,11 +167,13 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
     internal fun clean(files: FlyerImageFiles, today: String, open: FlyerKey?, preferred: String?,
                        limit: Long = FLYER_CACHE_BYTES) = db.transaction {
         q.expireItemLimits(today)
+        val sizes = files.sizes()
+        val covers = mutableSetOf<String>()
         for (row in q.allFlyers().executeAsList()) {
             if (row.key() != open && (row.listed == 0L || daysBetween(row.validTo, today) >= 1))
                 q.removeFlyer(row.chainId, row.branchId, row.sourceId)
+            else if (sizes.isNotEmpty() && row.cover != null && row.validTo >= today) covers += files.path(row.chainId, row.cover)
         }
-        val sizes = files.sizes()
         val refs = q.storedImages().executeAsList().flatMap { row ->
             val display = requireNotNull(row.imagePath)
             val hd = decodePageImages(row.images, includeText = false).cropUrl()?.let { files.path(row.chainId, it) }?.takeIf { it in sizes }
@@ -180,8 +183,9 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
         var bytes = sizes.values.sum()
         val byAge = compareBy<String>({ refs[it]?.any { row -> row.chainId == preferred } == true },
             { refs[it]?.maxOfOrNull { row -> row.viewedAt } ?: Long.MIN_VALUE }, { it })
-        for (path in sizes.keys.sortedWith(compareBy<String> { it in refs }.then(byAge))) {
-            if (path in refs && bytes <= limit) break
+        val retained = refs.keys + covers
+        for (path in sizes.keys.sortedWith(compareBy<String> { it in retained }.then(byAge))) {
+            if (path in retained && bytes <= limit) break
             if (open != null && refs[path]?.any { it.chainId == open.chain && it.branchId == open.branch && it.sourceId == open.source } == true) continue
             files.remove(path)
             q.forgetImage(path)

@@ -7,11 +7,16 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.KeyEvent
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -20,6 +25,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -38,6 +46,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,7 +72,7 @@ class CardBrightnessTest {
             if (description.methodName == "landscapeShowsEntireBarcodeAndNumberBesideNavigableRail") {
                 repo.createShoppingList("Víkend", ListKind.STORE, storeId = store.id)
                 val otherStore = repo.createStore("U dubu", 0xff317567)
-                shortcutCard = repo.createCard(otherStore.id, "002", "CODE_128", "002")
+                shortcutCard = repo.createCard(otherStore.id, "002", "QR_CODE", "002")
             }
             try {
                 runBlocking { app.appearanceStore.edit { it[key] = description.methodName == "boostRestoresOnPauseTabAndBack" } }
@@ -131,21 +140,66 @@ class CardBrightnessTest {
     }
 
     @OptIn(ExperimentalTestApi::class)
-    @Test(timeout = 30_000) fun widePortraitWindowKeepsBottomNavigation() {
+    @Test(timeout = 30_000) fun navigationChangesAtWidthAndLandscapeHeightThresholds() {
         val ctx = ui.activity
         val cards = hasText(ctx.getString(R.string.cards)) and hasClickAction()
         val settings = hasText(ctx.getString(R.string.settings)) and hasClickAction()
-        ui.activityRule.scenario.onActivity { activity ->
-            activity.setContent {
-                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(800.dp, 1280.dp))) {
-                    HomeScaffold(Tab.CARDS, landscape = false, select = {}) {}
+        val windows = listOf(
+            DpSize(599.dp, 960.dp) to false,
+            DpSize(600.dp, 960.dp) to true,
+            DpSize(599.dp, 479.dp) to true,
+            DpSize(599.dp, 480.dp) to false,
+        )
+        for ((size, expectRail) in windows) {
+            ui.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+                        cz.cartkit.app.ui.theme.NakupyTheme(Appearance(), false) {
+                            HomeScaffold(Tab.CARDS, landscape = size.width > size.height, select = {}) {}
+                        }
+                    }
                 }
             }
+            val first = ui.onNode(cards).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val last = ui.onNode(settings).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            if (!expectRail) {
+                assertEquals(first.center.y, last.center.y, 1f)
+                assertTrue(last.left >= first.right)
+            } else {
+                assertEquals(first.center.x, last.center.x, 1f)
+                assertTrue(last.top >= first.bottom)
+            }
         }
-        val first = ui.onNode(cards).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val last = ui.onNode(settings).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals(first.center.y, last.center.y, 1f)
-        assertTrue(last.left >= first.right)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun navigationLabelsFitOnOneLineAtDoubleFontScale() {
+        val cs = Configuration(ui.activity.resources.configuration).apply { setLocale(java.util.Locale.forLanguageTag("cs")) }
+        val strings = ui.activity.createConfigurationContext(cs).resources
+        for (size in listOf(DpSize(360.dp, 720.dp), DpSize(720.dp, 360.dp))) {
+            ui.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+                        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),
+                            LocalResources provides strings) {
+                            cz.cartkit.app.ui.theme.NakupyTheme(Appearance(), false) {
+                                HomeScaffold(Tab.CARDS, landscape = size.width > size.height, select = {}) {}
+                            }
+                        }
+                    }
+                }
+            }
+            for (tab in Tab.entries) {
+                val label = strings.getString(tab.title)
+                val layouts = mutableListOf<TextLayoutResult>()
+                ui.onNodeWithText(label, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+                val layout = layouts.single()
+                assertEquals(label, 1, layout.lineCount)
+                assertFalse(label, layout.hasVisualOverflow)
+                assertFalse(label, layout.isLineEllipsized(0))
+            }
+        }
     }
 
     @Test(timeout = 60_000) fun landscapeShowsEntireBarcodeAndNumberBesideNavigableRail() {
@@ -166,13 +220,17 @@ class CardBrightnessTest {
             awaitNode(barcode)
             val cardsBounds = ui.onNode(cards).fetchSemanticsNode().boundsInRoot
             assertTrue(ui.onNode(settings).fetchSemanticsNode().positionInRoot.y >= cardsBounds.bottom)
-            for (item in listOf(ui.onNode(barcode), ui.onNodeWithText("001"))) {
-                item.assertIsDisplayed()
-                val node = item.fetchSemanticsNode()
-                assertTrue(node.boundsInRoot.left >= cardsBounds.right)
-                assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
-                assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+            fun assertCheckoutVisible(number: String) {
+                for (item in listOf(ui.onNode(barcode), ui.onNodeWithText(number))) {
+                    val node = item.assertIsDisplayed().fetchSemanticsNode()
+                    assertTrue(node.boundsInRoot.left >= cardsBounds.right)
+                    assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+                    assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+                }
             }
+            assertCheckoutVisible("001")
+            ui.onNode(barcode).assertHeightIsEqualTo(92.dp)
+            val linearHeight = ui.onNode(barcode).fetchSemanticsNode().size.height
             awaitNode(hasText("Víkend"))
             ui.onNodeWithText("Víkend").performScrollTo().performClick()
             awaitNode(hasText(activity.getString(R.string.item_input)))
@@ -189,7 +247,10 @@ class CardBrightnessTest {
             awaitNode(hasText(shortcutCard.number))
             awaitNode(barcode)
             ui.onNode(cards).assertIsSelected()
-            ui.onNodeWithText(shortcutCard.number).assertIsDisplayed()
+            assertCheckoutVisible(shortcutCard.number)
+            val qr = ui.onNode(barcode).fetchSemanticsNode().size
+            assertEquals(qr.width, qr.height)
+            assertTrue(qr.height > linearHeight)
         } finally {
             rotate(initialRequest, initialOrientation)
         }

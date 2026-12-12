@@ -8,7 +8,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -35,25 +41,44 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import cz.cartkit.shared.card.opaqueStoreColor
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.Duration
+import cz.cartkit.app.ui.theme.NakupyType
+import cz.cartkit.app.ui.theme.CartPaper
+import cz.cartkit.app.flyers.FlyerListing
+import cz.cartkit.app.ui.components.FlyerValidity
+import cz.cartkit.app.ui.components.ValidityChip
+import cz.cartkit.app.ui.theme.LocalCartColors
+import cz.cartkit.shared.PhotoSource
+import cz.cartkit.app.displayCzk
 import cz.cartkit.app.displayUnit
 import androidx.compose.ui.platform.LocalResources
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardCamera
 import cz.cartkit.app.media.ZoomablePhoto
 import cz.cartkit.app.cards.StoredPhoto
-import cz.cartkit.shared.card.darkInk
-import cz.cartkit.shared.list.ListSummary
 import cz.cartkit.shared.list.Suggestion
+import cz.cartkit.shared.list.ListTotal
+import cz.cartkit.shared.list.listTotal
 import cz.cartkit.shared.list.suggestions
 import cz.cartkit.shared.model.ListItem
 import cz.cartkit.shared.model.ShoppingList
 import java.text.DecimalFormatSymbols
+import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, back: () -> Unit) {
+internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, showLogos: Boolean = true, back: () -> Unit) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.enterTab() }
     val dialog = state.dialog
@@ -65,6 +90,18 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, ba
         state.undo?.let { row ->
             val result = host.showSnackbar(deleted, undoLabel, duration = SnackbarDuration.Long)
             model.finishUndo(row, result == SnackbarResult.ActionPerformed)
+        }
+    }
+
+    state.templateResult?.takeIf { it.list.id == current?.list?.id }?.let { result ->
+        val text = if (result.skipped == 0) {
+            pluralStringResource(R.plurals.template_added, result.added, result.added)
+        } else {
+            pluralStringResource(R.plurals.template_created, result.skipped, result.added, result.skipped)
+        }
+        LaunchedEffect(result) {
+            host.showSnackbar(text)
+            model.templateResultShown(result)
         }
     }
 
@@ -89,37 +126,105 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, ba
             } else if (dialog is ListDialog.Photo && dialog.stage in setOf(PhotoStage.PICKER, PhotoStage.PREPARING)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else if (current == null) {
-                ListOverview(state.overview, { model.dialog(ListDialog.New()) }, model::open, imports)
+                ListOverview(state.overview, state.templates, { model.dialog(ListDialog.New()) }, model::open,
+                    model::createFromTemplate, { model.dialog(ListDialog.TemplateActions(it)) }, state.busy, imports, showLogos)
             } else key(current.list.id) {
-                ListToolbar(current.list, model, imports, back)
-                if (!current.list.archived) QuickEntry(state, model)
-                val rows = state.items
-                val today by produceState(java.time.Instant.now().toString()) {
-                    val zone = java.time.ZoneId.of("Europe/Prague")
-                    while (true) {
-                        val now = java.time.ZonedDateTime.now(zone)
-                        value = now.toInstant().toString()
-                        val midnight = now.toLocalDate().plusDays(1).atStartOfDay(zone)
-                        kotlinx.coroutines.delay(java.time.Duration.between(now, midnight).toMillis().coerceAtLeast(1L))
-                    }
-                }
-                LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    val firstChecked = rows.indexOfFirst { it.checked }
-                    items(rows.size, key = { rows[it].id.toString() }) { index ->
-                        if (index == firstChecked) {
-                            val count = rows.size - firstChecked
-                            Text(pluralStringResource(R.plurals.item_cart, count, count),
-                                Modifier.padding(vertical = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                var cartExpanded by rememberSaveable { mutableStateOf(true) }
+                val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+                if (state.browsingFlyers) {
+                    ListFlyers(current.store?.chainId, current.list.id, showLogos, imports) { model.browseFlyers(false) }
+                } else {
+                    val pick = screenshotPicker(imports, current.list.storeId, current.list.id)
+                    ListToolbar(current.list, current.store, model, pick, back)
+                    val rows = state.items
+                    val zone = remember { ZoneId.of("Europe/Prague") }
+                    val today by produceState(LocalDate.now(zone)) {
+                        while (true) {
+                            val now = ZonedDateTime.now(zone)
+                            value = now.toLocalDate()
+                            val midnight = now.toLocalDate().plusDays(1).atStartOfDay(zone)
+                            kotlinx.coroutines.delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1L))
                         }
-                        ItemRow(rows[index], current.list.archived, model, today)
-                        HorizontalDivider()
+                    }
+                    ListTotalRow(remember(rows, today) { listTotal(rows, today.toString()) }, current.list.budgetMinor)
+                    val (checked, remaining) = remember(rows) { rows.partition { it.checked } }
+                    val focus = remember { FocusRequester() }
+                    if (!current.list.archived) QuickEntry(state, model, focus)
+                    LaunchedEffect(state.focusEntry) { if (state.focusEntry) scroll.scrollToItem(0) }
+                    LazyColumn(Modifier.fillMaxWidth(), state = scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
+                        if (!current.list.archived) item(key = "suggestions") {
+                            QuickEntryExtras(state, model, focus, pick) { model.browseFlyers(true) }
+                        }
+                        if (state.aisleSessions >= 2 && current.store != null) item(key = "aisle-order") {
+                            val label = stringResource(R.string.list_aisle_order, state.aisleSessions)
+                            Row(Modifier.fillMaxWidth().toggleable(state.aisleEnabled, role = Role.Switch) { enabled ->
+                                model.setAisleEnabled(requireNotNull(current.list.storeId), enabled)
+                            }.heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                                    if (!state.aisleEnabled) Text(stringResource(R.string.list_by_addition),
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
+                                Switch(checked = state.aisleEnabled, onCheckedChange = null)
+                            }
+                        }
+                        items(remaining, key = { it.id.toString() }) { row ->
+                            ItemRow(row, current.list.archived, model, today, row == remaining.first(), row == remaining.last(), Modifier.animateItem())
+                        }
+                        if (checked.isNotEmpty()) item(key = "cart") {
+                            val status = stringResource(if (cartExpanded) R.string.expanded else R.string.collapsed)
+                            TextButton(onClick = { cartExpanded = !cartExpanded },
+                                modifier = Modifier.fillMaxWidth().semantics { stateDescription = status; heading() }) {
+                                Icon(painterResource(if (cartExpanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more), null)
+                                Text(pluralStringResource(R.plurals.item_cart, checked.size, checked.size),
+                                    style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                        if (cartExpanded) items(checked, key = { it.id.toString() }) { row ->
+                            ItemRow(row, current.list.archived, model, today, row == checked.first(), row == checked.last(), Modifier.animateItem())
+                        }
                     }
                 }
             }
         }
-        SnackbarHost(host, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(host, Modifier.align(Alignment.BottomCenter)) { data ->
+            val label = data.visuals.actionLabel
+            Snackbar(shape = MaterialTheme.shapes.extraSmall, action = if (label == null) null else ({
+                TextButton(onClick = data::performAction, shape = MaterialTheme.shapes.extraSmall) {
+                    Text(label, color = MaterialTheme.colorScheme.inversePrimary, style = MaterialTheme.typography.bodyMedium)
+                }
+            })) { Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium) }
+        }
     }
     ListDialogs(state, model, ::pick, back)
+}
+
+@Composable
+private fun ListFlyers(storeChain: String?, list: kotlin.uuid.Uuid, showLogos: Boolean, imports: ListImportViewModel, close: () -> Unit) {
+    var filter by rememberSaveable(storeChain) {
+        mutableStateOf(storeChain?.takeIf { id -> cz.cartkit.shared.chain.ChainCatalog.entries.any { it.id == id } })
+    }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var manualSelection by rememberSaveable { mutableStateOf(false) }
+    val back = { if (settings) settings = false else close() }
+    BackHandler(onBack = back)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
+        Text(stringResource(if (settings) R.string.fl_settings else R.string.list_from_flyer),
+            style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    }
+    if (settings) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            cz.cartkit.app.flyers.FlyerSettings(openSelection = {
+                filter = it
+                manualSelection = true
+                settings = false
+            }, initiallyExpanded = true)
+        }
+    } else {
+        FlyerListing(filter, showLogos, imports = imports, initialList = list, clearFilter = { filter = null },
+            manualOnOpen = manualSelection, consumed = { manualSelection = false }, openSettings = { settings = true })
+    }
 }
 
 @Composable
@@ -128,77 +233,38 @@ internal fun ListError(id: Int) {
 }
 
 @Composable
-private fun ListOverview(summaries: List<ListSummary>, create: () -> Unit, open: (kotlin.uuid.Uuid) -> Unit,
-                         imports: ListImportViewModel) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = create) { Text(stringResource(R.string.list_new)) }
-                ImportMenu(imports)
-            }
-        }
-        if (summaries.isEmpty()) item { Text(stringResource(R.string.lists_empty)) }
-        items(summaries.filterNot { it.list.archived }, key = { it.list.id.toString() }) { summary ->
-            SummaryRow(summary) { open(summary.list.id) }
-        }
-        val archive = summaries.filter { it.list.archived }
-        if (archive.isNotEmpty()) item {
-            val status = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { stateDescription = status }) {
-                Text(pluralStringResource(R.plurals.list_archive_count, archive.size, archive.size))
-                Icon(painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more), null)
-            }
-        }
-        if (expanded) items(archive, key = { it.list.id.toString() }) { summary ->
-            SummaryRow(summary) { open(summary.list.id) }
-        }
-    }
-}
-
-@Composable
-internal fun SummaryRow(summary: ListSummary, modifier: Modifier = Modifier, open: () -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_list), onClick = open).heightIn(min = 48.dp).padding(12.dp)) {
-            Text(summary.list.name, style = MaterialTheme.typography.titleMedium)
-            if (summary.past) Text(stringResource(R.string.list_past), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (summary.total == 0) stringResource(R.string.list_empty) else
-                pluralStringResource(R.plurals.list_remaining, summary.remaining, summary.remaining, summary.total),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            summary.store?.let { store ->
-                val color = opaqueStoreColor(store.colorArgb)
-                Text(store.name, Modifier.padding(top = 4.dp).background(Color(color), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium,
-                    color = if (darkInk(color)) Color.Black else Color.White)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ListToolbar(list: ShoppingList, model: ListsViewModel, imports: ListImportViewModel, back: () -> Unit) {
-    val pick = screenshotPicker(imports, list.storeId, list.id)
+private fun ListToolbar(list: ShoppingList, store: cz.cartkit.shared.model.Store?, model: ListsViewModel, pick: () -> Unit, back: () -> Unit) {
     var options by remember { mutableStateOf(false) }
+    var forget by rememberSaveable { mutableStateOf(false) }
+    val canForget = !list.archived && !list.template && store != null
+    if (forget && canForget) AisleResetDialog(
+        stringResource(if (store.chainId == null) R.string.list_aisle_confirm_store else R.string.list_aisle_confirm_chain, store.name),
+        dismiss = { forget = false }, confirm = { forget = false; model.forgetAisles(store) })
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(list.name, Modifier.weight(1f).padding(vertical = 20.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-        TextButton(onClick = back) { Text(stringResource(R.string.form_back)) }
+        IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
+        Text(list.name, Modifier.weight(1f).padding(vertical = 12.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        IconButton(onClick = { model.dialog(ListDialog.Share(false)) }) {
+            Icon(painterResource(R.drawable.ic_share), stringResource(R.string.list_share))
+        }
         Box {
-            TextButton(onClick = { options = true }) { Text(stringResource(R.string.list_more)) }
-            DropdownMenu(options, { options = false }) {
-                if (!list.archived) DropdownMenuItem(text = { Text(stringResource(R.string.shared_screenshot)) },
-                    onClick = { options = false; pick() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.list_share)) },
-                    onClick = { options = false; model.dialog(ListDialog.Share(false)) })
-                DropdownMenuItem(text = { Text(stringResource(R.string.list_share_photos)) },
-                    onClick = { options = false; model.dialog(ListDialog.Share(true)) })
-                DropdownMenuItem(text = { Text(stringResource(R.string.list_share_qr)) },
-                    onClick = { options = false; model.dialog(ListDialog.Qr()) })
-                if (!list.archived) DropdownMenuItem(text = { Text(stringResource(R.string.list_rename)) },
-                    onClick = { options = false; model.dialog(ListDialog.Rename(list)) })
-                DropdownMenuItem(text = { Text(stringResource(if (list.archived) R.string.list_unarchive else R.string.list_archive_action)) },
-                    onClick = { options = false; model.archive(list) })
-                DropdownMenuItem(text = { Text(stringResource(R.string.card_delete)) },
-                    onClick = { options = false; model.dialog(ListDialog.Delete(list)) })
+            IconButton(onClick = { options = true }) {
+                Icon(painterResource(R.drawable.ic_more), stringResource(R.string.list_more))
+            }
+            DropdownMenu(options, { options = false }, shape = MaterialTheme.shapes.small,
+                containerColor = LocalCartColors.current.menu) {
+                val dismiss = { options = false }
+                if (!list.archived) ListMenuItem(R.string.shared_screenshot, dismiss, pick)
+                ListMenuItem(R.string.template_save, dismiss) { model.dialog(ListDialog.SaveTemplate(list)) }
+                if (!list.archived) ListMenuItem(R.string.list_budget_menu, dismiss) { model.dialog(ListDialog.Budget(list)) }
+                ListMenuItem(R.string.list_share, dismiss) { model.dialog(ListDialog.Share(false)) }
+                ListMenuItem(R.string.list_share_photos, dismiss) { model.dialog(ListDialog.Share(true)) }
+                ListMenuItem(R.string.list_share_qr, dismiss) { model.dialog(ListDialog.Qr()) }
+                if (!list.archived) ListMenuItem(R.string.list_rename, dismiss) { model.dialog(ListDialog.Rename(list)) }
+                if (canForget) ListMenuItem(R.string.list_aisle_forget, dismiss) { forget = true }
+                ListMenuItem(if (list.archived) R.string.list_unarchive else R.string.list_archive_action, dismiss) { model.archive(list) }
+                HorizontalDivider()
+                ListMenuItem(R.string.card_delete, dismiss) { model.dialog(ListDialog.Delete(list)) }
             }
         }
     }
@@ -209,8 +275,50 @@ private fun ListToolbar(list: ShoppingList, model: ListsViewModel, imports: List
 }
 
 @Composable
-private fun QuickEntry(state: ListsState, model: ListsViewModel) {
-    val focus = remember { FocusRequester() }
+private fun ListTotalRow(total: ListTotal, budget: Long?) {
+    if (total.priced == 0 && budget == null) return
+    val locale = LocalConfiguration.current.locales[0]
+    val money = displayCzk(BigDecimal.valueOf(total.totalMinor, 2), locale)
+    val cart = displayCzk(BigDecimal.valueOf(total.cartMinor, 2), locale)
+    val approximate = total.approximate || total.missing > 0
+    val estimate = stringResource(if (approximate) R.string.list_total_approx else R.string.list_total_estimate, money)
+    val spoken = if (approximate) stringResource(R.string.list_total_approx_spoken, money) else estimate
+    val details = listOfNotNull(
+        stringResource(R.string.list_total_cart, cart),
+        if (total.missing > 0) pluralStringResource(R.plurals.list_total_missing, total.missing, total.missing) else null,
+        if (total.expired > 0) pluralStringResource(R.plurals.list_total_expired, total.expired, total.expired) else null,
+    )
+    val overBudget = budget != null && total.totalMinor > budget
+    val balance = budget?.let {
+        val difference = displayCzk(BigDecimal.valueOf(kotlin.math.abs(it - total.totalMinor), 2), locale)
+        stringResource(if (overBudget) R.string.list_budget_over else R.string.list_budget_remaining, difference)
+    }
+    val description = (listOf(spoken) + details + listOfNotNull(balance)).joinToString(", ", postfix = ".")
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = description }
+        .padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text((listOf(estimate) + details).joinToString(" · "),
+            style = NakupyType.listDetail, color = MaterialTheme.colorScheme.onSurface)
+        if (budget != null && balance != null) {
+            val color = if (overBudget) LocalCartColors.current.warn else MaterialTheme.colorScheme.primary
+            Text(balance, style = NakupyType.listDetail, color = color)
+            val fraction = (total.totalMinor.toFloat() / budget).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                Spacer(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(color))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListMenuItem(label: Int, dismiss: () -> Unit, click: () -> Unit) {
+    DropdownMenuItem(text = { Text(stringResource(label), style = MaterialTheme.typography.bodyMedium,
+        color = if (label == R.string.card_delete) LocalCartColors.current.danger else MaterialTheme.colorScheme.onSurface) },
+        onClick = { dismiss(); click() })
+}
+
+@Composable
+private fun QuickEntry(state: ListsState, model: ListsViewModel, focus: FocusRequester) {
     LaunchedEffect(state.focusEntry) {
         if (state.focusEntry) {
             focus.requestFocus()
@@ -218,22 +326,34 @@ private fun QuickEntry(state: ListsState, model: ListsViewModel) {
         }
     }
     val submit = { model.submit(); focus.requestFocus(); Unit }
-    OutlinedTextField(state.draft.text, { model.type(it) }, Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val outline = if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier
+    TextField(state.draft.text, { model.type(it) }, Modifier.fillMaxWidth().heightIn(min = 56.dp).then(outline).focusRequester(focus).onPreviewKeyEvent {
         if (it.key == Key.Enter || it.key == Key.NumPadEnter) {
             if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) submit()
             true
         } else false
-    }, singleLine = true, label = { Text(stringResource(R.string.item_input)) },
+    }, singleLine = true, label = { Text(stringResource(R.string.item_input), style = MaterialTheme.typography.bodyLarge) },
+        interactionSource = interactions, shape = MaterialTheme.shapes.medium, colors = TextFieldDefaults.colors(
+            focusedContainerColor = LocalCartColors.current.field, unfocusedContainerColor = LocalCartColors.current.field,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        leadingIcon = {
+            if (state.draft.text.isNotBlank()) IconButton(onClick = submit) {
+                Icon(painterResource(R.drawable.ic_widget_add), stringResource(R.string.quick_add), tint = MaterialTheme.colorScheme.primary)
+            } else Icon(painterResource(R.drawable.ic_widget_add), null, tint = MaterialTheme.colorScheme.primary)
+        },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { submit() }),
         trailingIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { model.dialog(ListDialog.Photo(null)) }) {
-                    Icon(painterResource(R.drawable.ic_item_camera), stringResource(R.string.item_photo_action))
-                }
-                if (state.draft.text.isNotBlank()) TextButton(onClick = submit) { Text(stringResource(R.string.quick_add)) }
+            IconButton(onClick = { model.dialog(ListDialog.Photo(null)) }) {
+                Icon(painterResource(R.drawable.ic_item_camera), stringResource(R.string.item_photo_action))
             }
         })
+}
+
+@Composable
+private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: FocusRequester, pick: () -> Unit, flyers: () -> Unit) {
     state.draft.photo?.let { photo ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             ZoomablePhoto(photo.files.image, photo.files.thumb, stringResource(R.string.item_photo_draft),
@@ -241,14 +361,52 @@ private fun QuickEntry(state: ListsState, model: ListsViewModel) {
             TextButton(onClick = { model.removePhoto(null) }) { Text(stringResource(R.string.item_photo_remove)) }
         }
     }
+    var recent by rememberSaveable { mutableStateOf(false) }
+    QuickActions(pick, flyers, { recent = true })
+    if (recent) {
+        val store = state.current?.list?.storeId
+        val purchases = remember(state.history, state.overview, store) {
+            val lists = state.overview.filter { store == null || it.list.storeId == store }.map { it.list.id }.toSet()
+            state.history.asSequence().filter { it.checked && it.deletedAt == null && it.listId in lists }
+                .distinctBy { cz.cartkit.shared.card.searchKey(it.text) }.take(20).toList()
+        }
+        AlertDialog(onDismissRequest = { recent = false }, title = { Text(stringResource(R.string.list_recent)) },
+            text = {
+                LazyColumn {
+                    if (purchases.isEmpty()) item { Text(stringResource(R.string.list_no_recent)) }
+                    items(purchases, key = { it.id.toString() }) { row ->
+                        TextButton(onClick = { model.type(row.text, row.category); recent = false; focus.requestFocus() }) {
+                            Text(row.text)
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { recent = false }) { Text(stringResource(R.string.dialog_close)) } })
+    }
     val chips by produceState<List<Suggestion>>(emptyList(), state.history, state.items, state.draft.text) {
         value = withContext(Dispatchers.Default) { suggestions(state.history, state.items, state.draft.text) }
     }
     if (chips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         chips.forEach { chip ->
-            SuggestionChip(onClick = { model.type(chip.text, chip.category); focus.requestFocus() }, label = { Text(chip.text) })
+            SuggestionChip(onClick = { model.type(chip.text, chip.category); focus.requestFocus() }, shape = MaterialTheme.shapes.extraSmall,
+                label = { Text(chip.text, style = MaterialTheme.typography.bodyMedium) })
         }
     }
+}
+
+@Composable
+internal fun QuickActions(pick: () -> Unit, flyers: () -> Unit, recent: () -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuickAction(R.string.list_from_screenshot, R.drawable.ic_screenshot, pick)
+        QuickAction(R.string.list_from_flyer, R.drawable.ic_flyers, flyers)
+        QuickAction(R.string.list_recent, R.drawable.ic_history, recent)
+    }
+}
+
+@Composable
+private fun QuickAction(label: Int, icon: Int, click: () -> Unit) {
+    AssistChip(onClick = click, shape = MaterialTheme.shapes.extraSmall,
+        label = { Text(stringResource(label), style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) })
 }
 
 @Composable
@@ -261,13 +419,13 @@ internal fun resolvedPhoto(row: ListItem, model: ListsViewModel, thumbnail: Bool
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, today: String) {
+private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, today: LocalDate, first: Boolean, last: Boolean, modifier: Modifier) {
     val edit = stringResource(R.string.card_edit)
     val photo = stringResource(R.string.item_photo_action)
     val move = stringResource(R.string.item_move)
     val delete = stringResource(R.string.card_delete)
     val archivedState = stringResource(if (row.checked) R.string.archived_checked else R.string.archived_unchecked)
-    val modifier = if (archived) Modifier.semantics(mergeDescendants = true) { stateDescription = archivedState } else Modifier.combinedClickable(
+    val interaction = if (archived) Modifier.semantics(mergeDescendants = true) { stateDescription = archivedState } else Modifier.combinedClickable(
         role = Role.Checkbox, onLongClick = { model.dialog(ListDialog.Actions(row)) }, onClick = { model.check(row) },
     ).semantics {
         toggleableState = ToggleableState(row.checked)
@@ -278,40 +436,79 @@ private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, tod
             CustomAccessibilityAction(delete) { model.delete(row); true },
         )
     }
-    Row(Modifier.fillMaxWidth().then(modifier).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!archived) Checkbox(row.checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(row.text, color = if (row.checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (row.checked) TextDecoration.LineThrough else null)
-            val price = row.offerPriceMinor
-            val until = row.offerValidTo
-            if (price != null && until != null) OfferPrice(price, until, today)
-            else if (price != null) Text(cz.cartkit.app.displayCzk(java.math.BigDecimal.valueOf(price, 2),
-                LocalConfiguration.current.locales[0]))
-            row.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        row.quantity?.let { quantity ->
-            val locale = LocalConfiguration.current.locales[0]
-            val localized = quantity.replace('.', DecimalFormatSymbols.getInstance(locale).decimalSeparator)
-            Text(listOfNotNull(localized, LocalResources.current.displayUnit(row.unit)).joinToString(" "), Modifier.padding(horizontal = 6.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val thumbnail = resolvedPhoto(row, model, true)
-        if (row.photoPath == null && row.flyerPage != null) cz.cartkit.app.flyers.FlyerPhotoLink(row)
-        thumbnail?.let { file ->
-            Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_photo)) { model.dialog(ListDialog.Zoom(row)) }, contentAlignment = Alignment.Center) {
-                StoredPhoto(file, stringResource(R.string.item_photo_desc, row.text), Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+    val top = if (first) 20.dp else 0.dp
+    val bottom = if (last) 20.dp else 0.dp
+    val colors = MaterialTheme.colorScheme
+    val groupShape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    Column(modifier.fillMaxWidth().clip(groupShape).background(colors.surfaceContainer)) {
+        Row(Modifier.fillMaxWidth().alpha(if (row.checked) 0.62f else 1f).then(interaction).heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!archived) Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
+                Checkbox(row.checked, onCheckedChange = null)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    color = if (row.checked) colors.onSurfaceVariant else colors.onSurface,
+                    textDecoration = if (row.checked) TextDecoration.LineThrough else null)
+                row.quantity?.let { quantity ->
+                    val locale = LocalConfiguration.current.locales[0]
+                    val localized = quantity.replace('.', DecimalFormatSymbols.getInstance(locale).decimalSeparator)
+                    Text(listOfNotNull(localized, LocalResources.current.displayUnit(row.unit)).joinToString(" "),
+                        style = NakupyType.listDetail, color = colors.onSurfaceVariant)
+                }
+                val price = row.offerPriceMinor
+                val until = row.offerValidTo
+                if (until != null) OfferPrice(price, until, today)
+                else if (price != null) Text(cz.cartkit.app.displayCzk(java.math.BigDecimal.valueOf(price, 2),
+                    LocalConfiguration.current.locales[0]), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold)
+                row.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
+                if (row.photoPath == null && row.flyerPage != null) cz.cartkit.app.flyers.FlyerPhotoLink(row)
+            }
+            val thumbnail = resolvedPhoto(row, model, true)
+            thumbnail?.let { file ->
+                val shape = MaterialTheme.shapes.small
+                val tokens = LocalCartColors.current
+                val outline = if (row.photoSource == PhotoSource.FLYER) Modifier.drawWithCache {
+                    val stroke = 2.dp.toPx()
+                    val dashed = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+                    onDrawWithContent {
+                        drawContent()
+                        drawRoundRect(tokens.dim, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke),
+                            CornerRadius(12.dp.toPx()), style = dashed)
+                    }
+                } else Modifier.border(1.dp, tokens.ring, shape)
+                val description = stringResource(R.string.item_photo_desc, row.text)
+                Box(Modifier.size(if (row.checked) 48.dp else 56.dp).clip(shape).background(CartPaper.background).then(outline)
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_photo)) { model.dialog(ListDialog.Zoom(row)) }
+                    .semantics { contentDescription = description }) {
+                    StoredPhoto(file, null, Modifier.fillMaxSize())
+                }
             }
         }
+        if (!last) HorizontalDivider(color = LocalCartColors.current.line)
     }
 }
 
 @Composable
-internal fun OfferPrice(price: Long, until: String, today: String) {
-    val expired = cz.cartkit.shared.list.offerState(until, today) == cz.cartkit.shared.list.OfferState.EXPIRED
-    val money = cz.cartkit.app.displayCzk(java.math.BigDecimal.valueOf(price, 2), LocalConfiguration.current.locales[0])
-    val validity = cz.cartkit.app.flyers.offerUntil(until)
-    val label = stringResource(if (expired) R.string.fs_expired else R.string.fs_valid, money, validity)
-    Text(label, Modifier.clearAndSetSemantics { contentDescription = label },
-        textDecoration = if (expired) TextDecoration.LineThrough else null, style = MaterialTheme.typography.bodyMedium)
+internal fun OfferPrice(price: Long?, until: String, today: LocalDate) {
+    val day = today.toString()
+    val expired = cz.cartkit.shared.list.offerState(until, day) == cz.cartkit.shared.list.OfferState.EXPIRED
+    val locale = LocalConfiguration.current.locales[0]
+    val date = cz.cartkit.app.displayDate(until, locale)
+    val money = price?.let { cz.cartkit.app.displayCzk(java.math.BigDecimal.valueOf(it, 2), locale) }
+    val semantics = if (money != null) {
+        val label = stringResource(if (expired) R.string.fs_expired else R.string.fs_valid, money, cz.cartkit.app.flyers.offerUntil(until))
+        Modifier.clearAndSetSemantics { contentDescription = label }
+    } else Modifier
+    FlowRow(semantics, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (money != null) Text(money, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold,
+            textDecoration = if (expired) TextDecoration.LineThrough else null)
+        if (expired) {
+            Text(stringResource(R.string.list_offer_expired, date), Modifier.background(
+                MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.extraSmall).padding(horizontal = 8.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            ValidityChip(if (until == day) FlyerValidity.EndsToday else FlyerValidity.Current(date))
+        }
+    }
 }
