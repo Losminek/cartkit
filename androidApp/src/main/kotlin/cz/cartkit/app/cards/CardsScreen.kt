@@ -96,6 +96,9 @@ fun CardsScreen(model: CardsViewModel, boost: Boolean, webLogos: Boolean,
                     CardWallet(state, model, media, boost, webLogos, onRestore, storeLists)
                 }
                 Page.STORES -> StorePicker(state, media?.logos, webLogos, model::choose)
+                Page.LINK_STORE -> StorePicker(state, media?.logos, webLogos, choose = { chain, _ ->
+                    chain?.let(model::selectCatalogStore)
+                }, unavailable = state.claimedChains)
                 Page.METHOD -> state.draft?.let { draft -> CardColumn {
                     cz.cartkit.app.ui.components.SectionHeader(stringResource(R.string.card_add))
                     StoreFields(draft, model)

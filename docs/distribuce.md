@@ -6,17 +6,21 @@ Otisk release certifikátu (SHA-256): 83e500ace11b84232d25f42a800c6e12e8ac73bdcf
 
 ## Ověření staženého vydání
 
-Do prázdné složky stáhněte všechny tři soubory ze stejného stabilního vydání a nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro verzi 1.2.0 spusťte z kořene zdrojového stromu odpovídajícího tagu následující příkaz.
+Do prázdné složky stáhněte všechny tři soubory ze stejného stabilního vydání a nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro verzi 1.2.1 spusťte z kořene zdrojového stromu odpovídajícího tagu následující příkaz.
 
 ```bash
-tools/verify_release_assets.sh "$ASSETS" v1.2.0
+tools/verify_release_assets.sh "$ASSETS" v1.2.1
 ```
 
-Skript ověří, že `SHA256SUMS` obsahuje přesně po jednom záznamu pro `cartkit-1.2.0.apk` a `latest.json` a že oba součty souhlasí. Ověří podpis APK a jediný certifikát s otiskem výše a DN `CN=CartKit, C=CZ`. Zkontroluje také oprávnění, jméno balíčku, verzi a údaje v `latest.json`. Otisk certifikátu můžete porovnat i s webem projektu. [Web projektu](https://www.daniel.losak.cz/cartkit) · [Postup sestavení](toolchain.md) · [Testování](testovani.md)
+Skript ověří, že `SHA256SUMS` obsahuje přesně po jednom záznamu pro `cartkit-1.2.1.apk` a `latest.json` a že oba součty souhlasí. Ověří podpis APK a jediný certifikát s otiskem výše a DN `CN=CartKit, C=CZ`. Zkontroluje také oprávnění, jméno balíčku, verzi a údaje v `latest.json`. Otisk certifikátu můžete porovnat i s webem projektu. [Web projektu](https://www.daniel.losak.cz/cartkit) · [Postup sestavení](toolchain.md) · [Testování](testovani.md)
 
 ## Jak vzniká vydání
 
 Workflow [release](../.github/workflows/release.yml) sestaví aplikaci ze stabilního tagu a uloží nepodepsané APK, mapping R8 a jejich součty do draftu. Po kontrole porovnáním s lokálním buildem správce uloží mapping a schválený SHA-256 nepodepsaného APK. Skript [sign_release.sh](../tools/sign_release.sh) přijímá tento součet při místním podpisu. Po ověření nahradí pracovní soubory v draftu podepsanou trojicí. [Ověřovací workflow](../.github/workflows/publish.yml) čte skripty z hlavní větve a kontroluje vazbu tagu na vydávaný commit.
+
+## Sada receptů po vydání
+
+Když se v aplikaci změní recepty v `shared/src/androidMain/assets/flyer/recipes/`, vydejte do 24 hodin po vydání APK v datovém repozitáři `cartkit-recepty` podepsanou sadu s vyšší `sequence` z receptů vydaného commitu. Stažená sada s vyšší sekvencí má před přibalenými recepty přednost. Minimální verze aplikace závisí na obsahu sady. Pro recepty s obálkou (`emit.cover`) je `minAppVersionCode` alespoň 10100. CartKit 1.2.1 (10201) používá stejné recepty jako 1.2.0 a odpovídá jim již vydaná sada r3.
 
 ## Inventář licencí z minifikovaného APK
 

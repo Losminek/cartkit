@@ -18,6 +18,19 @@
 - Pod kódem jsou **letáky obchodu** (náhledy aktuálních a příštích), pak „Seznamy pro tento obchod“.
 - Seznam karet je řazený podle oblíbených, posledního použití nebo ručně a jde v něm vyhledávat.
 
+### Propojení vlastního obchodu s katalogem (1.2.1, D54)
+
+Pod často používanými obchody nabídne peněženka vlastní obchody s aktivní kartou, jejichž název
+přesně odpovídá názvu nebo aliasu volného řetězce. „Zobrazit“ otevře výběr. „Propojit“ přiřadí
+zaškrtnuté obchody, „Teď ne“ uloží do místního nastavení UUID všech právě nabídnutých obchodů.
+Při vyhledávání se nabídka skryje. I po odmítnutí lze v úpravě karty použít „Vybrat obchod
+z katalogu“. Obsazený řetězec je ve výběru označený. Volba se projeví uložením formuláře.
+
+Všechny karty, seznamy, připomínky i naučené uličky nadále odkazují na původní obchod.
+Výchozí zelenou vystřídá barva řetězce, vlastní barva se zachová. Podle nastavení vzhledu a obsahu
+podepsané sady může karta získat logo. U podporovaných řetězců se propojení promítne také do
+výchozího výběru letáků, Hlídání a do výběru seznamu při přidávání z letáku.
+
 ## 2. Podporované formáty
 
 Všechny formáty, které umí Catima (kvůli importu): EAN-13, EAN-8, UPC-A, UPC-E, Code128, Code39,

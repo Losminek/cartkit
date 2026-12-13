@@ -4,8 +4,15 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import cz.cartkit.app.appearanceStore
+import cz.cartkit.shared.CatalogCandidate
+import cz.cartkit.shared.CatalogLinkFailure
+import cz.cartkit.shared.CatalogLinkResult
+import cz.cartkit.shared.chain.DEFAULT_CUSTOM_STORE_COLOR
 import cz.cartkit.shared.CardField
 import cz.cartkit.app.R
 import cz.cartkit.app.media.PhotoCodec
@@ -37,13 +44,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-enum class Page { GRID, STORES, METHOD, FORM, CAMERA, DETAIL }
+internal val dismissedCatalogStoresKey = stringSetPreferencesKey("dismissed_catalog_stores")
+
+enum class Page { GRID, STORES, LINK_STORE, METHOD, FORM, CAMERA, DETAIL }
 
 enum class BarcodeInputMode { AUTO, MANUAL, VERBATIM }
 
 data class Draft(
     val id: Uuid = Uuid.random(), val original: Card? = null, val originalStore: Store? = null,
-    val chain: String? = null, val name: String = "", val color: Long = 0xff317567,
+    val chain: String? = null, val name: String = "", val color: Long = DEFAULT_CUSTOM_STORE_COLOR,
     val number: String = "", val value: String = "", val format: BarcodeFormat = BarcodeFormat.EAN_13,
     val customerNumber: String = "", val encoding: String? = null, val note: String = "", val date: String = "",
     val tile: TileStyle = TileStyle.AUTO, val paths: Map<PhotoSlot,String> = emptyMap(),
@@ -56,6 +65,7 @@ data class Draft(
         backPhotoPath = photos[PhotoSlot.BACK], customImagePath = photos[PhotoSlot.CUSTOM],
     )
 
+    val editingCustomStore get() = original != null && originalStore != null && originalStore.chainId == null
     val autoFormat get() = barcodeInputMode == BarcodeInputMode.AUTO
     val rawBarcodeValue get() = value.ifEmpty { number }
     val effectiveBarcodeValue get() = when (barcodeInputMode) {
@@ -69,13 +79,20 @@ data class CardFieldError(val field: CardField, val message: Int)
 data class CardsState(
     val rows: List<StoreCard> = emptyList(), val page: Page = Page.GRID,
     val favoriteChains: Set<String> = emptySet(),
+    val claimedChains: Set<String> = emptySet(),
+    val candidates: List<CatalogCandidate> = emptyList(),
+    val dismissedCatalogStores: Set<String>? = null,
     val openings: Map<String, Long> = emptyMap(), val undoId: Uuid? = null,
     val selected: Uuid? = null, val draft: Draft? = null, val error: Int? = null,
     val invalidCode: BarcodeError? = null, val fieldError: CardFieldError? = null, val validationAttempt: Long = 0,
     val busy: Boolean = false,
     val cameraSlot: PhotoSlot? = null, val choices: List<Scan> = emptyList(),
     val resolvingTarget: Boolean = false,
-)
+) {
+    val offeredCandidates get() = dismissedCatalogStores?.let { dismissed ->
+        candidates.filterNot { it.store.id.toString() in dismissed }
+    }.orEmpty()
+}
 
 internal data class CardMedia(val files: PhotoFiles, val logos: CardLogos)
 
@@ -115,8 +132,21 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     private var pendingCapture: Capture? = null
 
     init {
-        if (changes != null) observeStorage(changes)
+        if (changes != null) {
+            observeStorage(changes)
+            viewModelScope.launch {
+                try {
+                    app.appearanceStore.data.map { it[dismissedCatalogStoresKey].orEmpty() }
+                        .distinctUntilChanged().collect { ids -> mutable.update { it.copy(dismissedCatalogStores = ids) } }
+                } catch (_: java.io.IOException) { mutable.update { it.copy(error = R.string.card_failed) } }
+            }
+        }
     }
+
+    private data class WalletRows(
+        val cards: List<StoreCard>, val openings: Map<String, Long>, val stores: List<Store>,
+        val candidates: List<CatalogCandidate>,
+    )
 
     private fun observeStorage(changes: Flow<Long>) {
         viewModelScope.launch {
@@ -131,13 +161,17 @@ class CardsViewModel internal constructor(private val app: Application, changes:
                         mutableMedia.value = media
                         failed
                     } else false
-                    val (latest, openings, favorites) = io {
-                        Triple(rows(), repo.usageCounts(), repo.stores().filter { it.favorite }.mapNotNull { it.chainId }.toSet())
+                    val (latest, openings, stores, candidates) = io {
+                        WalletRows(rows(), repo.usageCounts(), repo.stores(), repo.catalogCandidates())
                     }
+                    val favorites = stores.filter { it.favorite }.mapNotNull { it.chainId }.toSet()
+                    val claimed = stores.mapNotNullTo(mutableSetOf()) { it.chainId }
                     mutable.update { state ->
+                        val wallet = state.copy(rows = latest, openings = openings, favoriteChains = favorites,
+                            claimedChains = claimed, candidates = candidates, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
                         if (state.page == Page.DETAIL && latest.none { it.card.id == state.selected })
-                            state.copy(rows = latest, openings = openings, favoriteChains = favorites, page = Page.GRID, selected = null)
-                        else state.copy(rows = latest, openings = openings, favoriteChains = favorites, error = if (cleanupFailed) R.string.photo_cleanup else state.error)
+                            wallet.copy(page = Page.GRID, selected = null)
+                        else wallet
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { mutable.update { it.copy(error = R.string.card_failed) } }
@@ -183,8 +217,48 @@ class CardsViewModel internal constructor(private val app: Application, changes:
     fun choose(chain: Chain?, customName: String = "") = action {
         val existing = chain?.let { c -> io { repo.stores().firstOrNull { it.chainId == c.id } } }
         mutable.update { it.copy(page = Page.METHOD, draft = Draft(originalStore = existing, chain = chain?.id,
-            name = existing?.name ?: chain?.name ?: customName, color = existing?.colorArgb ?: chain?.color ?: 0xff317567)) }
+            name = existing?.name ?: chain?.name ?: customName, color = existing?.colorArgb ?: chain?.color ?: DEFAULT_CUSTOM_STORE_COLOR)) }
     }
+    fun pickCatalogStore() { mutable.update { it.copy(page = Page.LINK_STORE) } }
+
+    fun selectCatalogStore(chain: Chain) {
+        mutable.update { state -> state.copy(page = Page.FORM, draft = state.draft?.copy(chain = chain.id), error = null) }
+    }
+
+    fun dismissCatalog(offered: List<CatalogCandidate>) = action {
+        val ids = offered.map { it.store.id.toString() }
+        app.appearanceStore.edit { it[dismissedCatalogStoresKey] = it[dismissedCatalogStoresKey].orEmpty() + ids }
+    }
+
+    fun linkCatalog(selected: List<CatalogCandidate>) = action {
+        val error = io {
+            val current = repo.catalogCandidates().associateBy { it.store.id }
+            var message: Int? = null
+            var changed = false
+            try {
+                for ((store, chain) in selected) {
+                    val candidate = current[store.id]
+                    if (candidate == null || candidate.chain.id != chain.id || candidate.store.name != store.name) {
+                        message = R.string.catalog_offer_changed
+                        continue
+                    }
+                    val result = repo.linkStoreToChain(store.id, chain.id)
+                    if (result == CatalogLinkResult.LINKED) changed = true else message = linkError(result)
+                }
+            } finally {
+                if (changed) CardStorage.changed()
+            }
+            message
+        }
+        mutable.update { it.copy(error = error) }
+    }
+
+    private fun linkError(result: CatalogLinkResult): Int = when (result) {
+        CatalogLinkResult.VERSION_LIMIT -> R.string.catalog_version_limit
+        CatalogLinkResult.CHAIN_TAKEN -> R.string.catalog_chain_taken
+        else -> R.string.catalog_offer_changed
+    }
+
     fun form() { mutable.update { it.copy(page = Page.FORM, choices = emptyList()) } }
     fun camera(slot: PhotoSlot?) { mutable.update { it.copy(page = Page.CAMERA, cameraSlot = slot, error = null) } }
     fun field(change: (Draft) -> Draft) {
@@ -217,7 +291,7 @@ class CardsViewModel internal constructor(private val app: Application, changes:
         val current = state.value
         if (current.busy) return
         if (current.choices.isNotEmpty()) { mutable.update { it.copy(choices = emptyList()) }; return }
-        if (current.page == Page.CAMERA) { form(); return }
+        if (current.page == Page.CAMERA || current.page == Page.LINK_STORE) { form(); return }
         current.draft?.prepared?.values?.forEach { it.discard() }
         mutable.update { it.copy(page = if (current.page == Page.FORM && current.draft?.original != null) Page.DETAIL else Page.GRID,
             draft = null, error = null, invalidCode = null, fieldError = null) }
@@ -333,6 +407,9 @@ class CardsViewModel internal constructor(private val app: Application, changes:
                 CardStorage.changed()
                 runCatching { cleanPhotos() }.isFailure
             }
+        } catch (failure: CatalogLinkFailure) {
+            mutable.update { it.copy(error = linkError(failure.result)) }
+            return@action
         } catch (_: StaleCardDraft) {
             val refreshed = io {
                 draft.prepared.values.forEach { it.discard() }

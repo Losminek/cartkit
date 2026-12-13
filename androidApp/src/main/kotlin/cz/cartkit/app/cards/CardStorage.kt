@@ -2,6 +2,7 @@ package cz.cartkit.app.cards
 
 import android.app.Application
 import cz.cartkit.app.appearanceStore
+import cz.cartkit.app.committedPreferences
 import cz.cartkit.app.readAppearance
 import cz.cartkit.app.recipes.Recipes
 import cz.cartkit.app.lists.OpenAisleOrders
@@ -14,7 +15,6 @@ import cz.cartkit.shared.list.itemCleanupDue
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import kotlinx.coroutines.flow.map
 
 /** The UI can have overlapping activity instances. Publication and garbage collection share a lock. */
 internal object CardStorage {
@@ -59,8 +59,11 @@ internal object CardStorage {
     @Synchronized fun logos(app: Application): CardLogos {
         logoService?.let { return it }
         val recipes = recipes(app)
-        val enabled = app.appearanceStore.data.map { readAppearance(it).logos }
-        return CardLogos(recipes.bundles(), logosEnabled = enabled) { recipes.scheduler()?.check() }.also { logoService = it }
+        return CardLogos(
+            recipes.bundles(),
+            logosEnabled = { readAppearance(app.appearanceStore.committedPreferences()).logos },
+            checkRecipes = { recipes.scheduler()?.check() },
+        ).also { logoService = it }
     }
     private var instance: ShoppingRepository? = null
     private var recovered = false

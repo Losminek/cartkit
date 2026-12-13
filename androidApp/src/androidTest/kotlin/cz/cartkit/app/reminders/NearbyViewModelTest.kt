@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
+import cz.cartkit.app.committedPreferences
 import cz.cartkit.app.lists.ListStorageRule
 import cz.cartkit.app.reminders.nearby.LocationFix
 import cz.cartkit.app.reminders.nearby.LocationPort
@@ -21,7 +22,9 @@ import cz.cartkit.shared.reminder.Coordinates
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectIndexed
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -145,12 +148,19 @@ class NearbyViewModelTest {
             assertEquals(Lifecycle.State.CREATED, registry.currentState)
             assertNull(model.state.value.banner)
         }
+        suspend fun toggleWhileStopped(value: Boolean) {
+            app.reminderStore.nearbySuggestionsEnabled().take(2).collectIndexed { index, enabled ->
+                if (index == 0) {
+                    assertEquals(!value, enabled)
+                    withContext(Dispatchers.Main) { model.enable(value) }
+                } else assertEquals(value, enabled)
+            }
+        }
 
         step("Enable suggestions while stopped", 15_000) {
             storage.repo.editStore(shop.id) { it.copy(latitude = point.latitude, longitude = point.longitude) }
-            withContext(Dispatchers.Main) { model.enable(true) }
-            app.reminderStore.nearbySuggestionsEnabled().first { it }
-            assertEquals(true, app.reminderStore.data.first()[nearbySuggestions])
+            toggleWhileStopped(true)
+            assertEquals(true, app.reminderStore.committedPreferences()[nearbySuggestions])
             assertEquals(0, calls)
         }
         step("First START shows the shop and card", 15_000) {
@@ -179,7 +189,7 @@ class NearbyViewModelTest {
                 assertNull(model.state.value.banner)
                 assertEquals(1, calls)
             }
-            assertEquals(0L, app.reminderStore.data.first()[lastNearbyAttempt])
+            assertEquals(0L, app.reminderStore.committedPreferences()[lastNearbyAttempt])
             leave()
         }
 
@@ -196,9 +206,7 @@ class NearbyViewModelTest {
                 }
             }
             enter()
-            val started = entered.await()
-            assertEquals(600_000L, app.reminderStore.data.first()[lastNearbyAttempt])
-            started
+            entered.await()
         }
         step("STOP cancels the pending request before its location timeout", 20_000) {
             withContext(Dispatchers.Main) {
@@ -211,6 +219,7 @@ class NearbyViewModelTest {
             val elapsedMs = cancelledAt - startedAt
             assertTrue("Cancellation took ${elapsedMs}ms", elapsedMs < 20_000L)
             assertNull(model.state.value.banner)
+            assertEquals(600_000L, app.reminderStore.committedPreferences()[lastNearbyAttempt])
         }
         step("Last millisecond of dismissal keeps the shop hidden", 15_000) {
             now = dismissalEnds - 2
@@ -240,9 +249,8 @@ class NearbyViewModelTest {
             leave()
         }
         step("Disable suggestions while stopped", 15_000) {
-            withContext(Dispatchers.Main) { model.enable(false) }
-            app.reminderStore.nearbySuggestionsEnabled().first { !it }
-            assertEquals(false, app.reminderStore.data.first()[nearbySuggestions])
+            toggleWhileStopped(false)
+            assertEquals(false, app.reminderStore.committedPreferences()[nearbySuggestions])
             assertTrue(model.state.value.enabled)
         }
         step("Next START observes disabled suggestions without accessing location", 15_000) {

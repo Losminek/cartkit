@@ -2,6 +2,8 @@ package cz.cartkit.shared.chain
 
 import cz.cartkit.shared.card.searchKey
 
+const val DEFAULT_CUSTOM_STORE_COLOR = 0xff317567L
+
 enum class ChainCategory { GROCERY, WHOLESALE, DRUGSTORE, PHARMACY, SPORT, FASHION, HOME, ELECTRONICS, FUEL, KIDS, OTHER }
 
 data class Chain(val id: String, val name: String, val color: Long, val category: ChainCategory,

@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.*
 internal class CardLogos(
     bundles: RecipeBundles?,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val logosEnabled: Flow<Boolean> = flowOf(true),
+    private val logosEnabled: suspend () -> Boolean = { true },
     private val checkRecipes: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -44,7 +44,7 @@ internal class CardLogos(
         if (checkJob?.isActive == true) return
         checkJob = scope.launch {
             try {
-                if (logosEnabled.first()) checkRecipes()
+                if (logosEnabled()) checkRecipes()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Dlaždice dál používají aktivní sadu. */ }
         }

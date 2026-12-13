@@ -48,20 +48,23 @@ class ListWidgetConfigActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
-        setContent {
-            val choices by produceState<List<ShoppingList>?>(null) {
-                CardStorage.version.collect {
-                    value = withContext(Dispatchers.IO) { synchronized(CardStorage) {
+        val choices = mutableStateOf<List<ShoppingList>?>(null)
+        lifecycleScope.launch {
+            CardStorage.version.collect {
+                choices.value = withContext(Dispatchers.IO) {
+                    synchronized(CardStorage) {
                         CardStorage.repository(application).shoppingLists().filterNot { it.archived }
-                    } }
+                    }
                 }
             }
+        }
+        setContent {
             var saving by remember { mutableStateOf(false) }
             NakupyTheme(Appearance(), isSystemInDarkTheme()) {
                 Scaffold { insets ->
                     Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
                         Text(stringResource(R.string.widget_select), style = MaterialTheme.typography.headlineSmall)
-                        val lists = choices
+                        val lists = choices.value
                         when {
                             lists == null -> CircularProgressIndicator()
                             lists.isEmpty() -> Text(stringResource(R.string.widget_create_first))

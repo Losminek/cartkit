@@ -14,6 +14,8 @@ Volitelné číslo zákazníka patří ke kartě a přenáší se vlastní ZIP z
 
 Šablony nákupů a nastavené rozpočty se ukládají do vlastní ZIP zálohy. Z časů a pořadí odškrtnutí položek v detailu nebo ve widgetu si CartKit v telefonu odvozuje pořadí pro obchod a případně prodejnu. Rozpracovaná odškrtnutí, naučené pořadí a počet nákupů jsou jen místní. Widget uchovává snímek pořadí v soukromém úložišti aplikace. Tyto údaje o řazení se do zálohy ani do sdíleného seznamu nepřenášejí. Šablony, výpočet ceny, rozpočet i řazení fungují bez přístupu k síti.
 
+Při nabídce propojení s katalogem CartKit porovná název vlastního obchodu s katalogem v telefonu. Volba „Teď ne“ uloží do místních předvoleb identifikátory nabídnutých obchodů, aby je peněženka při příštím otevření znovu nenabídla. Tyto předvolby jsou mimo uživatelskou ZIP zálohu.
+
 Otevření karty také zvýší místní počítadlo. Podle součtu otevření karet jednoho obchodu CartKit řadí často používané obchody. Počty zůstávají jen v telefonu, mimo synchronizaci, zálohu i sdílenou kartu.
 
 Přes nabídku Sdílet může CartKit přijmout text nebo jeden obrázek. Akce „Přidat ze snímku obrazovky“ otevře systémový výběr fotek. Výběr oblasti a rozpoznání textu probíhají v telefonu. Po potvrzení se výřez uloží jako fotka položky. Zahrne se do vlastní zálohy a při dalším sdílení seznamu jej můžete přiložit jako fotku z galerie. [Sdílení obrázků a textu](funkce/seznamy.md)

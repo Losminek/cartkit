@@ -1,6 +1,7 @@
 package cz.cartkit.shared.list
 
 import app.cash.sqldelight.db.QueryResult
+import cz.cartkit.shared.CatalogLinkResult
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.ShoppingRepository
 import cz.cartkit.shared.backup.encode
@@ -30,6 +31,23 @@ class AisleRepositoryTest : ListDb() {
     private fun closeTrip() {
         millis += 45 * 60_000
         repo.overview("2026-12-11")
+    }
+
+    @Test fun linkingKeepsLearnedAndPendingAisleRowsUnderTheSameStoreId() {
+        val store = repo.createStore("Moje prodejna", 42)
+        val list = repo.createShoppingList("Nákup", ListKind.STORE, storeId = store.id)
+        repeat(2) { trip(list); closeTrip() }
+        trip(list)
+        val order = repo.aisleOrder(list.id)
+        assertTrue(order.available)
+        fun rowCounts() = listOf("aisleScope", "aisleRank", "aisleCheck").map {
+            count("$it WHERE scope = '${store.id}'")
+        }
+        val counts = rowCounts()
+        assertTrue(counts.all { it != null && it > 0 })
+        assertEquals(CatalogLinkResult.LINKED, repo.linkStoreToChain(store.id, "lidl"))
+        assertEquals(counts, rowCounts())
+        assertEquals(order, repo.aisleOrder(list.id))
     }
 
     @Test fun branchTakesPrecedenceAfterTwoTripsAndSortingIsReadOnly() {
@@ -205,9 +223,15 @@ class AisleRepositoryTest : ListDb() {
         trip(list)
         trip(repo.createShoppingList("Den", ListKind.DAY, date = "2026-12-11"))
         assertEquals(0L, count("aisleCheck WHERE itemId != ''"))
-        for (name in listOf("A", "B")) {
-            repo.setItemChecked(store.id, repo.createListItem(store.id, name).id, true)
+        val second = shop("101")
+        val third = shop("101")
+        for ((target, name) in listOf(second to "A", third to "B", second to "C")) {
+            assertTrue(repo.setItemChecked(target.id, repo.createListItem(target.id, name).id, true))
         }
+        val otherStore = repo.createStore("Jiný", 0)
+        repo.editShoppingList(store.id) { it.copy(storeId = otherStore.id) }
+        // Moving the list with only an undo marker must keep both other lists' pending checks.
+        assertEquals(3L, count("aisleCheck WHERE itemId != ''"))
         millis++
         closeTrip()
         assertEquals(0L, count("aisleCheck"))

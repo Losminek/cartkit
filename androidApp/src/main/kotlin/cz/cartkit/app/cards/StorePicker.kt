@@ -30,6 +30,7 @@ import cz.cartkit.shared.chain.*
 
 @Composable
 internal fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean, choose: (Chain?, String) -> Unit,
+                         unavailable: Set<String>? = null,
                          findMatches: (String) -> List<Chain> = ::searchChains) {
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf<ChainCategory?>(null) }
@@ -47,7 +48,7 @@ internal fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean,
             contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (favorites.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader(stringResource(R.string.cards_picker_favorites)) }
-                items(favorites, key = { it.id }) { StoreOption(it, logos, enabled, choose) }
+                items(favorites, key = { it.id }) { StoreOption(it, logos, enabled, unavailable?.contains(it.id) == true, choose) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -61,8 +62,8 @@ internal fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean,
                     }
                 }
             }
-            items(filtered.filterNot { it.id in personal }, key = { it.id }) { StoreOption(it, logos, enabled, choose) }
-            item(key = "custom") {
+            items(filtered.filterNot { it.id in personal }, key = { it.id }) { StoreOption(it, logos, enabled, unavailable?.contains(it.id) == true, choose) }
+            if (unavailable == null) item(key = "custom") {
                 val dim = LocalCartColors.current.dim
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(null, "") }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(56.dp).drawBehind {
@@ -73,7 +74,10 @@ internal fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean,
                         overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
-            if (matches.isEmpty() && query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (unavailable != null && filtered.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(R.string.card_no_matches))
+            }
+            if (unavailable == null && matches.isEmpty() && query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
                 TextButton(onClick = { choose(null, query.trim()) }) { Text(stringResource(R.string.store_add_custom, query.trim())) }
             }
         }
@@ -81,12 +85,15 @@ internal fun StorePicker(state: CardsState, logos: CardLogos?, enabled: Boolean,
 }
 
 @Composable
-private fun StoreOption(chain: Chain, logos: CardLogos?, enabled: Boolean, choose: (Chain?, String) -> Unit) {
+private fun StoreOption(chain: Chain, logos: CardLogos?, enabled: Boolean, taken: Boolean, choose: (Chain?, String) -> Unit) {
     val description = stringResource(R.string.store_avatar, chain.name, stringResource(categoryLabel(chain.category)))
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { choose(chain, "") }
-        .clearAndSetSemantics { contentDescription = description }.padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val reason = if (taken) stringResource(R.string.catalog_chain_taken) else null
+    Column(Modifier.fillMaxWidth().clickable(enabled = !taken, role = Role.Button) { choose(chain, "") }
+        .clearAndSetSemantics { contentDescription = listOfNotNull(description, reason).joinToString(". ") }.padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         StoreAvatar(chain.name, Color(chain.color), bundleLogo(logos, chain.id, enabled, 56.dp))
         Text(chain.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        reason?.let { Text(it, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
     }
 }
 

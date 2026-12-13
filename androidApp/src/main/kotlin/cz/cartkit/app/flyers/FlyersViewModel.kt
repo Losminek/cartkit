@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.cartkit.app.committedPreferences
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.media.PreparedPhoto
 import cz.cartkit.app.ocr.TesseractOcr
@@ -163,11 +164,11 @@ internal class FlyersViewModel(
 
     private fun selected(prefs: Preferences) = selectedFlyerChains(env.repo, prefs)
 
-    private suspend fun chainSelected(chain: String) = chain in selected(env.preferences.data.first())
+    private suspend fun chainSelected(chain: String) = chain in selected(env.preferences.committedPreferences())
 
     suspend fun read(settings: Boolean = false) = snapshotLock.withLock {
         val active = requireNotNull((env.bundles.state() as? BundleResult.Ok)?.value)
-        val prefs = env.preferences.data.first()
+        val prefs = env.preferences.committedPreferences()
         val localStores = env.repo.stores()
         val ownedStoreIds = env.repo.cards().mapTo(mutableSetOf()) { it.storeId }
         val cardChains = localStores.filter { it.id in ownedStoreIds }.mapNotNull { it.chainId }.toSet()
@@ -226,7 +227,7 @@ internal class FlyersViewModel(
     }
 
     suspend fun refresh(ids: Set<String>, deferred: (String, RefreshDecision) -> Unit) {
-        val selected = selected(env.preferences.data.first())
+        val selected = selected(env.preferences.committedPreferences())
         for (id in ids.intersect(selected)) {
             val result = env.service.refresh(id, selected, manual = true, coverSelected = ::chainSelected, listStored = { read() })
             if (result is RefreshOutcome.Deferred)

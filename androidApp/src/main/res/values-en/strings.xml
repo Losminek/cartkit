@@ -330,12 +330,12 @@
     <string name="category_fuel">Fuel</string>
     <string name="category_kids">Toys and children</string>
     <string name="category_other">Other</string>
-    <string name="list_aisle_failed">Could not load or change the store order.</string>
+    <string name="list_aisle_failed">Could not load or change the store sequence.</string>
     <string name="list_by_addition">Addition order</string>
-    <string name="list_aisle_forget">Forget store order</string>
-    <string name="list_aisle_reset_all">Clear learned orders</string>
-    <string name="list_aisle_confirm_store">Forget the learned order for %1$s?</string>
-    <string name="list_aisle_confirm_chain">Forget the learned order for %1$s and all branches of its chain?</string>
-    <string name="list_aisle_confirm_all">Clear learned orders and pending learning data for all stores?</string>
-    <string name="list_aisle_order">Store order · shopping trips: %d</string>
+    <string name="list_aisle_forget">Forget store sequence</string>
+    <string name="list_aisle_reset_all">Clear learned sequences</string>
+    <string name="list_aisle_confirm_store">Forget the learned sequence for %1$s?</string>
+    <string name="list_aisle_confirm_chain">Forget the learned sequence for %1$s and all branches of its chain?</string>
+    <string name="list_aisle_confirm_all">Clear learned sequences and pending learning data for all stores?</string>
+    <string name="list_aisle_order">Store sequence · shopping trips: %d</string>
 </resources>

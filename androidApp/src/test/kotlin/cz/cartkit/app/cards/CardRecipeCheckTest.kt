@@ -123,7 +123,7 @@ class CardRecipeCheckTest {
                 }
             }
         }
-        val logos = CardLogos(null, Dispatchers.Unconfined, enabled) { scheduler.check() }
+        val logos = CardLogos(null, Dispatchers.Unconfined, { enabled.value }) { scheduler.check() }
         val rows = flowOf(listOf(row(1, "decathlon")))
         try {
             logos.checkWhileCardsOpen(rows)

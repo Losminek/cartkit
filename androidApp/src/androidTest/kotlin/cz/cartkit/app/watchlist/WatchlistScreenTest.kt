@@ -64,8 +64,10 @@ class WatchlistScreenTest {
         }
     }
     private fun text(id: Int) = app.getString(id)
-    private fun node(match: SemanticsMatcher): SemanticsNodeInteraction {
-        ui.waitUntil(10_000) { ui.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+    private fun node(match: SemanticsMatcher, step: String = match.description): SemanticsNodeInteraction {
+        ui.waitUntil(step, 10_000) {
+            ui.onAllNodes(match).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
         return ui.onAllNodes(match)[0]
     }
     private fun tap(id: Int) = node(hasClickAction() and hasText(text(id))).performClick()
@@ -154,11 +156,11 @@ class WatchlistScreenTest {
         storage.repo.editStore(store.id) { it.copy(chainId = "lidl") }
         val card = storage.repo.createCard(store.id, "1234", "NONE", "1234")
         launchHits()
-        node(hasText(text(R.string.watch_new_term)))
+        node(hasText(text(R.string.watch_new_term)), "Open the watchlist before launching the card")
         ui.runOnUiThread { ui.activity.startActivity(cz.cartkit.app.nav.CardLaunch(card.id).intent(app)) }
-        node(hasText(card.number))
-        node(hasText(text(R.string.fl_all)) and hasClickAction()).performScrollTo().performClick()
-        node(hasText(text(R.string.fl_all_chains))).assertExists()
+        node(hasText(card.number), "External intent opens the requested card")
+        node(hasText(text(R.string.fl_all)) and hasClickAction(), "Find all flyers on the card").performScrollTo().performClick()
+        node(hasText(text(R.string.fl_all_chains)), "Open the list of flyer chains").assertExists()
         ui.onNodeWithText(text(R.string.watch_new_term)).assertDoesNotExist()
     }
 

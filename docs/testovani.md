@@ -11,6 +11,7 @@
 9. Vytvořte seznam ze šablony s přibližně 40 položkami a fotkami. Změřte čas otevření, porovnejte přidané položky a duplicity. Při písmu 200 % a v tmavém režimu ověřte tlačítko Vytvořit i čitelnost zbývající nebo překročené částky. Zadejte cenu i rozpočet s desetinnou čárkou a poslechněte si souhrn přes TalkBack.
 10. Ve dvou nákupech stejného obchodu odškrtněte pokaždé alespoň tři položky v průběhu alespoň dvou minut. Po uzavření nákupů (např. s odstupem přes 45 minut od posledního odškrtnutí) porovnejte pořadí v detailu a ve widgetu. Zkuste i přepnutí na pořadí přidání.
 11. V čistém testovacím profilu obnovte ZIP se šablonou a rozpočtem do 1.2.0. Porovnejte obsah a ověřte, že se naučené pořadí nepřeneslo. V oddělené instalaci 1.0.2 ověřte přijetí zálohy bez šablon a rozpočtů a odmítnutí zálohy s každou z těchto voleb samostatně.
+12. Po aktualizaci z 1.2.0 vyzkoušejte nabídku propojení starší vlastní karty s katalogem v peněžence. Ověřte barvu, dostupné logo a stejný kód karty. U druhé nabídky zvolte „Teď ne“, znovu otevřete peněženku a propojte obchod při úpravě karty. Ověřte počet karet, seznamy a připomínky obchodu. Při přidání widgetu seznamu vyberte aktivní seznam a porovnejte jeho položky s aplikací.
 
 | Test | Zkouška čitelnosti u pokladny |
 |---|---|

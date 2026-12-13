@@ -7,8 +7,10 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -41,6 +44,7 @@ import cz.cartkit.app.ui.components.SectionHeader
 import cz.cartkit.app.ui.components.StoreAvatar
 import cz.cartkit.app.ui.components.StoreTile as PlasticTile
 import cz.cartkit.app.ui.theme.*
+import cz.cartkit.shared.CatalogCandidate
 import cz.cartkit.shared.card.*
 import cz.cartkit.shared.chain.TileImage
 import cz.cartkit.shared.chain.tileImage
@@ -86,6 +90,18 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
     var searching by rememberSaveable { mutableStateOf(false) }
     var origin by rememberSaveable { mutableStateOf<String?>(null) }
     var fromAvatar by rememberSaveable { mutableStateOf(false) }
+    val offers = remember(state.candidates, state.dismissedCatalogStores) { state.offeredCandidates }
+    val offerCount = remember(offers, state.rows) {
+        val stores = offers.mapTo(mutableSetOf()) { it.store.id }
+        state.rows.count { it.store.id in stores }
+    }
+    val showOffer = !searching && offerCount > 0
+    var review by remember { mutableStateOf<List<CatalogCandidate>?>(null) }
+    review?.let { candidates ->
+        CatalogDialog(candidates, onClose = { review = null },
+            onDismiss = { model.dismissCatalog(candidates); review = null },
+            onLink = { model.linkCatalog(it); review = null })
+    }
     val grid = rememberLazyGridState()
     val avatarScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val cards = remember(state.rows, order, query) { cardDirectory(state.rows, query, order) }
@@ -123,7 +139,7 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
                         if (index >= 0 && avatarScroll.layoutInfo.visibleItemsInfo.none { it.index == index }) avatarScroll.scrollToItem(index)
                     } else {
                         val index = tiles.indexOfFirst { it.card.id.toString() == origin }
-                        val target = index + if (!searching && avatars.isNotEmpty()) 2 else 1
+                        val target = index + 1 + (if (!searching && avatars.isNotEmpty()) 1 else 0) + (if (showOffer) 1 else 0)
                         if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == target && it.key == origin }) {
                             grid.scrollToItem(target)
                         }
@@ -172,6 +188,20 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
                     if (!searching && avatars.isNotEmpty()) item(key = "frequent", span = { GridItemSpan(maxLineSpan) }) {
                         FrequentStores(avatars, avatarScroll, media, logos, { face(it, true) }, { open(it, true) })
                     }
+                    if (showOffer) item(key = "catalog", span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(pluralStringResource(R.plurals.catalog_banner, offerCount, offerCount),
+                                    Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodyMedium)
+                                val label = stringResource(R.string.catalog_show_label)
+                                TextButton(onClick = { review = offers }, enabled = !state.busy,
+                                    modifier = Modifier.semantics { contentDescription = label }) {
+                                    Text(stringResource(R.string.catalog_show))
+                                }
+                            }
+                        }
+                    }
                     item(key = "sort", span = { GridItemSpan(maxLineSpan) }) {
                         SortHeading(order, tiles.size) { order = it }
                     }
@@ -189,6 +219,33 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
             }
         }
     }
+}
+
+@Composable
+private fun CatalogDialog(candidates: List<CatalogCandidate>, onClose: () -> Unit, onDismiss: () -> Unit,
+                          onLink: (List<CatalogCandidate>) -> Unit) {
+    var selected by remember(candidates) { mutableStateOf(candidates.map { it.store.id }.toSet()) }
+    AlertDialog(onDismissRequest = onClose, title = { Text(stringResource(R.string.catalog_title)) },
+        text = {
+            LazyColumn {
+                items(candidates, key = { it.store.id.toString() }) { (store, chain) ->
+                    val checked = store.id in selected
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox,
+                        onValueChange = { selected = if (it) selected + store.id else selected - store.id }),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked, onCheckedChange = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.catalog_pair, store.name, chain.name))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onLink(candidates.filter { it.store.id in selected }) }, enabled = selected.isNotEmpty()) {
+                Text(stringResource(R.string.catalog_link))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.catalog_later)) } })
 }
 
 @Composable

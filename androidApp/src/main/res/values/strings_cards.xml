@@ -15,4 +15,21 @@
     <string name="card_details_section">Údaje karty</string>
     <string name="card_appearance_section">Vzhled karty</string>
     <string name="card_shop_section">Obchod</string>
+    <plurals name="catalog_banner">
+        <item quantity="one">%d kartu lze propojit s obchodem v katalogu. Získá logo a letáky.</item>
+        <item quantity="few">%d karty lze propojit s obchody v katalogu. Získají logo a letáky.</item>
+        <item quantity="many">%d karet lze propojit s obchody v katalogu. Získají logo a letáky.</item>
+        <item quantity="other">%d karet lze propojit s obchody v katalogu. Získají logo a letáky.</item>
+    </plurals>
+    <string name="catalog_show">Zobrazit</string>
+    <string name="catalog_show_label">Zobrazit návrhy propojení karet</string>
+    <string name="catalog_title">Propojení s katalogem</string>
+    <string name="catalog_pair">%1$s → %2$s</string>
+    <string name="catalog_link">Propojit</string>
+    <string name="catalog_later">Teď ne</string>
+    <string name="catalog_pick">Vybrat obchod z katalogu</string>
+    <string name="catalog_selected">Obchod v katalogu · %s</string>
+    <string name="catalog_chain_taken">Tento řetězec už má jiný obchod.</string>
+    <string name="catalog_version_limit">Propojení nelze uložit. Záznam dosáhl limitu verzí.</string>
+    <string name="catalog_offer_changed">Nabídka se změnila. Zkontrolujte aktuální propojení.</string>
 </resources>

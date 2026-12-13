@@ -21,6 +21,7 @@ import cz.cartkit.shared.CardField
 import cz.cartkit.app.media.ZoomablePhoto
 import cz.cartkit.app.R
 import cz.cartkit.shared.card.*
+import cz.cartkit.shared.chain.DEFAULT_CUSTOM_STORE_COLOR
 import cz.cartkit.shared.chain.ChainCatalog
 
 @Composable
@@ -44,26 +45,28 @@ private fun CardInput(value: String, label: Int, change: (String) -> Unit, error
 
 @Composable
 internal fun StoreFields(draft: Draft, model: CardsViewModel, nameError: Int? = null, attempt: Long = 0) {
-    if (draft.chain == null || draft.originalStore?.name?.isBlank() == true) {
+    if (draft.chain == null || draft.editingCustomStore || draft.originalStore?.name?.isBlank() == true) {
         CardInput(draft.name, R.string.store_name, { name -> model.field { it.copy(name = name) } }, nameError, attempt)
     } else {
         Text(draft.name, style = MaterialTheme.typography.titleMedium)
-        if (ChainCatalog.entries.any { it.id == draft.chain && it.dynamicWarning }) {
-            Text(stringResource(R.string.dynamic_warning))
-        }
     }
-    val swatches = mapOf(0xff317567L to R.string.swatch_green, 0xff225a95L to R.string.swatch_blue,
+    val chain = ChainCatalog.entries.find { it.id == draft.chain }
+    if (chain?.dynamicWarning == true) Text(stringResource(R.string.dynamic_warning))
+    val swatches = mapOf(DEFAULT_CUSTOM_STORE_COLOR to R.string.swatch_green, 0xff225a95L to R.string.swatch_blue,
         0xff87315eL to R.string.swatch_purple, 0xffa43c30L to R.string.swatch_red,
         0xffdeaa32L to R.string.swatch_gold, 0xff4c5461L to R.string.swatch_gray)
-    val chainColor = ChainCatalog.entries.find { it.id == draft.chain }?.color
+    val linking = draft.editingCustomStore && chain != null
+    val shownColor = if (linking && draft.color == DEFAULT_CUSTOM_STORE_COLOR) chain.color else draft.color
+    val colors = (listOfNotNull(chain?.color) + swatches.keys + listOfNotNull(draft.originalStore?.colorArgb)).distinct()
+    val availableColors = if (linking && chain.color != DEFAULT_CUSTOM_STORE_COLOR) colors - DEFAULT_CUSTOM_STORE_COLOR else colors
     Text(stringResource(R.string.store_color), style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (color in (listOfNotNull(chainColor) + swatches.keys + listOfNotNull(draft.originalStore?.colorArgb)).distinct()) {
-            FilterChip(shape = MaterialTheme.shapes.extraSmall, selected = color == draft.color, onClick = { model.field { it.copy(color = color) } },
+        for (color in availableColors) {
+            FilterChip(shape = MaterialTheme.shapes.extraSmall, selected = color == shownColor, onClick = { model.field { it.copy(color = color) } },
                 leadingIcon = {
                     val argb = opaqueStoreColor(color)
                     Box(Modifier.size(18.dp).background(Color(argb), CircleShape)) {
-                        if (color == draft.color) Icon(painterResource(R.drawable.ic_check), null,
+                        if (color == shownColor) Icon(painterResource(R.drawable.ic_check), null,
                             tint = if (darkInk(argb)) Color.Black else Color.White)
                     }
                 },
@@ -120,6 +123,13 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
     val attempt = state.validationAttempt
     CardColumn {
         SectionHeader(stringResource(R.string.card_shop_section))
+        if (d.editingCustomStore) {
+            val selected = ChainCatalog.entries.find { it.id == d.chain }
+            OutlinedButton(onClick = model::pickCatalogStore) {
+                Text(selected?.let { stringResource(R.string.catalog_selected, it.name) }
+                    ?: stringResource(R.string.catalog_pick))
+            }
+        }
         StoreFields(d, model, error(CardField.NAME), attempt)
         SectionHeader(stringResource(R.string.card_details_section))
         CardInput(d.number, R.string.card_number, { value -> model.field { it.copy(number = value) } },

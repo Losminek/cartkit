@@ -25,6 +25,7 @@ import cz.cartkit.app.lists.widget.widgetSnapshot
 import cz.cartkit.shared.model.Card
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.uuid.Uuid
 import org.junit.After
 import org.junit.Assert.*
@@ -81,10 +82,16 @@ class CardWidgetTest {
         }
     }
 
-    private fun CompletableFuture<ActivityResult>.awaitResult() = get(10, TimeUnit.SECONDS)
+    private fun CompletableFuture<ActivityResult>.awaitResult() = try {
+        get(10, TimeUnit.SECONDS)
+    } catch (e: TimeoutException) {
+        throw AssertionError("Widget configuration did not return a result to the host within 10 s", e)
+    }
 
-    private fun ready(name: String) {
-        ui.waitUntil(10_000) { ui.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+    private fun ready(name: String, step: String = "Show widget configuration option '$name'") {
+        ui.waitUntil(step, 10_000) {
+            ui.onAllNodesWithText(name).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
     }
 
     private fun saveButton(enabled: Boolean): SemanticsNodeInteraction {
@@ -131,7 +138,8 @@ class CardWidgetTest {
         }
         val id = bind(ListWidgetReceiver::class.java)
         configure(ListWidgetConfigActivity::class.java, id) { result ->
-            ready(list.name)
+            ready(app.getString(R.string.widget_select), "Launch list widget configuration")
+            ready(list.name, "Load the active list into widget configuration")
             ui.onNodeWithText(template.name).assertDoesNotExist()
             ui.onNodeWithText(list.name).performClick()
             assertEquals(Activity.RESULT_OK, result.awaitResult().resultCode)

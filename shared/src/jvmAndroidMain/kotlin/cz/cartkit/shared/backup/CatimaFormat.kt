@@ -84,7 +84,7 @@ class CatimaFormat(private val images: TransferImages, private val clock: Clock,
             val store = existing ?: Store(id = Uuid.random(), createdAt = now, updatedAt = now, deletedAt = null, rev = 1,
                     name = name, chainId = chain?.id, colorArgb = col("headercolor").takeIf { it.isNotBlank() }?.let {
                         it.toInt().toLong() and 0xffffffffL
-                    } ?: chain?.color ?: 0xff317567L, position = 0, favorite = false, latitude = null, longitude = null)
+                    } ?: chain?.color ?: DEFAULT_CUSTOM_STORE_COLOR, position = 0, favorite = false, latitude = null, longitude = null)
             if (chain != null) byChain[chain.id] = store else byName[key] = store
             stores[store.id] = store
             val id = Uuid.random()

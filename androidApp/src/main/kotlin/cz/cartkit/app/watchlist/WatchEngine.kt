@@ -3,6 +3,7 @@ package cz.cartkit.app.watchlist
 import android.app.Application
 import android.os.SystemClock
 import androidx.datastore.preferences.core.edit
+import cz.cartkit.app.committedPreferences
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.flyers.flyerPreferences
 import cz.cartkit.app.flyers.selectedFlyerChains
@@ -72,7 +73,7 @@ internal object WatchEngine {
     }
 
     suspend fun eligible(app: Application, repo: ShoppingRepository): Map<String, String> {
-        val selected = selectedFlyerChains(repo, app.flyerPreferences.data.first())
+        val selected = selectedFlyerChains(repo, app.flyerPreferences.committedPreferences())
         return eligible(flyers(app), selected)
     }
 
@@ -101,7 +102,7 @@ internal object WatchEngine {
 
     private suspend fun finish(app: Application, repo: ShoppingRepository) {
         val branches = branches(app, repo)
-        val enabled = app.watchStore.data.first()[background] == true
+        val enabled = app.watchStore.committedPreferences()[background] == true
         notices.withLock {
             val pending = repo.watch.pendingNotice(LocalTime.now(watchClock).hour, branches) ?: return@withLock
             if (enabled) WatchNotifications(app).send(pending.notice)
@@ -114,7 +115,7 @@ internal object WatchEngine {
                     refreshed: WatchBatch? = null) =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val settings = app.watchStore.data.first()
+                val settings = app.watchStore.committedPreferences()
                 if (worker && settings[background] != true) return@withLock
                 val repo = CardStorage.repository(app)
                 val available = branches(app, repo)
@@ -125,7 +126,7 @@ internal object WatchEngine {
                 val targets = available.filter { (chain, branch) -> only == null || only == (chain to branch) }
                 suspend fun allowed(chain: String, branch: String): Boolean {
                     if (worker) {
-                        val prefs = app.watchStore.data.first()
+                        val prefs = app.watchStore.committedPreferences()
                         if (prefs[background] != true) return false
                         // UPDATE preserves the constraints of an already running period.
                         val network = app.getSystemService(android.net.ConnectivityManager::class.java)
@@ -133,7 +134,7 @@ internal object WatchEngine {
                             return false
                     }
                     return repo.watch.hasEnabledTerm(chain) &&
-                        service.watchBranch(chain, selectedFlyerChains(repo, app.flyerPreferences.data.first())) == branch
+                        service.watchBranch(chain, selectedFlyerChains(repo, app.flyerPreferences.committedPreferences())) == branch
                 }
                 val run = WatchRun(System::currentTimeMillis, SystemClock::elapsedRealtime)
                 var checked = only != null

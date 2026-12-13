@@ -5,6 +5,10 @@ import app.cash.sqldelight.db.SqlDriver
 import cz.cartkit.shared.db.NakupyDatabase
 import cz.cartkit.shared.backup.*
 import cz.cartkit.shared.card.preferredStores
+import cz.cartkit.shared.chain.Chain
+import cz.cartkit.shared.chain.ChainCatalog
+import cz.cartkit.shared.chain.DEFAULT_CUSTOM_STORE_COLOR
+import cz.cartkit.shared.chain.exactChain
 import cz.cartkit.shared.card.searchKey
 import cz.cartkit.shared.list.*
 import cz.cartkit.shared.model.ChainBranch
@@ -33,6 +37,10 @@ class CardDeletion internal constructor(
     val card: Card, val store: Store, internal val tombstone: Card, internal val storeAfter: Store,
     internal val openings: Long?,
 )
+
+data class CatalogCandidate(val store: Store, val chain: Chain)
+enum class CatalogLinkResult { LINKED, ALREADY_LINKED, CHAIN_TAKEN, STORE_GONE, VERSION_LIMIT }
+class CatalogLinkFailure(val result: CatalogLinkResult) : IllegalStateException()
 
 class StaleCardDraft : IllegalStateException()
 
@@ -227,6 +235,35 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
     fun stores(includeDeleted: Boolean = false): List<Store> =
         (if (includeDeleted) queries.allStores() else queries.activeStores()).executeAsList()
 
+    fun catalogCandidates(): List<CatalogCandidate> = database.transactionWithResult {
+        val active = stores()
+        val claimed = active.mapNotNullTo(mutableSetOf()) { it.chainId }
+        val withCard = queries.activeCardStoreIds().executeAsList().toSet()
+        active.mapNotNull { store ->
+            if (store.chainId != null || store.id !in withCard) return@mapNotNull null
+            val chain = exactChain(store.name) ?: return@mapNotNull null
+            if (chain.id in claimed) null else CatalogCandidate(store, chain)
+        }
+    }
+
+    fun linkStoreToChain(storeId: Uuid, chainId: String): CatalogLinkResult = database.transactionWithResult {
+        val store = queries.readStore(storeId).executeAsOneOrNull()
+        if (store == null || store.deletedAt != null) CatalogLinkResult.STORE_GONE
+        else linkStoreToChain(store, chainId, store.name, store.colorArgb)
+    }
+
+    /** Caller owns the transaction. An edit from the form consumes a single store revision. */
+    private fun linkStoreToChain(store: Store, chainId: String, name: String, color: Long): CatalogLinkResult {
+        if (store.chainId != null) return CatalogLinkResult.ALREADY_LINKED
+        val chain = ChainCatalog.entries.first { it.id == chainId }
+        if (stores().any { it.chainId == chainId }) return CatalogLinkResult.CHAIN_TAKEN
+        if (!canAdvanceVersion(store.updatedAt, store.rev, now())) return CatalogLinkResult.VERSION_LIMIT
+        editStore(store.id) {
+            it.copy(name = name, chainId = chain.id, colorArgb = if (color == DEFAULT_CUSTOM_STORE_COLOR) chain.color else color)
+        }
+        return CatalogLinkResult.LINKED
+    }
+
     /** [change] must be a pure function and must not call the repository. */
     fun editStore(id: Uuid, change: (Store) -> Store): Store =
         database.transactionWithResult {
@@ -385,7 +422,13 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
             return edited.copy(customerNumber = customer?.trim()?.ifEmpty { null })
         }
         val store = resolveStore(storeId, chainId, storeName, color)
-        if (storeId != null && (store.colorArgb != color || store.name != storeName)) {
+        if (original != null && originalStore != null && originalStore.chainId == null && chainId != null) {
+            if (store.chainId != null) throw CatalogLinkFailure(CatalogLinkResult.ALREADY_LINKED)
+            if (store != originalStore || store.id != original.storeId) throw StaleCardDraft()
+            if (!canAdvanceVersion(original.updatedAt, original.rev, now())) throw CatalogLinkFailure(CatalogLinkResult.VERSION_LIMIT)
+            val result = linkStoreToChain(store, chainId, storeName, color)
+            if (result != CatalogLinkResult.LINKED) throw CatalogLinkFailure(result)
+        } else if (storeId != null && (store.colorArgb != color || store.name != storeName)) {
             if (store != originalStore) throw StaleCardDraft()
             if (original != null || canAdvanceVersion(store.updatedAt, store.rev, now())) {
                 editStore(store.id) { it.copy(name = storeName, colorArgb = color) }

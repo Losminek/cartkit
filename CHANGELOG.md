@@ -1,5 +1,10 @@
 # Změny v CartKitu
 
+## 1.2.1
+
+- cs: V peněžence nebo při úpravě karty můžete propojit vlastní obchod s katalogem a získat dostupné logo a letáky. Změna obchodu u jednoho seznamu už nenaruší učení pořadí v ostatních seznamech. Nastavení widgetu seznamu spolehlivě načte aktivní seznamy.
+- en: Link a custom shop to the catalog from your wallet or while editing a card to see its available logo and flyers. Changing the shop of one list no longer disrupts sequence learning on your other lists. Setting up the list widget now reliably shows your active lists.
+
 ## 1.2.0
 
 - cs: Karty mají vzhled peněženky s častými obchody nahoře. Kartu můžete sdílet jako ZIP. Při obnově letáků se stáhnou i obálky, automaticky nejvýš jednou denně. Ze šablony vytvoříte nákup a odhad útraty porovnáte s rozpočtem. Telefon se z odškrtávání učí pořadí položek v obchodě. Zálohu z 1.2.0 obnoví verze 1.0.2, jen pokud neobsahuje šablony ani rozpočty.

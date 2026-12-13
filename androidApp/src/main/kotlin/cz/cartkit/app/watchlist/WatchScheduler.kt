@@ -6,10 +6,10 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.*
+import cz.cartkit.app.committedPreferences
 import cz.cartkit.app.cards.CardStorage
 import java.util.concurrent.TimeUnit.HOURS
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -47,7 +47,7 @@ internal object WatchScheduler {
     suspend fun sync(app: Application) = withContext(Dispatchers.IO) {
         lock.withLock {
             val manager = WorkManager.getInstance(app)
-            val prefs = app.watchStore.data.first()
+            val prefs = app.watchStore.committedPreferences()
             plan(prefs, CardStorage.repository(app).watch.terms().any { it.enabled }, object : WatchWorkPort {
                 override fun cancel(name: String) { manager.cancelUniqueWork(name) }
                 override fun update(name: String, policy: ExistingPeriodicWorkPolicy, schedule: WatchSchedule) {
@@ -66,7 +66,7 @@ class WatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as Application
         runWatchWorker {
-            if (app.watchStore.data.first()[background] != true ||
+            if (app.watchStore.committedPreferences()[background] != true ||
                 CardStorage.repository(app).watch.terms().none { it.enabled }) WatchScheduler.sync(app)
             else WatchEngine.run(app, worker = true)
         }

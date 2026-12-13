@@ -15,4 +15,19 @@
     <string name="card_details_section">Card details</string>
     <string name="card_appearance_section">Card appearance</string>
     <string name="card_shop_section">Store</string>
+    <plurals name="catalog_banner">
+        <item quantity="one">%d card can be linked to a shop in the catalog for its logo and flyers.</item>
+        <item quantity="other">%d cards can be linked to shops in the catalog for their logos and flyers.</item>
+    </plurals>
+    <string name="catalog_show">Show</string>
+    <string name="catalog_show_label">Show suggested card links</string>
+    <string name="catalog_title">Link to the catalog</string>
+    <string name="catalog_pair">%1$s → %2$s</string>
+    <string name="catalog_link">Link</string>
+    <string name="catalog_later">Not now</string>
+    <string name="catalog_pick">Choose a shop from the catalog</string>
+    <string name="catalog_selected">Catalog shop · %s</string>
+    <string name="catalog_chain_taken">Another shop already uses this chain.</string>
+    <string name="catalog_version_limit">This link cannot be saved because the record has reached its version limit.</string>
+    <string name="catalog_offer_changed">The suggestions have changed. Check the current links.</string>
 </resources>

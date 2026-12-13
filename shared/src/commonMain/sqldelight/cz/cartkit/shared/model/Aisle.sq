@@ -41,7 +41,7 @@ pendingStores:
 SELECT scope, max(checkedAt) AS lastAt FROM aisleCheck GROUP BY scope;
 
 storesForList:
-SELECT DISTINCT scope FROM aisleCheck WHERE listId = ?;
+SELECT DISTINCT scope FROM aisleCheck WHERE listId = ? AND itemId != '';
 
 -- Keep all observations together while another active list participates in the store trip.
 storesEndingWithList:
