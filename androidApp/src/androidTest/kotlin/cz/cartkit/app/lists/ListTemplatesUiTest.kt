@@ -104,11 +104,13 @@ class ListTemplatesUiTest {
         tap(R.string.card_save)
         node(hasText("Sobota")).performTouchInput { longClick() }
         tap(R.string.card_delete)
-        node(hasText(text(R.string.template_delete_confirm, "Sobota"))).assertIsDisplayed()
-        tap(R.string.card_cancel)
-        assertNull(fixture.repo.shoppingList(template.id)?.deletedAt)
+        node(hasText(text(R.string.template_deleted))).assertIsDisplayed()
+        ui.onNode(isDialog()).assertDoesNotExist()
+        assertNotNull(fixture.repo.shoppingList(template.id)?.deletedAt)
+        tap(R.string.item_undo)
+        node(hasText("Sobota")).assertIsDisplayed()
+        assertEquals(listOf("Sýr"), fixture.repo.itemsForList(template.id).map { it.text })
         node(hasText("Sobota")).performTouchInput { longClick() }
-        tap(R.string.card_delete)
         tap(R.string.card_delete)
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Sobota").fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Další").assertExists()
@@ -133,6 +135,7 @@ class ListTemplatesUiTest {
         back()
         create("Na sobotu", 0, 1)
         menu(R.string.list_archive_action)
+        tap(R.string.archive_keep)
         node(hasText(text(R.string.widget_archived))).assertExists()
         back()
         val archive = ui.activity.resources.getQuantityString(R.plurals.list_archive_count, 1, 1)
@@ -145,6 +148,28 @@ class ListTemplatesUiTest {
         assertNotEquals(source.id, copy.id)
         assertEquals(50050L, copy.budgetMinor)
         assertEquals("Sýr", fixture.repo.itemsForList(copy.id).single().text)
+    }
+
+    @Test fun cancelArchiveKeepsRowsThenMoveArchivesOnlyTheSource() {
+        val destination = synchronized(CardStorage) {
+            fixture.repo.createShoppingList("Další nákup").also { CardStorage.changed() }
+        }
+        val before = fixture.repo.snapshot()
+        val item = fixture.repo.itemsForList(source.id).single()
+        openSource()
+        menu(R.string.list_archive_action)
+        node(hasText(text(R.string.archive_remaining))).assertIsDisplayed()
+        tap(R.string.card_cancel)
+        waitForDialogToClose()
+        assertEquals(before, fixture.repo.snapshot())
+        menu(R.string.list_archive_action)
+        tap(R.string.archive_move)
+        node(hasText(destination.name, substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        tap(R.string.card_save)
+        node(hasText(text(R.string.widget_archived))).assertIsDisplayed()
+        assertEquals(item.id, fixture.repo.itemsForList(destination.id).single().id)
+        assertTrue(fixture.repo.itemsForList(source.id).isEmpty())
+        assertFalse(requireNotNull(fixture.repo.shoppingList(destination.id)).archived)
     }
 
     @Test fun importedTemplatesAboveLimitCanStillReplace() {

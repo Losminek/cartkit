@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -40,10 +43,12 @@ internal fun BackupSettings() {
         if (it != null) model.read(it, catima)
     }
     state.message?.let { message ->
-        Text(if (state.omittedPhotos > 0) stringResource(message, state.omittedPhotos) else stringResource(message))
+        Text(if (state.omittedPhotos > 0) stringResource(message, state.omittedPhotos) else stringResource(message),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (state.reading) TextButton(onClick = model::cancelRead) { Text(stringResource(R.string.backup_cancel_read)) }
+    BackupHistoryRow(model)
     val enabled = !state.busy && state.preview == null
     for (forCatima in listOf(false, true)) {
         SettingAction(if (forCatima) R.string.export_catima else R.string.export_backup, R.drawable.ic_backup,
@@ -56,7 +61,7 @@ internal fun BackupSettings() {
     if (warning) AlertDialog(onDismissRequest = { warning = false },
         title = { Text(stringResource(R.string.export_warning)) },
         text = { Text(stringResource(R.string.export_privacy)) },
-        confirmButton = { TextButton(onClick = { warning = false; create.launch(if (catima) "catima.zip" else "cartkit-zaloha.zip") }) {
+        confirmButton = { TextButton(onClick = { warning = false; create.launch(backupFileName(activity, catima)) }) {
             Text(stringResource(R.string.export_continue))
         } }, dismissButton = { TextButton(onClick = { warning = false }) { Text(stringResource(R.string.card_cancel)) } })
 

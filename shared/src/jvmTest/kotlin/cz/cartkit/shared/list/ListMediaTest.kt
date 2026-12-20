@@ -6,8 +6,10 @@ import cz.cartkit.shared.PhotoSource
 import cz.cartkit.shared.backup.*
 import cz.cartkit.shared.model.ListItem
 import kotlinx.serialization.json.*
+import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
+import javax.imageio.ImageIO
 import kotlin.test.*
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
@@ -68,7 +70,7 @@ class ListMediaTest : ListDb() {
     }
 
     @Test fun sharedImagePriceWithoutValiditySurvivesBackup() {
-        val saved = photos.addManual(repo, null, "Čaj", 1290, image, thumbnail) { repo.createShoppingList("Víkend") }
+        val saved = photos.addManual(repo, null, "Čaj", 1290, image, thumbnail) { repo.createShoppingList("Víkend") }.item
         assertEquals(ItemSource.MANUAL, saved.source)
         assertEquals(PhotoSource.GALLERY, saved.photoSource)
         assertEquals(saved, backup().snapshot.items.single())
@@ -100,7 +102,7 @@ class ListMediaTest : ListDb() {
         assertEquals(scratchDirs, dir.listFiles()!!.toSet())
         assertEquals(before, repo.snapshot())
         assertTrue(hashes().isEmpty())
-        val row = add.add(list.id, draft, "Test", "Zboží", crop())
+        val row = add.add(list.id, draft, "Test", "Zboží", crop()).item
         assertTrue(photos.exists(row))
         assertEquals(PhotoSource.FLYER, row.photoSource)
         assertEquals(row, backup().snapshot.items.single())
@@ -236,6 +238,58 @@ class ListMediaTest : ListDb() {
         repo.deleteShoppingList(list.id)
         photos.collect(repo.listItems(true), millis + PHOTO_GRACE_MS + 10)
         assertTrue(photos.exists(first))
+    }
+
+    @Test fun mergeRepairsIncompleteItemPairFromVerifiedZip() {
+        val row = add()
+        val incoming = backup()
+        val localList = repo.createShoppingList("Přidaný po exportu")
+        val thumb = root.resolve(requireNotNull(row.thumbnailPath))
+        Files.delete(thumb.toPath())
+        path(row).writeText("damaged local image")
+        RestoreFiles(root, repo).apply(repo.preview(incoming.snapshot, false), incoming, false)
+        assertContentEquals(image.readBytes(), path(row).readBytes())
+        assertContentEquals(thumbnail.readBytes(), thumb.readBytes())
+        assertEquals(row, repo.listItem(row.id))
+        assertTrue(localList in repo.shoppingLists())
+    }
+
+    @Test fun mergeKeepsCompleteLocalItemPairAndFailsAtomicallyWithoutASource() {
+        val noPhoto = backup()
+        val row = add()
+        val withPhoto = backup()
+        val thumb = root.resolve(requireNotNull(row.thumbnailPath))
+        check(ImageIO.write(BufferedImage(5, 5, BufferedImage.TYPE_INT_RGB), "jpg", thumb))
+        val expected = hashes()
+        assertNotEquals(withPhoto.files.getValue(requireNotNull(row.thumbnailPath)).sha256(), thumb.sha256())
+        val restore = RestoreFiles(root, repo)
+        restore.apply(repo.preview(withPhoto.snapshot, false), withPhoto, false)
+        assertEquals(expected, hashes())
+        Files.delete(thumb.toPath())
+        val before = repo.snapshot()
+        val files = hashes()
+        assertFailsWith<java.nio.file.NoSuchFileException> {
+            restore.apply(repo.preview(noPhoto.snapshot, false), noPhoto, false)
+        }
+        assertEquals(before, repo.snapshot())
+        assertEquals(files, hashes())
+    }
+
+    @Test fun incompleteItemPairRejectsDifferentVerifiedHashAtSamePath() {
+        val row = add()
+        val incoming = backup()
+        val local = path(row)
+        local.writeText("other content")
+        repo.editListItem(row.id) { it.copy(photoSha256 = local.sha256()) }
+        val thumb = root.resolve(requireNotNull(row.thumbnailPath))
+        Files.delete(thumb.toPath())
+        val before = repo.snapshot()
+        assertFailsWith<java.nio.file.NoSuchFileException> {
+            RestoreFiles(root, repo).apply(repo.preview(incoming.snapshot, false), incoming, false)
+        }
+        assertEquals(before, repo.snapshot())
+        assertEquals("other content", local.readText())
+        assertFalse(thumb.exists())
     }
 
     @Test fun zipRoundTripAndFailedDirectorySwitch() {

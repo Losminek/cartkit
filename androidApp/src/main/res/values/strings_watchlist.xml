@@ -26,7 +26,6 @@
     <string name="watch_last">Poslední kontrola: %1$s</string>
     <string name="watch_no_notifications">Notifikace jsou vypnuté</string>
     <string name="watch_diag">Diagnostika hlídání</string>
-    <string name="watch_delete">Smazat výraz „%1$s“?</string>
     <string name="watch_prompt">Pravidelně kontrolovat akce na pozadí (jen na neměřené síti, např. Wi-Fi)?</string>
     <string name="watch_enable">Zapnout</string>
     <string name="watch_only_open">Jen při otevření</string>
@@ -39,4 +38,14 @@
     <string name="watch_choose_branch">V Nastavení letáků vyberte prodejnu pro %1$s.</string>
     <string name="watch_source_unavailable">Zdroj shod pro %1$s není dostupný.</string>
     <string name="watch_no_diagnostics">Zatím bez záznamů</string>
+    <string name="watch_edit_for">Upravit výraz %1$s</string>
+    <string name="watch_delete_for">Smazat výraz %1$s</string>
+    <string name="watch_open_for">Otevřít %1$s · %2$s</string>
+    <string name="watch_add_for">Přidat %1$s · %2$s do seznamu</string>
+    <plurals name="watch_new_offers">
+        <item quantity="one">%1$d nová akce</item>
+        <item quantity="few">%1$d nové akce</item>
+        <item quantity="many">%1$d nové akce</item>
+        <item quantity="other">%1$d nových akcí</item>
+    </plurals>
 </resources>

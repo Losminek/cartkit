@@ -14,8 +14,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import cz.cartkit.app.ui.components.DayButton
 import cz.cartkit.app.ui.components.SectionHeader
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import cz.cartkit.app.ui.theme.LocalCartColors
 import cz.cartkit.shared.CardField
 import cz.cartkit.app.media.ZoomablePhoto
@@ -23,11 +28,12 @@ import cz.cartkit.app.R
 import cz.cartkit.shared.card.*
 import cz.cartkit.shared.chain.DEFAULT_CUSTOM_STORE_COLOR
 import cz.cartkit.shared.chain.ChainCatalog
+import java.time.LocalDate
 
 @Composable
 private fun CardInput(value: String, label: Int, change: (String) -> Unit, error: Int?, attempt: Long,
-                      singleLine: Boolean = true, hint: Int? = null, placeholder: String? = null) {
-    val focus = remember { FocusRequester() }
+                      singleLine: Boolean = true, hint: Int? = null, placeholder: String? = null,
+                      focus: FocusRequester = remember { FocusRequester() }) {
     val location = remember { BringIntoViewRequester() }
     val support = error ?: hint
     OutlinedTextField(value, change, Modifier.fillMaxWidth().focusRequester(focus).bringIntoViewRequester(location),
@@ -35,6 +41,46 @@ private fun CardInput(value: String, label: Int, change: (String) -> Unit, error
             focusedContainerColor = LocalCartColors.current.field, unfocusedContainerColor = LocalCartColors.current.field),
         label = { Text(stringResource(label)) }, singleLine = singleLine, isError = error != null,
         placeholder = placeholder?.let { { Text(it) } }, supportingText = support?.let { { Text(stringResource(it)) } })
+    LaunchedEffect(error, attempt) {
+        if (error != null) {
+            focus.requestFocus()
+            location.bringIntoView()
+        }
+    }
+}
+
+/** The same three ways to enter a code, on the first step of a new card and next to the number in the form. */
+@Composable
+internal fun CodeSource(scan: () -> Unit, gallery: () -> Unit, manual: () -> Unit) {
+    val target = Modifier.heightIn(min = 48.dp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(onClick = scan, modifier = target) { Text(stringResource(R.string.card_scan)) }
+        OutlinedButton(onClick = gallery, modifier = target) { Text(stringResource(R.string.card_gallery)) }
+        TextButton(onClick = manual, modifier = target) { Text(stringResource(R.string.card_manual)) }
+    }
+}
+
+/** An unreadable stored date looks empty, but it can still be cleared. */
+@Composable
+private fun ValidityField(date: String, change: (String) -> Unit, error: Int?, attempt: Long) {
+    val location = remember { BringIntoViewRequester() }
+    val focus = remember { FocusRequester() }
+    val message = error?.let { stringResource(it) }
+    val day = remember(date) { runCatching { LocalDate.parse(date) }.getOrNull() }
+    Column(Modifier.bringIntoViewRequester(location)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DayButton(day, { stringResource(R.string.card_date) + " · " + (it ?: stringResource(R.string.card_date_none)) },
+                Modifier.heightIn(min = 48.dp).focusRequester(focus).focusProperties { canFocus = true }
+                    .semantics { if (message != null) error(message) }) { change(it.toString()) }
+            if (date.isNotEmpty()) {
+                val clear = stringResource(R.string.card_date_clear_label)
+                TextButton(onClick = { change("") }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = clear }) {
+                    Text(stringResource(R.string.card_date_clear))
+                }
+            }
+        }
+        if (message != null) Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
     LaunchedEffect(error, attempt) {
         if (error != null) {
             focus.requestFocus()
@@ -132,8 +178,10 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
         }
         StoreFields(d, model, error(CardField.NAME), attempt)
         SectionHeader(stringResource(R.string.card_details_section))
+        val number = remember { FocusRequester() }
         CardInput(d.number, R.string.card_number, { value -> model.field { it.copy(number = value) } },
-            error(CardField.NUMBER), attempt)
+            error(CardField.NUMBER), attempt, focus = number)
+        CodeSource(scan = { model.camera(null) }, gallery = { pick(null) }, manual = { number.requestFocus() })
         Choice(stringResource(R.string.card_format), d.format, BarcodeFormat.entries,
             { barcodeLabel(it) }, model::chooseFormat)
         if (d.autoFormat) {
@@ -145,14 +193,9 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
         }
         CardInput(d.customerNumber, R.string.customer_number_optional,
             { value -> model.field { it.copy(customerNumber = value) } }, error(CardField.CUSTOMER_NUMBER), attempt)
-        Row {
-            TextButton(onClick = { model.camera(null) }) { Text(stringResource(R.string.card_scan)) }
-            TextButton(onClick = { pick(null) }) { Text(stringResource(R.string.card_gallery)) }
-        }
         CardInput(d.note, R.string.card_note, { value -> model.field { it.copy(note = value) } },
             error(CardField.NOTE), attempt, singleLine = false)
-        CardInput(d.date, R.string.card_date, { value -> model.field { it.copy(date = value) } },
-            error(CardField.DATE), attempt)
+        ValidityField(d.date, { value -> model.field { it.copy(date = value) } }, error(CardField.DATE), attempt)
         SectionHeader(stringResource(R.string.card_appearance_section))
         val tileStyles = TileStyle.entries.filter { it != TileStyle.AUTO || d.chain != null }
         Choice(stringResource(R.string.tile_style), d.tile.takeIf(tileStyles::contains) ?: TileStyle.COLOR, tileStyles, { style -> stringResource(when (style) {
@@ -172,7 +215,12 @@ internal fun CardForm(d: Draft, model: CardsViewModel, files: PhotoFiles?, state
             }
             Row {
                 OutlinedButton(onClick = { photoMenu = slot }) { Text(slotLabel(slot)) }
-                if (file != null) TextButton(onClick = { model.removePhoto(slot) }) { Text(stringResource(R.string.photo_remove)) }
+                if (file != null) {
+                    val remove = stringResource(R.string.photo_remove_for, slotLabel(slot))
+                    TextButton(onClick = { model.removePhoto(slot) }, modifier = Modifier.semantics { contentDescription = remove }) {
+                        Text(stringResource(R.string.photo_remove))
+                    }
+                }
             }
         }
         Button(onClick = model::save, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.card_save)) }

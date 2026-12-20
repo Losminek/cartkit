@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_last">Poslední záloha</string>
+    <string name="backup_never_here">Na tomto telefonu zatím žádná</string>
+    <string name="backup_today">Dnes</string>
+    <string name="backup_yesterday">Včera</string>
+    <plurals name="backup_days_ago">
+        <item quantity="one">Před %1$d dnem</item>
+        <item quantity="few">Před %1$d dny</item>
+        <item quantity="other">Před %1$d dny</item>
+    </plurals>
+    <string name="backup_recommend">Doporučujeme vytvořit novou zálohu.</string>
+    <string name="backup_file_prefix">cartkit-zaloha</string>
+</resources>

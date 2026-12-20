@@ -1,0 +1,5 @@
+<resources>
+    <string name="watch_store_offers">Hlídané akce: %1$d</string>
+    <string name="watch_store_unread">Nové: %1$d</string>
+    <string name="watch_store_filter">%1$s · Zrušit filtr</string>
+</resources>

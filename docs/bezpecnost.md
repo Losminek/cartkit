@@ -10,6 +10,8 @@ Odkazy z widgetů a zkratek otevírají aktivitu. Explicitní požadavek s platn
 
 Databáze, fotky a cache jsou v soukromém prostoru aplikace. Automatická systémová záloha je vypnutá. Uživatelský ZIP je čitelný bez hesla. Při obnově aplikace kontroluje cesty, velikosti, otisky a vlastníky médií. Před zápisem zobrazí náhled. [Formát zálohy](funkce/zalohy-migrace.md)
 
+CartKit uchovává jednu rozepsanou kartu v soukromém adresáři `noBackupFilesDir/card-draft` v telefonu. Pole formuláře i nově přidané fotky tam zůstanou i po ukončení aplikace. Po uložení nebo zahození karty aplikace koncept i jeho pracovní fotky odstraní. Při načtení konceptu po dalším spuštění uklidí i opuštěné fotky. Vlastní ZIP záloha rozepsanou kartu ani její fotky nepřenáší.
+
 Volitelné číslo zákazníka patří ke kartě a přenáší se vlastní ZIP zálohou. Tlačítkem Kopírovat jej předáte do systémové schránky.
 
 Šablony nákupů a nastavené rozpočty se ukládají do vlastní ZIP zálohy. Z časů a pořadí odškrtnutí položek v detailu nebo ve widgetu si CartKit v telefonu odvozuje pořadí pro obchod a případně prodejnu. Rozpracovaná odškrtnutí, naučené pořadí a počet nákupů jsou jen místní. Widget uchovává snímek pořadí v soukromém úložišti aplikace. Tyto údaje o řazení se do zálohy ani do sdíleného seznamu nepřenášejí. Šablony, výpočet ceny, rozpočet i řazení fungují bez přístupu k síti.
@@ -19,6 +21,8 @@ Při nabídce propojení s katalogem CartKit porovná název vlastního obchodu 
 Otevření karty také zvýší místní počítadlo. Podle součtu otevření karet jednoho obchodu CartKit řadí často používané obchody. Počty zůstávají jen v telefonu, mimo synchronizaci, zálohu i sdílenou kartu.
 
 Přes nabídku Sdílet může CartKit přijmout text nebo jeden obrázek. Akce „Přidat ze snímku obrazovky“ otevře systémový výběr fotek. Výběr oblasti a rozpoznání textu probíhají v telefonu. Po potvrzení se výřez uloží jako fotka položky. Zahrne se do vlastní zálohy a při dalším sdílení seznamu jej můžete přiložit jako fotku z galerie. [Sdílení obrázků a textu](funkce/seznamy.md)
+
+Při sdílení seznamu s fotkami připraví CartKit pro každé předání vlastní složku v soukromé mezipaměti `cache/share/`. Cílová aplikace dostane dočasný přístup ke čtení přiložených kopií. Při spuštění CartKitu a při dalším sdílení seznamu s fotkami se smažou kopie starší než 24 hodin. Pokud počet předání překročí 16, smažou se nejstarší. Samotné sdílení textu úklid nespouští.
 
 Před zobrazením dialogu pro sdílení karty připraví CartKit nešifrovaný ZIP v soukromé
 mezipaměti mimo dosah FileProvideru. Dialog zobrazí rozsah sdílení a upozorní na vynechané
@@ -33,6 +37,8 @@ Archiv obsahuje vybranou kartu, čitelné fotky a údaje obchodu bez souřadnic.
 použití, příznaky oblíbených a pořadí se při sdílení vynulují. Po uplynutí 24 hodin od
 potvrzení se sdílený ZIP smaže při dalším otevření úložiště v novém procesu nebo při
 potvrzení dalšího sdílení.
+
+Pro odznak „Nový“ si CartKit v telefonu pamatuje viděné letáky podle řetězce, prodejny, ID letáku u zdroje a začátku platnosti. Po otevření letáku odznak zmizí. Po konci platnosti se záznam smaže při dalším vyhodnocení odznaků. Nastavení čte z místních předvoleb čas pořízení poslední plné zálohy na tomto telefonu. Tento čas se přepíše po dokončení dalšího plného exportu. Evidence viděných letáků i čas zálohy jsou mimo uživatelský ZIP.
 
 ## 3. Síť a recepty
 

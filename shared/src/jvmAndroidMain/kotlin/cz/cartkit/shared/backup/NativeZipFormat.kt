@@ -61,17 +61,19 @@ fun TransferImages.inspectNativeJpeg(file: File, maxEdge: Int) {
 internal val knownChains = ChainCatalog.entries.map { it.id }.toSet()
 internal fun logoKey(chain: String) = "logos/$chain.png"
 
-internal fun photoKeys(snapshot: DataSnapshot, root: File): Set<String> {
+internal data class BackupPhoto(val path: String, val thumb: String, val sha256: String?)
+
+internal fun photoPairs(snapshot: DataSnapshot, root: File): Set<BackupPhoto> {
     val files = PhotoFiles(root)
-    val keys = mutableSetOf<String>()
-    fun add(group: PhotoGroup, id: Uuid, slot: PhotoSlot, path: String?, active: Boolean): String? {
+    val pairs = mutableSetOf<BackupPhoto>()
+    fun add(group: PhotoGroup, id: Uuid, slot: PhotoSlot, path: String?, active: Boolean, hash: String? = null): String? {
         if (path == null) return null
         val file = try { files.resolve(group, id, path) } catch (_: IllegalArgumentException) {
             throw ImportFailure(ImportIssue.PATH)
         }
         verify(file.name.startsWith(slot.name.lowercase() + "-"), ImportIssue.PATH)
         val thumb = files.thumbnail(file).relativeTo(root.canonicalFile).invariantSeparatorsPath
-        if (active) { keys.add(path); keys.add(thumb) }
+        if (active) pairs.add(BackupPhoto(path, thumb, hash))
         return thumb
     }
     for (card in snapshot.cards) {
@@ -81,11 +83,14 @@ internal fun photoKeys(snapshot: DataSnapshot, root: File): Set<String> {
         add(PhotoGroup.CARD, card.id, PhotoSlot.CUSTOM, card.customImagePath, card.deletedAt == null)
     }
     for (item in snapshot.items) {
-        val thumb = add(PhotoGroup.ITEM, item.id, PhotoSlot.ITEM, item.photoPath, item.deletedAt == null)
+        val thumb = add(PhotoGroup.ITEM, item.id, PhotoSlot.ITEM, item.photoPath, item.deletedAt == null, item.photoSha256)
         verify(item.thumbnailPath == thumb, ImportIssue.PATH)
     }
-    return keys
+    return pairs
 }
+
+internal fun photoKeys(snapshot: DataSnapshot, root: File): Set<String> =
+    photoPairs(snapshot, root).flatMapTo(mutableSetOf()) { listOf(it.path, it.thumb) }
 
 @Serializable
 private data class Manifest(val format: String, val version: Int, val createdAt: Long, val appVersion: String,

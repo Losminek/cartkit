@@ -227,6 +227,18 @@ class DesignComponentsTest(private val dark: Boolean) {
         ui.onNodeWithText(ui.activity.getString(R.string.validity_ends_today)).assertHasNoClickAction()
     }
 
+    @Test fun shortenedValidityAnnouncesTheYearForCurrentAndUpcomingFlyers() {
+        sample {
+            Column {
+                FlyerCover("Víkendový leták", store, green, null, FlyerValidity.Current("20. 12.", "20. 12. 2026"), {})
+                ValidityChip(FlyerValidity.Upcoming("22. 12.", "22. 12. 2026"))
+            }
+        }
+        val until = ui.activity.getString(R.string.valid_until, "20. 12. 2026")
+        ui.onNode(hasText("Víkendový leták") and hasText(until)).assertHasClickAction()
+        ui.onNodeWithText(ui.activity.getString(R.string.validity_starts, "22. 12. 2026")).assertExists()
+    }
+
     @Test fun headingAndListPickerExposeSeparateActions() {
         val sort = ui.activity.getString(R.string.card_order)
         val list = "Sobotní nákup"

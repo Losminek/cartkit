@@ -8,7 +8,6 @@ import cz.cartkit.shared.flyer.FlyerKey
 import cz.cartkit.shared.flyer.IN_APP_FLYER_CHAINS
 import cz.cartkit.shared.flyer.NormRect
 import cz.cartkit.shared.flyer.businessDay
-import cz.cartkit.shared.model.ListItem
 import cz.cartkit.shared.model.ShoppingList
 import cz.cartkit.shared.ocr.flyerText
 import kotlin.uuid.Uuid
@@ -51,7 +50,7 @@ class FlyerToList(private val repo: ShoppingRepository) {
 
     /** Null target is the explicit New list choice. Products without a cached image can retain their page reference. */
     fun add(target: Uuid?, draft: FlyerListDraft, chainName: String, fallbackName: String,
-            photo: FlyerItemPhoto? = null): ListItem {
+            photo: FlyerItemPhoto? = null): AddedItem {
         var published: Pair<Uuid, ItemPhoto>? = null
         try {
             require(draft.key.chain in IN_APP_FLYER_CHAINS)
@@ -68,7 +67,7 @@ class FlyerToList(private val repo: ShoppingRepository) {
                 area?.let { it.left + it.width }, area?.let { it.top + it.height }, draft.key.chain, draft.key.branch)
             return repo.listTransaction {
                 val listId = target ?: newList(draft.key.chain, chainName).id
-                repo.createListItem(listId, name, draft.source) { row ->
+                repo.addListItem(listId, name, allowDuplicate = true, source = draft.source) { row ->
                     val attachment = photo?.publish(row.id)?.also {
                         published = row.id to it
                         require(it.source == PhotoSource.FLYER)

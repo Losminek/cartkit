@@ -73,7 +73,7 @@ class VlnaOverListTest : ListDb() {
         for (edge in listOf(card.copy(rev = 1L shl 53), card.copy(updatedAt = latest))) {
             val snapshot = repo.snapshot().copy(cards = listOf(edge))
             repo.restore(repo.preview(snapshot, true), "edge", true) { }
-            assertFailsWith<ImportFailure> { repo.markCardUsed(card.id) }
+            assertFailsWith<ImportFailure> { repo.editCard(card.id) { it.copy(note = "úprava") } }
             assertEquals(snapshot, repo.snapshot())
             format.export(snapshot, root, scratch(), dir.resolve("backup.zip"), "test")
         }

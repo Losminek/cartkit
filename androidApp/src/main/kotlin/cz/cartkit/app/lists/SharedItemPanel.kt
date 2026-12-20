@@ -33,12 +33,23 @@ internal fun screenshotPicker(model: ListImportViewModel, store: Uuid?, list: Uu
 }
 
 @Composable
-internal fun SharedItemPanel(form: SharedItemForm, model: ListImportViewModel, close: () -> Unit) {
+internal fun SharedItemPanel(item: ImportPage.Item, model: ListImportViewModel, close: () -> Unit) {
+    val form = item.form
+    val host = remember { SnackbarHostState() }
+    val duplicate = stringResource(R.string.list_duplicate)
+    val action = stringResource(R.string.list_add_anyway)
+    LaunchedEffect(item) {
+        if (item.duplicate) {
+            val result = host.showSnackbar(duplicate, action, duration = SnackbarDuration.Long)
+            model.finishDuplicate(item, result == SnackbarResult.ActionPerformed)
+        }
+    }
     val locale = LocalConfiguration.current.locales[0]
     val valid = form.price.isEmpty() || manualPrice(form.price) != null
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        Scaffold(modifier = Modifier.imePadding(), snackbarHost = { SnackbarHost(host) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
+            Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val title = stringResource(if (form.image == null) R.string.shared_as_item else R.string.shared_image_title)
                 Text(title, style = MaterialTheme.typography.titleLarge)
@@ -67,17 +78,20 @@ internal fun SharedItemPanel(form: SharedItemForm, model: ListImportViewModel, c
                     val target = store?.id?.let { id ->
                         form.lists.filter { it.storeId == id }.maxByOrNull { it.updatedAt }
                     }
-                    model.editItem { it.copy(store = store, target = target?.id) }
+                    model.editItem { it.copy(store = store, target = if (it.needsTarget) it.target else target?.id) }
                 }
                 val options = form.lists.filter { form.store == null || form.store.id != null && it.storeId == form.store.id }
                 Choice<Uuid?>(stringResource(R.string.list_import_to), form.target, listOf(null) + options.map { it.id },
-                    { id -> options.find { it.id == id }?.name ?: stringResource(R.string.list_new) }) { id ->
+                    { id -> if (id == null) stringResource(R.string.list_new)
+                        else options.find { it.id == id }?.name ?: stringResource(R.string.fs_choose_target) }) { id ->
                     val storeId = options.find { it.id == id }?.storeId
                     val store = storeId?.let { key -> form.stores.find { it.id == key } }
-                    model.editItem { it.copy(target = id, store = store ?: it.store) }
+                    model.editItem { it.copy(target = id, store = store ?: it.store, needsTarget = false, saveFailed = false) }
                 }
+                if (form.saveFailed) Text(stringResource(if (form.needsTarget) R.string.fs_target_gone else R.string.list_failed),
+                    color = MaterialTheme.colorScheme.error)
                 Row {
-                    Button(onClick = model::saveItem, enabled = valid && form.name.isNotBlank()) { Text(stringResource(R.string.card_save)) }
+                    Button(onClick = model::saveItem, enabled = !form.needsTarget && valid && form.name.isNotBlank()) { Text(stringResource(R.string.card_save)) }
                     TextButton(onClick = close) { Text(stringResource(R.string.card_cancel)) }
                 }
             }

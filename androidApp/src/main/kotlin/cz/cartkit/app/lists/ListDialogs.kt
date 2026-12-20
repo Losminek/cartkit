@@ -1,6 +1,5 @@
 package cz.cartkit.app.lists
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -23,6 +21,7 @@ import androidx.compose.ui.platform.LocalResources
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.Choice
 import cz.cartkit.app.media.PhotoViewer
+import cz.cartkit.app.ui.components.DayButton
 import cz.cartkit.app.flyers.FlyerPhotoLink
 import cz.cartkit.shared.FieldLimits
 import cz.cartkit.app.flyers.editPrice
@@ -30,6 +29,7 @@ import cz.cartkit.app.flyers.manualPrice
 import cz.cartkit.shared.ItemSource
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.card.searchKey
+import cz.cartkit.shared.list.ArchiveChoice
 import cz.cartkit.shared.list.canonicalQuantity
 import cz.cartkit.shared.list.listDate
 import cz.cartkit.shared.list.quantityUnits
@@ -50,7 +50,25 @@ internal fun ListDialogs(state: ListsState, model: ListsViewModel, pick: (ListDi
             is ListDialog.SaveTemplate -> SaveTemplateDialog(dialog.original, state, model, close)
             is ListDialog.TemplateActions -> ActionDialog(dialog.original.name, state, close) {
                 Action(R.string.list_rename) { model.dialog(ListDialog.Rename(dialog.original)) }
-                Action(R.string.card_delete) { model.dialog(ListDialog.Delete(dialog.original)) }
+                Action(R.string.card_delete) { model.delete(dialog.original) }
+            }
+            is ListDialog.Archive -> if (dialog.chooseTarget) {
+                val targets = state.overview.map { it.list }.filter { !it.archived && it.id != dialog.original.id }
+                var targetId by rememberSaveable { mutableStateOf(targets.firstOrNull()?.id?.toString()) }
+                var name by rememberSaveable { mutableStateOf("") }
+                val target = targets.firstOrNull { it.id.toString() == targetId }
+                FormDialog(R.string.archive_move, state, close, {
+                    val choice = target?.let { ArchiveChoice.Move(it.id) } ?: ArchiveChoice.Create(name)
+                    model.archive(dialog.original, choice)
+                }, target != null || (targetId == null && validName(name))) {
+                    Choice<String?>(stringResource(R.string.list_import_to), targetId, targets.map { it.id.toString() } + listOf(null),
+                        { id -> if (id == null) stringResource(R.string.list_new)
+                            else targets.find { it.id.toString() == id }?.name ?: stringResource(R.string.list_unavailable) }) { targetId = it }
+                    if (targetId == null) NameField(name) { name = it }
+                }
+            } else ActionDialog(stringResource(R.string.archive_remaining), state, close) {
+                Action(R.string.archive_move) { model.dialog(dialog.copy(chooseTarget = true)) }
+                Action(R.string.archive_keep) { model.archive(dialog.original, ArchiveChoice.Keep) }
             }
             is ListDialog.Budget -> BudgetDialog(dialog.original, state, model, close)
             is ListDialog.Rename -> {
@@ -59,11 +77,6 @@ internal fun ListDialogs(state: ListsState, model: ListsViewModel, pick: (ListDi
                     NameField(name, if (dialog.original.template) R.string.template_name else R.string.list_name) { name = it }
                 }
             }
-            is ListDialog.Delete -> AlertDialog(onDismissRequest = close,
-                title = { Text(stringResource(if (dialog.original.template) R.string.template_delete_confirm else R.string.list_delete_confirm, dialog.original.name)) },
-                text = { state.message?.let { ListError(it) } },
-                confirmButton = { TextButton(enabled = !state.busy, onClick = { model.delete(dialog.original) }) { Text(stringResource(R.string.card_delete)) } },
-                dismissButton = { Cancel(close) })
             is ListDialog.Edit -> ItemEditor(dialog.original, state, model)
             is ListDialog.Actions -> ActionDialog(dialog.original.text, state, close) {
                 Action(R.string.card_edit) { model.dialog(ListDialog.Edit(dialog.original)) }
@@ -190,27 +203,8 @@ private fun ListForm(state: ListsState, model: ListsViewModel, dialog: ListDialo
                 if (it != null) { storeId = storeKey(it); custom = null }
             }
         }
-        if (kind == ListKind.DAY) DayPicker(day) { day = it }
+        if (kind == ListKind.DAY) DayButton(LocalDate.parse(day), { stringResource(R.string.list_date, it.orEmpty()) }) { day = it.toString() }
         NameField(name) { custom = it }
-    }
-}
-
-@Composable
-private fun DayPicker(value: String, change: (String) -> Unit) {
-    val context = LocalContext.current
-    var open by rememberSaveable { mutableStateOf(false) }
-    val formatter = DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
-        .withLocale(LocalConfiguration.current.locales[0])
-    OutlinedButton(onClick = { open = true }) { Text(stringResource(R.string.list_date, LocalDate.parse(value).format(formatter))) }
-    if (open) DisposableEffect(value) {
-        val day = LocalDate.parse(value)
-        val picker = DatePickerDialog(context, { _, y, m, d ->
-            change(LocalDate.of(y, m + 1, d).toString())
-            open = false
-        }, day.year, day.monthValue - 1, day.dayOfMonth)
-        picker.setOnCancelListener { open = false }
-        picker.show()
-        onDispose { picker.dismiss() }
     }
 }
 

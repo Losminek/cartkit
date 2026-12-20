@@ -7,14 +7,40 @@
 - Přidá kartu: vybere obchod ze seznamu známých řetězců (barva a název, napojení na leták) nebo
   zadá vlastní obchod. Kód naskenuje kamerou, vybere z fotky v galerii nebo napíše ručně
   (číslo a formát).
-- Otevře kartu → kód přes celou šířku na bílém pozadí, **plný jas** (`screenBrightness = 1f` jen
-  po dobu zobrazení), pod kódem číslo čitelné pro ruční zadání. 1D kódy volitelně na šířku.
+- Klepnutím na kód v účtence nebo akcí v menu otevře kód přes celou obrazovku. Pod kódem je
+  celá zakódovaná hodnota pro ruční zadání, i když se liší od čísla karty. Při šířce modulu
+  pod 2 dp se 1D kód i s hodnotou otočí podél delší strany. Pokud se nevejde ani při jednom
+  pixelu na modul, aplikace nabídne ruční zadání. Zpět, tlačítko zavření a klepnutí mimo kód
+  vrátí detail. Detail i okno kódu udržují displej zapnutý a respektují volbu plného jasu.
+- Aktivní seznam obchodu má v liště zkratku na jeho naposledy použitou živou kartu. Systémové
+  Zpět i šipka vedou zpět na tentýž dostupný seznam. Archiv, šablony a samostatný detail
+  otevřený importem tuto zkratku nemají.
+- Detail ukazuje použití před aktuálním otevřením, do 29 dní relativně a od 30 dní datem.
+  Při prvním otevření tento řádek vynechá. Přechod ze seznamu nebo z letáků započítá použití
+  až po otevření detailu. Zpět během načítání zachová historii i pořadí karet.
+  Od 30 dní před koncem platnosti je na kartě
+  i v detailu upozornění. Prošlá karta zůstává v peněžence se štítkem „Platnost skončila“.
+  Platnost i poslední použití se řídí místním kalendářním dnem.
 - Pokud obchod vydává také číslo zákazníka, lze ho vyplnit pod hodnotou kódu. Pole přijímá jeden
   řádek textu do 64 znaků a zachovává počáteční nuly. Vyplněné číslo se v detailu objeví pod číslem
   karty. U každého čísla je tlačítko „Kopírovat“. Hledání najde i část čísla zákazníka bez diakritiky.
   Vlastní záloha číslo zákazníka uchová. Formát Catima ho při importu i exportu vynechává.
 - Klepnutím na přední či zadní fotku v detailu nebo na libovolný náhled fotky ve formuláři se otevře
   prohlížeč. Dvojklep přiblíží místo klepnutí, dvěma prsty lze měnit měřítko až do 5×.
+- Kód jde naskenovat, načíst z obrázku nebo zadat ručně stejnou trojicí tlačítek v prvním kroku
+  nové karty i u čísla ve formuláři. Platnost se vybírá v kalendáři a tlačítko „Vymazat“ ji odstraní.
+  Nečitelné datum, například z importu, vypadá jako nevyplněné a uložení jiné změny ho zachová.
+- Zpět, Zrušit i přechod na jinou kartu se u rozepsané karty zeptají „Zahodit změny?“. Beze změny
+  dotaz nepřijde. Při přechodu se koncept smaže až po otevření cílové karty.
+- **Rozepsaná karta** přežije ukončení aplikace včetně nových fotek. Když systém obnovuje předchozí
+  obrazovku, formulář se vrátí bez dotazu. Po novém spuštění ji nabídne lišta „Rozepsaná karta“ nad
+  peněženkou. Otevření jiné karty z widgetu, dlaždice nebo zkratky se neptá a koncept nechá v nabídce (D59).
+  „Přidat kartu“ zvenku otevře rozepsanou.
+- Úprava existující karty se při návratu porovná s databází podle verze karty i obchodu. Když se
+  mezitím změnily nebo karta zmizela, text a nové fotky pokračují jako nová karta a aplikace to oznámí.
+  Stejně se nabídne text, který uložení odmítlo kvůli změně karty během psaní.
+- Při dvou otevřených oknech aplikace patří rozepsaná karta jen jednomu. Během ukládání ji druhé okno
+  nezahodí ani nenahradí, jeho pokyn počká a vztáhne se na aktuální stav.
 - Pod kódem jsou **letáky obchodu** (náhledy aktuálních a příštích), pak „Seznamy pro tento obchod“.
 - Seznam karet je řazený podle oblíbených, posledního použití nebo ručně a jde v něm vyhledávat.
 

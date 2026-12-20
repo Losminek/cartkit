@@ -1,8 +1,12 @@
 package cz.cartkit.shared
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import cz.cartkit.shared.backup.Changes
 import cz.cartkit.shared.backup.DataSnapshot
+import cz.cartkit.shared.backup.ImportFailure
+import cz.cartkit.shared.backup.ImportIssue
 import cz.cartkit.shared.backup.MAX_REV
+import cz.cartkit.shared.backup.latestSyncTime
 import cz.cartkit.shared.backup.planRestore
 import cz.cartkit.shared.chain.DEFAULT_CUSTOM_STORE_COLOR
 import cz.cartkit.shared.chain.exactChain
@@ -215,14 +219,70 @@ class ShoppingRepositoryTest : CustomerNumberRepositoryTest() {
         assertTrue(tombstone.deletedAt != null)
     }
 
-    @Test fun openingAtSyncLimitOnlyIncrementsLocalCount() {
+    @Test fun openingAtSyncLimitRecordsUseAndIncrementsLocalCount() {
         val card = customCard("U studánky")
-        driver.execute(null, "UPDATE card SET rev = 9007199254740992", 0)
-        val before = repo.snapshot()
-        assertFailsWith<cz.cartkit.shared.backup.ImportFailure> { repo.markCardUsed(card.id) }
+        val edge = card.copy(rev = MAX_REV, updatedAt = latestSyncTime(millis))
+        val before = repo.snapshot().copy(cards = listOf(edge))
+        repo.restore(repo.preview(before, true), "limit", true) {}
         assertTrue(repo.usageCounts().isEmpty())
-        assertEquals(before.cards.single(), repo.markCardUsed(card.id, allowReadAtSyncLimit = true))
-        assertEquals(before, repo.snapshot())
+        val expected = edge.copy(lastUsedAt = millis)
+        assertEquals(expected, repo.markCardUsed(card.id))
+        assertEquals(before.copy(cards = listOf(expected)), repo.snapshot())
+        assertEquals(mapOf(card.id.toString() to 1L), repo.usageCounts())
+    }
+
+    @Test fun openingOlderCopyPreservesEditedCodeAndMergesUseInBothDirections() {
+        val card = customCard("U studánky")
+        val common = repo.snapshot()
+        val store = common.stores.single()
+        fun saveCode(value: String) = repo.saveCard(card.id, repo.cards().single(), store.id, store.chainId,
+            store.name, store.colorArgb, value, "CODE_128", value, store) { it }
+        millis++
+        repo.markCardUsed(card.id)
+        millis += 10
+        val editA = saveCode("002")
+        val a = repo.snapshot()
+        repo.restore(repo.preview(common, true), "device-b", true) {}
+        millis += 10
+        repo.markCardUsed(card.id)
+        val b = repo.snapshot()
+        val expected = editA.copy(lastUsedAt = millis)
+        for ((local, remote) in listOf(a to b, b to a)) {
+            assertEquals(expected, planRestore(local, remote, false, millis).after.cards.single())
+        }
+        assertEquals(a, planRestore(b, a, true, millis).after)
+        millis += 10
+        val editB = saveCode("003")
+        assertEquals(editB, planRestore(a, repo.snapshot(), false, millis).after.cards.single())
+        repo.restore(repo.preview(a, true), "device-a", true) {}
+        repo.restore(repo.preview(b, false), "merged", false) {}
+        assertEquals(expected, repo.cards().single())
+        repo.deleteCard(card.id)
+        assertEquals(null, repo.preview(b, false).after.cards.single().lastUsedAt)
+    }
+
+    @Test fun previewCountsOnlyContentChangesInBothModes() {
+        val card = customCard("U studánky")
+        val local = repo.snapshot()
+        val remote = local.copy(cards = listOf(card.copy(lastUsedAt = millis + 10)))
+        for (replace in listOf(false, true)) {
+            assertEquals(Changes(0, 0, 0), repo.preview(remote, replace).sections[1])
+            val edit = remote.copy(cards = listOf(remote.cards.single().copy(note = "nová", rev = card.rev + 1)))
+            assertEquals(Changes(0, 1, 0), repo.preview(edit, replace).sections[1])
+        }
+    }
+
+    @Test fun restoreWritesOnlyUseChangeAndRejectsPreviewStaleOnlyByUse() {
+        val card = customCard("U studánky")
+        val incoming = repo.snapshot().copy(cards = listOf(card.copy(lastUsedAt = millis)))
+        repo.restore(repo.preview(incoming, false), "use") {}
+        assertEquals(incoming, repo.snapshot())
+        val stale = repo.preview(incoming, false)
+        millis++
+        val used = repo.markCardUsed(card.id)
+        val failure = assertFailsWith<ImportFailure> { repo.restore(stale, "stale") { error("file switch") } }
+        assertEquals(ImportIssue.STALE, failure.issue)
+        assertEquals(used, repo.cards().single())
         assertEquals(mapOf(card.id.toString() to 1L), repo.usageCounts())
     }
 
@@ -371,9 +431,11 @@ class ShoppingRepositoryTest : CustomerNumberRepositoryTest() {
         val store = repo.createStore("U Lípy", 42)
         val a = repo.createCard(store.id, "1", "NONE", "1")
         val b = repo.createCard(store.id, "2", "NONE", "2")
+        millis++
         val used = repo.markCardUsed(a.id)
         assertEquals(millis, used.lastUsedAt)
-        assertEquals(a.rev + 1, used.rev)
+        assertEquals(a.rev, used.rev)
+        assertEquals(a.updatedAt, used.updatedAt)
         val ordered = listOf(a,b).sortedBy { it.id }
         repo.moveCard(ordered.last().id, -1)
         assertEquals(ordered.reversed().map { it.id }, repo.cards().sortedBy { it.position }.map { it.id })

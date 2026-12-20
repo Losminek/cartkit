@@ -13,7 +13,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.cards.*
 import cz.cartkit.app.lists.*
-import cz.cartkit.app.media.PreparedPhoto
 import cz.cartkit.app.nav.*
 import cz.cartkit.shared.card.BarcodeFormat
 import cz.cartkit.shared.card.PhotoSlot
@@ -83,6 +82,12 @@ class ExternalCardTest {
         return result
     }
     private fun currentCard() = synchronized(CardStorage) { storage.repo.cards().single { it.id == card.id } }
+    private fun assertOpenedOnce(before: Card) {
+        val after = currentCard()
+        assertNotNull(after.lastUsedAt)
+        assertEquals(before.copy(lastUsedAt = after.lastUsedAt), after)
+        assertEquals(1L, synchronized(CardStorage) { storage.repo.usageCounts().getValue(before.id.toString()) })
+    }
     private fun snapshot() = synchronized(CardStorage) { storage.repo.snapshot() }
     private fun waitForPage(page: Page) {
         ui.waitUntil(10_000) { !model.state.value.busy && model.state.value.page == page }
@@ -95,11 +100,44 @@ class ExternalCardTest {
         deliver(CardLaunch(card.id).intent(app))
         see(card.number)
         assertEquals(1f, brightness(), 0f)
-        assertNotNull(currentCard().lastUsedAt)
-        assertEquals(card.rev + 1, currentCard().rev)
+        assertOpenedOnce(card)
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         see(app.getString(R.string.card_add))
         assertEquals(before, brightness(), 0f)
+    }
+
+    @Test fun onlyVisibleDetailKeepsScreenOnAcrossExternalCardSwitch() {
+        setBoost(false)
+        launch()
+        see(app.getString(R.string.card_add))
+        fun holding(view: android.view.View): Boolean = view.keepScreenOn ||
+            (view is android.view.ViewGroup && (0 until view.childCount).any { holding(view.getChildAt(it)) })
+        fun assertHolding(expected: Boolean) {
+            ui.waitForIdle()
+            scenario.onActivity { assertEquals(expected, holding(it.window.decorView)) }
+        }
+        fun backToGrid() {
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitForPage(Page.GRID)
+            see(app.getString(R.string.card_add))
+            assertHolding(false)
+        }
+        assertHolding(false)
+        deliver(CardLaunch(card.id).intent(app))
+        see(card.number)
+        assertHolding(true)
+        backToGrid()
+        deliver(CardLaunch(card.id).intent(app))
+        see(card.number)
+        ui.onNode(hasText(app.getString(R.string.lists)) and hasClickAction()).performClick()
+        assertHolding(false)
+        deliver(CardLaunch(card.id).intent(app))
+        see(card.number)
+        assertHolding(true)
+        deliver(CardLaunch(second.id).intent(app))
+        see(second.number)
+        assertHolding(true)
+        backToGrid()
     }
 
     @Test fun openingCardAtMaximumRevisionShowsItsBarcode() {
@@ -118,7 +156,7 @@ class ExternalCardTest {
         ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription(barcode).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription(barcode).assertIsDisplayed()
         assertEquals(edge.id, model.state.value.selected)
-        assertEquals(edge, currentCard())
+        assertOpenedOnce(edge)
     }
 
     @Test fun coldCardLaunchIsNotReplayedOnRecreation() {
@@ -185,29 +223,147 @@ class ExternalCardTest {
         val cards = synchronized(CardStorage) { storage.repo.cards() }
         assertTrue(cards.any { it.number == "003" })
         assertEquals(second, cards.single { it.id == second.id })
-        assertEquals(card.rev + 1, currentCard().rev)
+        assertOpenedOnce(card)
     }
 
-    @Test fun invalidPreservesFormAndValidTargetDiscardsPreparedPhotos() {
+    @Test fun invalidPreservesFormAndValidTargetOffersTheDraftWithItsPhotos() {
         launch()
-        val folder = File(storage.root, "prepared").apply { mkdir() }
-        val photo = PreparedPhoto(folder).apply { image.writeText("test"); thumb.writeText("test") }
-        scenario.onActivity {
-            model.begin()
-            model.form()
-            model.field { it.copy(name = "Rozepsaná", prepared = mapOf(PhotoSlot.FRONT to photo)) }
-        }
+        val (prepared, photo) = prepareDraft()
         val draft = model.state.value.draft
         val before = snapshot()
         deliver(intent(OPEN_CARD, Uuid.random().toString()))
         waitForPage(Page.FORM)
         assertSame(draft, model.state.value.draft)
-        assertTrue(photo.image.exists())
         assertEquals(before, snapshot())
         deliver(CardLaunch(card.id).intent(app))
         see(card.number)
         assertNull(model.state.value.draft)
-        assertFalse(folder.exists())
+        assertFalse(model.state.value.confirmDiscard)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        see(app.getString(R.string.card_draft_banner, "Rozepsaná"))
+        ui.onNodeWithText(app.getString(R.string.card_draft_continue)).performClick()
+        ui.waitUntil(10_000) { model.state.value.draft != null }
+        assertEditing(prepared, photo)
+    }
+
+    /** Keeps every card read waiting while [block] runs. */
+    private fun whileReadsWait(block: () -> Unit) {
+        val held = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val holder = kotlin.concurrent.thread {
+            synchronized(CardStorage) { held.countDown(); release.await(30, java.util.concurrent.TimeUnit.SECONDS) }
+        }
+        try {
+            assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            block()
+        } finally {
+            release.countDown()
+            holder.join()
+        }
+    }
+
+    @Test fun addAfterAnUnfinishedCardTargetEndsInTheDraft() {
+        launch()
+        val (draft, photo) = prepareDraft()
+        whileReadsWait {
+            scenario.onActivity {
+                instrumentation.callActivityOnNewIntent(it, CardLaunch(card.id).intent(app))
+                instrumentation.callActivityOnNewIntent(it, intent(ADD_CARD))
+                assertTrue(model.state.value.resolvingTarget)
+            }
+        }
+        ui.waitUntil(10_000) { !model.state.value.busy }
+        ui.waitForIdle()
+        assertEditing(draft, photo)
+    }
+
+    @Test fun addAfterAWaitingCardTargetStaysInTheDraft() {
+        launch()
+        val (draft, photo) = prepareDraft()
+        whileReadsWait {
+            scenario.onActivity {
+                model.favorite(card.id)
+                assertTrue(model.state.value.busy)
+                assertFalse(model.state.value.resolvingTarget)
+                instrumentation.callActivityOnNewIntent(it, CardLaunch(card.id).intent(app))
+                instrumentation.callActivityOnNewIntent(it, intent(ADD_CARD))
+            }
+        }
+        ui.waitUntil(10_000) { !model.state.value.busy }
+        ui.waitForIdle()
+        assertEditing(draft, photo)
+    }
+
+    private fun prepareDraft(): Pair<Draft, ByteArray> {
+        val file = File(storage.root, "input.png")
+        val bitmap = android.graphics.Bitmap.createBitmap(64, 48, android.graphics.Bitmap.Config.ARGB_8888)
+        try { file.outputStream().use { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) } }
+        finally { bitmap.recycle() }
+        scenario.onActivity {
+            model.begin()
+            model.form()
+            model.field { it.copy(name = "Rozepsaná", number = "0007") }
+            model.photo(android.net.Uri.fromFile(file), PhotoSlot.FRONT)
+        }
+        ui.waitUntil(10_000) { !model.state.value.busy && model.state.value.draft?.prepared?.isNotEmpty() == true }
+        val draft = requireNotNull(model.state.value.draft)
+        return draft to draft.prepared.getValue(PhotoSlot.FRONT).image.readBytes()
+    }
+    private fun assertEditing(draft: Draft, photo: ByteArray) {
+        ui.waitUntil(10_000) { !model.state.value.busy && model.state.value.page == Page.FORM }
+        assertEquals(draft, model.state.value.draft)
+        assertArrayEquals(photo, model.state.value.draft?.prepared?.getValue(PhotoSlot.FRONT)?.image?.readBytes())
+    }
+
+    @Test fun addFromListsReturnsToTheDraftWithItsPhoto() {
+        launch()
+        val (draft, photo) = prepareDraft()
+        val lists = hasText(app.getString(R.string.lists)) and hasClickAction()
+        val cards = hasText(app.getString(R.string.cards)) and hasClickAction()
+        ui.onNode(lists).performClick()
+        deliver(intent(ADD_CARD))
+        ui.onNode(cards).assertIsSelected()
+        assertEditing(draft, photo)
+
+        // The same request after an external card: the draft is only in the store now.
+        deliver(CardLaunch(card.id).intent(app))
+        see(card.number)
+        assertNull(model.state.value.draft)
+        ui.onNode(lists).performClick()
+        deliver(intent(ADD_CARD))
+        ui.waitUntil(10_000) { model.state.value.draft != null }
+        ui.onNode(cards).assertIsSelected()
+        assertEditing(draft, photo)
+    }
+
+    @Test fun externalTargetsDuringLoadingDecideWhereTheAppStays() {
+        launch()
+        val (draft, photo) = prepareDraft()
+        fun restart(target: Intent) {
+            scenario.onActivity { model.flushDraft() }
+            runBlocking { kotlinx.coroutines.withTimeout(10_000) { CardStorage.drafts(app).flush() } }
+            storage.restartProcess()
+            scenario.onActivity { it.viewModelStore.clear() }
+            whileReadsWait {
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    model = ViewModelProvider(activity)[CardsViewModel::class.java]
+                    assertTrue("The draft must still be loading", model.state.value.resuming)
+                    instrumentation.callActivityOnNewIntent(activity, target)
+                }
+            }
+            ui.waitUntil(10_000) { !model.state.value.busy }
+        }
+        restart(intent(OPEN_CARD, Uuid.random().toString()))
+        assertEditing(draft, photo)
+
+        restart(CardLaunch(card.id).intent(app))
+        see(card.number)
+        ui.waitForIdle()
+        assertEquals(Page.DETAIL, model.state.value.page)
+        assertEquals(card.id, model.state.value.selected)
+        assertNull(model.state.value.draft)
+        assertEquals(draft.name, model.state.value.storedDraft?.name)
     }
 
     @Test fun cameraDraftSurvivesInvalidTargetAndQuickCardLeavesIt() {

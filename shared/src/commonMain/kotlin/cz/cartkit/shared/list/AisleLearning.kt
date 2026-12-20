@@ -51,10 +51,12 @@ internal class AisleLearning(private val db: NakupyDatabase, private val onTripF
     }
 
     private fun finishStore(store: String) = db.transaction {
-        val checks = q.storeChecks(store).executeAsList().filterNot { it.itemId == UNDO_ACTIVITY }
+        val checks = q.storeChecks(store).executeAsList()
         learn(store, checks)
-        for ((branch, rows) in checks.groupBy { it.branchScope }) {
-            if (branch != null) learn(branch, rows)
+        val byBranch = checks.groupBy { it.branchScope }
+        val undos = byBranch[null].orEmpty().filter { it.itemId == UNDO_ACTIVITY }
+        for ((branch, rows) in byBranch) {
+            if (branch != null) learn(branch, if (undos.isEmpty()) rows else (rows + undos).sortedBy { it.checkedAt })
         }
         q.forgetStoreChecks(store)
         afterCommit(onTripFinished)
@@ -67,9 +69,11 @@ internal class AisleLearning(private val db: NakupyDatabase, private val onTripF
             if (end < checks.size && !aisleSessionEnded(checks[end - 1].checkedAt, checks[end].checkedAt)) continue
             val rows = checks.subList(start, end)
             start = end
-            val observations = rows.map { AisleObservation(it.checkedAt, AisleKeys(it.nameKey, it.headKey, it.categoryKey)) }
+            val observations = rows.filter { it.itemId != UNDO_ACTIVITY }.map {
+                AisleObservation(it.checkedAt, AisleKeys(it.nameKey, it.headKey, it.categoryKey))
+            }
             val ranks = sessionRanks(observations) ?: continue
-            val last = rows.last().checkedAt
+            val last = observations.last().at
             val previous = q.ranks(scope).executeAsList().associateBy { it.key }
             // Eviction follows observation order even after the device clock moves backwards.
             val newest = previous.values.maxOfOrNull { it.seenAt }
@@ -86,7 +90,7 @@ internal class AisleLearning(private val db: NakupyDatabase, private val onTripF
                 aisleSessionEnded(learned.lastAt, rows.first().checkedAt) -> learned.sessions + 1
                 else -> learned.sessions
             }
-            q.saveScope(scope, sessions, last)
+            q.saveScope(scope, sessions, rows.last().checkedAt)
         }
     }
 

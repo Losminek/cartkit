@@ -32,4 +32,7 @@
     <string name="catalog_chain_taken">Tento řetězec už má jiný obchod.</string>
     <string name="catalog_version_limit">Propojení nelze uložit. Záznam dosáhl limitu verzí.</string>
     <string name="catalog_offer_changed">Nabídka se změnila. Zkontrolujte aktuální propojení.</string>
+    <string name="card_move_up_for">Posunout kartu %1$s výš</string>
+    <string name="card_move_down_for">Posunout kartu %1$s níž</string>
+    <string name="photo_remove_for">Odebrat fotku · %1$s</string>
 </resources>

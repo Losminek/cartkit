@@ -81,14 +81,14 @@ class ItemPhotos(root: File) {
     }
 
     fun add(repo: ShoppingRepository, listId: Uuid, item: SharedItem, category: String?, image: File,
-            thumbnail: File, source: PhotoSource): ListItem {
+            thumbnail: File, source: PhotoSource, allowDuplicate: Boolean = true): ListItem {
         var published: Pair<Uuid, ItemPhoto>? = null
         try {
-            return repo.createListItem(listId, item.text) { new ->
+            return repo.addListItem(listId, item.text, allowDuplicate) { new ->
                 val photo = publish(new.id, image, thumbnail, source)
                 published = new.id to photo
                 new.copy(quantity = item.quantity, unit = item.unit, category = category, checked = item.checked).withPhoto(photo)
-            }
+            }.item
         } catch (failure: Exception) {
             published?.let { (id, photo) -> discard(id, photo.path) }
             throw failure
@@ -97,13 +97,13 @@ class ItemPhotos(root: File) {
 
     /** Create the destination and item together. Undo a published pair on transaction failure. */
     fun addManual(repo: ShoppingRepository, target: Uuid?, name: String, price: Long?,
-                  image: File?, thumbnail: File?, createList: () -> ShoppingList): ListItem {
+                  image: File?, thumbnail: File?, allowDuplicate: Boolean = image != null, createList: () -> ShoppingList): AddedItem {
         require((image == null) == (thumbnail == null))
         var published: Pair<Uuid, ItemPhoto>? = null
         try {
             return repo.listTransaction {
                 val list = target ?: createList().id
-                repo.createListItem(list, name) { row ->
+                repo.addListItem(list, name, allowDuplicate) { row ->
                     val photo = image?.let { publish(row.id, it, requireNotNull(thumbnail), PhotoSource.GALLERY) }
                     if (photo != null) published = row.id to photo
                     row.copy(offerPriceMinor = price).withPhoto(photo)

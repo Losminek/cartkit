@@ -142,6 +142,87 @@ class ListInteractionTest {
         assertFalse(files.image.exists())
     }
 
+    @Test fun manualDuplicateKeepsPreparedPhotoUntilSingleConfirmation() {
+        val existing = synchronized(CardStorage) {
+            storage.repo.createListItem(list.id, "MLÉKO").also { CardStorage.changed() }
+        }
+        attach()
+        val files = requireNotNull(model.state.value.draft.photo).files
+        val hash = files.image.sha256()
+        ui.runOnIdle { model.type("2x mleko"); model.submit() }
+        val state = awaitState { !it.submitting && (it.duplicate != null || it.items.size > 1) }
+        assertEquals(listOf(existing), storage.repo.itemsForList(list.id))
+        val confirmation = requireNotNull(state.duplicate)
+        assertEquals("2x mleko", state.draft.text)
+        assertEquals(files, state.draft.photo?.files)
+        assertTrue(files.image.isFile && files.thumb.isFile)
+        assertFalse(storage.root.resolve("items").walkTopDown().any { it.isFile })
+        ui.onNodeWithText(ui.activity.getString(R.string.list_duplicate)).assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.list_add_anyway)).performClick()
+        awaitState { it.items.size == 2 && !it.submitting }
+        // A replay must not confirm a second, equal-looking purchase.
+        ui.runOnIdle { model.type("2x mleko"); model.submit() }
+        val next = requireNotNull(awaitState { it.duplicate != null && !it.submitting }.duplicate)
+        assertNotSame(confirmation, next)
+        ui.runOnIdle {
+            model.finishDuplicate(confirmation, true)
+            assertSame(next, model.state.value.duplicate)
+            assertFalse(model.state.value.submitting)
+            model.open(target.id)
+        }
+        awaitState { it.selected == target.id }
+        val rows = storage.repo.itemsForList(list.id)
+        assertEquals(2, rows.size)
+        val added = rows.single { it.id != existing.id }
+        assertEquals("2", added.quantity)
+        assertEquals(PhotoSource.CAMERA, added.photoSource)
+        assertEquals(hash, storage.root.resolve(requireNotNull(added.photoPath)).sha256())
+        assertTrue(storage.root.resolve(requireNotNull(added.thumbnailPath)).isFile)
+        assertFalse(files.image.exists() || files.thumb.exists())
+    }
+
+    @Test fun staleDuplicateActionPreservesLaterDraftAndCannotFollowNavigation() {
+        val existing = synchronized(CardStorage) {
+            storage.repo.createListItem(list.id, "Čaj").also { CardStorage.changed() }
+        }
+        ui.runOnIdle { model.type("čaj"); model.submit() }
+        val action = requireNotNull(awaitState { it.duplicate != null && !it.submitting }.duplicate)
+        ui.runOnIdle {
+            model.type("Med")
+            model.finishDuplicate(action, true)
+            model.check(existing)
+        }
+        val newer = awaitState { it.items.any { row -> row.id == existing.id && row.checked } }
+        assertEquals("Med", newer.draft.text)
+        assertEquals(1, newer.items.size)
+        ui.runOnIdle { model.open(target.id) }
+        awaitState { it.selected == target.id }
+        ui.runOnIdle { model.type("čaj"); model.finishDuplicate(action, true); model.open(list.id) }
+        awaitState { it.selected == list.id }
+        assertTrue(storage.repo.itemsForList(target.id).isEmpty())
+        assertEquals(1, storage.repo.itemsForList(list.id).size)
+    }
+
+    @Test fun restoreInvalidatesQueuedConfirmationAndReleasesItsPhoto() {
+        synchronized(CardStorage) { storage.repo.createListItem(list.id, "Čaj"); CardStorage.changed() }
+        attach()
+        ui.runOnIdle { model.type("Čaj"); model.submit() }
+        val state = awaitState { it.duplicate != null && !it.submitting }
+        val action = requireNotNull(state.duplicate)
+        val files = requireNotNull(state.draft.photo).files
+        val before = storage.repo.snapshot()
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                model.finishDuplicate(action, true)
+                storage.repo.restore(storage.repo.preview(before, true), kotlin.uuid.Uuid.random().toString(), true) {}
+                CardStorage.restored()
+            }
+        }
+        awaitState { it.generation != action.generation && it.duplicate == null && !it.submitting }
+        assertEquals(before, storage.repo.snapshot())
+        assertFalse(files.image.exists() || files.thumb.exists())
+    }
+
     @Test fun replacingRemovingAndLeavingCleanScratch() {
         attach()
         val first = requireNotNull(model.state.value.draft.photo).files
@@ -176,7 +257,7 @@ class ListInteractionTest {
         assertFalse(files.image.exists())
         ui.runOnIdle { model.open(target.id) }
         awaitState { it.selected == target.id }
-        assertEquals(dead, storage.repo.listItem(dead.id))
+        assertEquals(dead.token, storage.repo.listItem(row.id))
         assertEquals(before, storage.repo.snapshot())
     }
 
@@ -226,7 +307,7 @@ class ListInteractionTest {
 
     @Test fun templateCopiesMediaUnderNewUuid() {
         val source = addWithPhoto()
-        ui.runOnIdle { model.archive(list) }
+        ui.runOnIdle { model.archive(list, cz.cartkit.shared.list.ArchiveChoice.Keep) }
         val archived = requireNotNull(awaitState { it.current?.list?.archived == true }.current).list
         ui.runOnIdle { model.reuse(archived, "Další výlet", null) }
         val copy = awaitState { it.current?.list?.name == "Další výlet" && it.items.size == 1 }.items.single()
@@ -238,7 +319,7 @@ class ListInteractionTest {
     }
 
     @Suppress("DEPRECATION")
-    @Test fun shareGrantsOnlyCachedCopiesAndNextShareClearsThem() {
+    @Test fun shareGrantsOnlyCachedCopiesAndPreservesEarlierUris() {
         val row = addWithPhoto()
         val app = ui.activity.application
         val plan = requireNotNull(planShare(list.name, listOf(row), true, true))
@@ -253,20 +334,50 @@ class ListInteractionTest {
         val uri = requireNotNull(send.getParcelableArrayListExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)).single()
         assertEquals(uri, requireNotNull(send.clipData).getItemAt(0).uri)
         assertEquals("${app.packageName}.share", uri.authority)
-        val copy = app.cacheDir.resolve("share").listFiles()!!.single()
         val original = storage.root.resolve(requireNotNull(row.photoPath))
-        assertEquals(original.sha256(), copy.sha256())
-        assertArrayEquals(copy.readBytes(), app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
-        val plain = ShareFiles.chooser(app, requireNotNull(planShare(list.name, listOf(row), true, false)))
+        val plain = ShareFiles.chooser(app, SharePlan("Další seznam", emptyList()))
         assertNull(plain.warning)
-        assertFalse(copy.exists())
+        assertArrayEquals(original.readBytes(), app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        val shareRoot = app.cacheDir.resolve("share")
+        val copy = shareRoot.walkTopDown().single { it.isFile && it.name == uri.lastPathSegment }
+        assertEquals(shareRoot, copy.parentFile?.parentFile)
+        assertEquals(original.sha256(), copy.sha256())
+        val second = ShareFiles.chooser(app, plan)
+        val nextSend = requireNotNull(second.intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+        val nextUri = requireNotNull(nextSend.clipData).getItemAt(0).uri
+        assertNotEquals(uri.pathSegments.dropLast(1), nextUri.pathSegments.dropLast(1))
+        assertArrayEquals(original.readBytes(), app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        assertArrayEquals(original.readBytes(), app.contentResolver.openInputStream(nextUri)!!.use { it.readBytes() })
         assertTrue(original.isFile)
+    }
+
+    @Test fun mediaSharePrunesExpiredCopiesAndBoundsTheNumberOfShares() {
+        val row = addWithPhoto()
+        val app = ui.activity.application
+        val plan = requireNotNull(planShare(list.name, listOf(row), false, true))
+        val providerRoot = app.cacheDir.resolve("share").apply { mkdirs() }
+        // Resolve FileProvider's process-wide path strategy against the real application cache.
+        androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.share", providerRoot.resolve("probe.jpg"))
+        val cache = java.nio.file.Files.createTempDirectory(providerRoot.toPath(), "fixture-").toFile()
+        val context = object : android.content.ContextWrapper(app) {
+            override fun getCacheDir() = cache
+        }
+        try {
+            val root = cache.resolve("share").apply { mkdir() }
+            val expired = root.resolve("old").apply { mkdir() }
+            expired.resolve("old.jpg").writeText("expired")
+            assertTrue(expired.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000L))
+            ShareFiles.chooser(context, plan)
+            assertFalse(expired.exists()) // Below the count limit, only the age rule applies.
+            repeat(16) { ShareFiles.chooser(context, plan) }
+            assertEquals(16, root.listFiles()!!.size)
+        } finally { cache.deleteRecursively() }
     }
 
     @Test fun missingTemplatePhotoShowsExplanationAndKeepsItem() {
         val old = addWithPhoto()
         assertTrue(storage.root.resolve(requireNotNull(old.thumbnailPath)).delete())
-        ui.runOnIdle { model.archive(list) }
+        ui.runOnIdle { model.archive(list, cz.cartkit.shared.list.ArchiveChoice.Keep) }
         val archived = requireNotNull(awaitState { it.current?.list?.archived == true }.current).list
         ui.runOnIdle { model.reuse(archived, "Nový výlet", null) }
         val state = awaitState { it.current?.list?.name == "Nový výlet" && it.message == R.string.list_reused_without_photo }
@@ -295,6 +406,47 @@ class ListInteractionTest {
         ui.runOnIdle { model.rename(list, "Starší") }
         awaitState { it.message == R.string.list_changed }
         assertEquals("Novější", storage.repo.shoppingLists().single { it.id == list.id }.name)
+    }
+
+    @Test fun deletedListReturnsWithItsPhotoAlsoAfterTheDailyCleanup() {
+        val row = addWithPhoto()
+        val original = requireNotNull(storage.repo.shoppingList(list.id))
+        ui.runOnIdle { model.delete(original) }
+        val deleted = requireNotNull(awaitState { it.undo != null && it.selected == null }.undo)
+        CardStorage.collectItemPhotosIfDue(ui.activity.application, System.currentTimeMillis() + 6 * 86_400_000L)
+        ui.runOnIdle { model.finishUndo(deleted, true) }
+        awaitState { it.overview.any { summary -> summary.list.id == list.id } }
+        ui.runOnIdle { model.open(list.id) }
+        val restored = awaitState { it.current?.list?.id == list.id }.items.single()
+        assertEquals(row.photoPath, restored.photoPath)
+        assertEquals(row.photoSha256, storage.root.resolve(requireNotNull(restored.photoPath)).sha256())
+        val description = hasContentDescription(ui.activity.getString(R.string.item_photo_desc, row.text))
+        ui.waitUntil(10_000) { ui.onAllNodes(description, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun undoAndTheQuestionAboutADuplicateBothGetTheirTurn() {
+        synchronized(CardStorage) {
+            storage.repo.createListItem(list.id, "Mléko")
+            storage.repo.createListItem(list.id, "Chléb")
+            CardStorage.changed()
+        }
+        val bread = awaitState { it.items.size == 2 }.items.single { it.text == "Chléb" }
+        fun shown(id: Int) = ui.waitUntil(10_000) {
+            ui.onAllNodesWithText(ui.activity.getString(id)).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.runOnIdle { model.delete(bread) }
+        shown(R.string.item_deleted)
+        ui.runOnIdle { model.type("mleko"); model.submit() }
+        awaitState { it.duplicate != null }
+        ui.onNodeWithText(ui.activity.getString(R.string.item_undo)).performClick()
+        awaitState { it.items.size == 2 && it.undo == null }
+        shown(R.string.list_duplicate)
+        ui.runOnIdle { model.delete(model.state.value.items.single { it.text == "Chléb" }) }
+        awaitState { it.undo != null && it.items.size == 1 }
+        ui.onNodeWithText(ui.activity.getString(R.string.list_add_anyway)).performClick()
+        shown(R.string.item_deleted)
+        ui.onNodeWithText(ui.activity.getString(R.string.item_undo)).performClick()
+        awaitState { it.items.size == 3 && it.undo == null }
     }
 
     @Test fun archivedListRejectsUndo() {
@@ -367,4 +519,104 @@ class ListInteractionTest {
         assertEquals(moved.photoPath, restored.photoPath)
         assertTrue(storage.root.resolve(requireNotNull(restored.thumbnailPath)).isFile)
     }
+    @Test fun rapidSubmissionsDetachImmediatelyAndCommitInOrder() {
+        val field = ui.onNode(hasContentDescription(ui.activity.getString(R.string.item_input)) and hasSetTextAction())
+        synchronized(CardStorage) {
+            ui.runOnIdle { model.type("První", "Pečivo"); model.submit() }
+            assertEquals(ItemDraft(), model.state.value.draft)
+            field.performTextInput("2x Druhá")
+            assertEquals("2x Druhá", model.state.value.draft.text)
+            field.performImeAction()
+            assertEquals(ItemDraft(), model.state.value.draft)
+            assertEquals(2, model.state.value.pendingWrites)
+            assertTrue(storage.repo.itemsForList(list.id).isEmpty())
+        }
+        val rows = awaitState { !it.submitting && it.items.size == 2 }.items
+        assertEquals(listOf("První", "Druhá"), rows.map { it.text })
+        assertEquals("Pečivo", rows.first().category)
+        assertEquals("2", rows.last().quantity)
+        assertTrue(rows.first().position < rows.last().position)
+    }
+
+    @Test fun delayedDuplicateConfirmsOriginalPhotoWithoutClearingNextDraft() {
+        val existing = synchronized(CardStorage) {
+            storage.repo.createListItem(list.id, "Čaj").also { CardStorage.changed() }
+        }
+        attach()
+        val files = requireNotNull(model.state.value.draft.photo).files
+        val hash = files.image.sha256()
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                model.type("2x CAJ", "Nápoje")
+                model.submit()
+                model.type("Med")
+            }
+        }
+        val pending = awaitState { !it.submitting && it.duplicate != null }
+        val action = requireNotNull(pending.duplicate)
+        assertEquals(ItemDraft("Med"), pending.draft)
+        assertEquals(listOf(existing), storage.repo.itemsForList(list.id))
+        assertTrue(files.image.isFile && files.thumb.isFile)
+        ui.runOnIdle {
+            model.type("Med lesní", "Spíž")
+            model.finishDuplicate(action, true)
+            model.finishDuplicate(action, true)
+        }
+        val done = awaitState { !it.submitting && it.items.size >= 2 }
+        assertEquals(ItemDraft("Med lesní", "Spíž"), done.draft)
+        assertEquals(2, done.items.size)
+        val added = done.items.single { it.id != existing.id }
+        assertEquals("CAJ", added.text)
+        assertEquals("2", added.quantity)
+        assertEquals("Nápoje", added.category)
+        assertEquals(PhotoSource.CAMERA, added.photoSource)
+        assertEquals(hash, storage.root.resolve(requireNotNull(added.photoPath)).sha256())
+        assertTrue(storage.root.resolve(requireNotNull(added.thumbnailPath)).isFile)
+        assertFalse(files.image.exists() || files.thumb.exists())
+    }
+
+    @Test fun dismissingDetachedDuplicateReleasesOnlyItsPhoto() {
+        synchronized(CardStorage) { storage.repo.createListItem(list.id, "Čaj"); CardStorage.changed() }
+        attach()
+        val rejected = requireNotNull(model.state.value.draft.photo).files
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                model.type("CAJ")
+                model.submit()
+                model.type("Med")
+            }
+        }
+        val action = requireNotNull(awaitState { it.duplicate != null }.duplicate)
+        attach()
+        val next = model.state.value.draft
+        val kept = requireNotNull(next.photo).files
+        ui.runOnIdle { model.finishDuplicate(action, false); model.finishDuplicate(action, true) }
+        ui.waitUntil(10_000) { !rejected.image.exists() && !rejected.thumb.exists() }
+        assertEquals(next, model.state.value.draft)
+        assertTrue(kept.image.isFile && kept.thumb.isFile)
+        assertEquals(1, storage.repo.itemsForList(list.id).size)
+    }
+
+    @Test fun failedWriteRestoresIntoEmptyEditorAndDiscardsSupersededPhoto() {
+        attach()
+        val invalidCategory = "x".repeat(cz.cartkit.shared.FieldLimits.NAME + 1)
+        ui.runOnIdle { model.type("2x Čaj", invalidCategory) }
+        val original = model.state.value.draft
+        val files = requireNotNull(original.photo).files
+        ui.runOnIdle { model.submit() }
+        val restored = awaitState { !it.submitting && it.message == R.string.list_failed }
+        assertSame(original, restored.draft)
+        assertTrue(files.image.isFile && files.thumb.isFile)
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                model.submit()
+                model.type("Med")
+            }
+        }
+        val later = awaitState { !it.submitting && it.message == R.string.list_failed }
+        assertEquals(ItemDraft("Med"), later.draft)
+        assertFalse(files.image.exists() || files.thumb.exists())
+        assertTrue(storage.repo.itemsForList(list.id).isEmpty())
+    }
+
 }

@@ -96,6 +96,11 @@ class UpdateBadgeTest {
             ui.waitUntil(10_000) {
                 ui.onAllNodes(hasText(context.getString(R.string.update_now)) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            val actionLeft = check.performScrollTo().fetchSemanticsNode().boundsInRoot.left
+            for (id in listOf(R.string.update_version, R.string.update_last_check)) {
+                val label = ui.onNodeWithText(context.getString(id)).performScrollTo()
+                assertTrue(label.fetchSemanticsNode().boundsInRoot.left > actionLeft)
+            }
             check.performScrollTo().performClick()
             ui.waitUntil(10_000) { ui.onAllNodes(tab and available).fetchSemanticsNodes().isNotEmpty() }
             ui.onNode(tab and available).assertIsDisplayed()

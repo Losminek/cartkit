@@ -4,6 +4,8 @@ Věrnostní karty, letáky a nákupní seznamy pro Android 10 a novější. Pen�
 
 Pokud jste si obchod založili sami, peněženka vám při shodě názvu nabídne jeho propojení s katalogem. Obchod můžete vybrat i při úpravě karty. Získáte dostupné logo a letáky řetězce a své karty i seznamy najdete na původním místě. [Karty obchodů](docs/funkce/karty.md)
 
+Z aktivního seznamu obchodu můžete otevřít jeho kartu a u pokladny klepnutím zvětšit kód přes celou obrazovku. Ve stažených letácích můžete hledat podle názvu položky nebo textu stránky. Pokud nabídka vybrané prodejny odpovídá hlídanému výrazu, uvidíte u karty i seznamu obchodu odkaz „Hlídané akce“.
+
 ## Instalace a aktualizace
 
 Z [GitHub Releases](https://github.com/Losminek/cartkit/releases/latest) stáhněte soubor `cartkit-X.Y.Z.apk`. Ověřte ho postupem níže, otevřete v Androidu a potvrďte instalaci. Pokud systém vyžádá oprávnění k instalaci z tohoto zdroje, po dokončení ho můžete zase vypnout. Novější verzi instalujte přes stávající aplikaci, aby zůstaly karty i seznamy.
@@ -12,13 +14,13 @@ V Obtainiu přidejte jako zdroj GitHub adresu `https://github.com/Losminek/cartk
 
 ## Ověření staženého vydání
 
-Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro vydání 1.2.1 spusťte z kořene zdrojového stromu tagu `v1.2.1` následující příkaz.
+Do prázdné složky uložte APK, `SHA256SUMS` a `latest.json` ze stejného vydání. Nastavte `ASSETS` na cestu k této složce. Ověření vyžaduje **Android SDK Build Tools 36.0.0**. Nastavte `ANDROID_HOME` na kořen Android SDK, ve kterém máte tuto verzi nainstalovanou. Pro vydání 1.3.0 spusťte z kořene zdrojového stromu tagu `v1.3.0` následující příkaz.
 
 ```bash
-tools/verify_release_assets.sh "$ASSETS" v1.2.1
+tools/verify_release_assets.sh "$ASSETS" v1.3.0
 ```
 
-Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.2.1.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
+Skript vyžaduje v `SHA256SUMS` právě jeden součet pro `cartkit-1.3.0.apk` a jeden pro `latest.json`. Ověří oba součty i podpis APK proti otisku certifikátu vydavatele. Instalujte až po úspěšné kontrole. [Distribuční dokumentace](docs/distribuce.md) · [Otisk na stránce aplikace](https://www.daniel.losak.cz/cartkit)
 
 ## Soukromí a omezení
 

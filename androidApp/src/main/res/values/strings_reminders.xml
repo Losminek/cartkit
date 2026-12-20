@@ -10,7 +10,6 @@
     <string name="reminder_add">Přidat připomenutí</string>
     <string name="reminder_rule">Týdenní připomenutí</string>
     <string name="reminder_error">Změnu se nepodařilo načíst nebo uložit. Zkontrolujte aktuální pravidlo a zkuste to znovu.</string>
-    <string name="reminder_delete_question">Smazat připomenutí?</string>
     <string name="reminder_time">Čas připomenutí</string>
     <string name="reminder_clock">Vybrat na ciferníku</string>
     <string name="reminder_keyboard">Zadat na klávesnici</string>

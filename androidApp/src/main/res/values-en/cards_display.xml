@@ -1,0 +1,15 @@
+<resources>
+    <string name="card_manual_checkout">The code does not fit on this screen. Enter the full value manually at checkout.</string>
+    <string name="list_open_store_card">Open card · %1$s</string>
+    <string name="card_expired">Expired</string>
+    <string name="card_used_today">Last used today</string>
+    <string name="card_used_yesterday">Last used yesterday</string>
+    <plurals name="card_expires_in">
+        <item quantity="one">Expires in %1$d day</item>
+        <item quantity="other">Expires in %1$d days</item>
+    </plurals>
+    <plurals name="card_used_days">
+        <item quantity="one">Last used %1$d day ago</item>
+        <item quantity="other">Last used %1$d days ago</item>
+    </plurals>
+</resources>

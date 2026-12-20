@@ -24,7 +24,6 @@
     <string name="watch_last">Last check: %1$s</string>
     <string name="watch_no_notifications">Notifications are off</string>
     <string name="watch_diag">Watchlist diagnostics</string>
-    <string name="watch_delete">Delete “%1$s”?</string>
     <string name="watch_prompt">Check offers periodically in the background (on unmetered networks such as Wi-Fi)?</string>
     <string name="watch_enable">Enable</string>
     <string name="watch_only_open">Only when open</string>
@@ -37,4 +36,12 @@
     <string name="watch_choose_branch">Choose a store for %1$s in Flyer settings.</string>
     <string name="watch_source_unavailable">The match source for %1$s is unavailable.</string>
     <string name="watch_no_diagnostics">No records yet</string>
+    <string name="watch_edit_for">Edit term %1$s</string>
+    <string name="watch_delete_for">Delete term %1$s</string>
+    <string name="watch_open_for">Open %1$s · %2$s</string>
+    <string name="watch_add_for">Add %1$s · %2$s to list</string>
+    <plurals name="watch_new_offers">
+        <item quantity="one">%1$d new offer</item>
+        <item quantity="other">%1$d new offers</item>
+    </plurals>
 </resources>

@@ -12,8 +12,13 @@ import cz.cartkit.app.media.PhotoProfile
 import cz.cartkit.app.media.PreparedPhoto
 import cz.cartkit.app.media.THUMB_EDGE
 import cz.cartkit.app.media.TransferPhotoCodec
+import cz.cartkit.app.ui.components.UndoOffer
+import cz.cartkit.app.ui.components.UndoVisits
+import cz.cartkit.app.ui.components.undoMessage
 import cz.cartkit.shared.backup.ImportFailure
+import cz.cartkit.shared.DeletionUndo
 import cz.cartkit.shared.FieldLimits
+import cz.cartkit.shared.ListDeletion
 import cz.cartkit.shared.card.searchKey
 import cz.cartkit.shared.ListKind
 import cz.cartkit.shared.PhotoSource
@@ -28,6 +33,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -42,10 +48,13 @@ internal fun storeOptions(stores: List<Store>) =
 internal data class DraftPhoto(val files: PreparedPhoto, val source: PhotoSource)
 internal data class ItemDraft(val text: String = "", val category: String? = null, val photo: DraftPhoto? = null)
 
+internal class DraftSubmission(val draft: ItemDraft, val item: SharedItem, val list: Uuid, val generation: Long)
+private data class ItemWrite(val submission: DraftSubmission, val allowDuplicate: Boolean)
+
 internal sealed interface ListDialog {
     data class New(val store: Store? = null) : ListDialog
     data class Rename(val original: ShoppingList) : ListDialog
-    data class Delete(val original: ShoppingList) : ListDialog
+    data class Archive(val original: ShoppingList, val chooseTarget: Boolean = false) : ListDialog
     data class Reuse(val original: ShoppingList) : ListDialog
     data class SaveTemplate(val original: ShoppingList) : ListDialog
     data class TemplateActions(val original: ShoppingList) : ListDialog
@@ -68,19 +77,34 @@ internal data class ListsState(
     val templateResult: TemplateResult? = null,
     val stores: List<Store> = emptyList(),
     val history: List<ListItem> = emptyList(),
+    val storeHistory: List<ListItem> = emptyList(),
     val items: List<ListItem> = emptyList(),
     val aisleSessions: Long = 0,
     val aisleEnabled: Boolean = true,
     val selected: Uuid? = null,
     val dialog: ListDialog? = null,
     val draft: ItemDraft = ItemDraft(),
-    val undo: ListItem? = null,
+    val duplicates: List<DraftSubmission> = emptyList(),
+    val pendingWrites: Int = 0,
+    /** A deleted [ListItem] or [ListDeletion]. */
+    val undo: UndoOffer<Any>? = null,
     val message: Int? = null,
     val busy: Boolean = false,
     val focusEntry: Boolean = false,
     val browsingFlyers: Boolean = false,
     val generation: Long = CardStorage.restoreGeneration,
 ) {
+    val duplicate get() = duplicates.firstOrNull()
+    val submitting get() = pendingWrites > 0
+
+    // Editing an inline duplicate retires its confirmation. Detached purchases keep their own photos.
+    fun withDraft(value: ItemDraft) = copy(draft = value, duplicates = duplicates.filterNot { it.draft === draft })
+
+    fun discardDraftPhotos() {
+        draft.photo?.files?.discard()
+        duplicates.filterNot { it.draft === draft }.forEach { it.draft.photo?.files?.discard() }
+    }
+
     val current get() = overview.firstOrNull { it.list.id == selected }
 }
 
@@ -92,10 +116,22 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     val state = mutable.asStateFlow()
     // All reads, mutations and scratch-file ownership changes are ordered on this lane.
     private val worker = Dispatchers.IO.limitedParallelism(1)
+    internal val undoVisits = UndoVisits()
+
+    private val itemWrites = Channel<ItemWrite>(Channel.UNLIMITED, onUndeliveredElement = {
+        discardLater(it.submission.draft.photo)
+    })
+
+    private fun discardLater(photo: DraftPhoto?) {
+        if (photo != null) CoroutineScope(worker).launch { synchronized(CardStorage) { photo.files.discard() } }
+    }
 
     private var additionStores = emptySet<String>()
 
     init {
+        viewModelScope.launch(worker) {
+            for (write in itemWrites) saveSubmission(write)
+        }
         viewModelScope.launch(worker) {
             val preferences = app.additionOrderStores.retryWhen { cause, _ ->
                 if (cause !is java.io.IOException) return@retryWhen false
@@ -132,21 +168,24 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
         val current = overview.find { it.list.id == previous.selected }
         val restored = previous.generation != CardStorage.restoreGeneration
         val reset = restored || current == null || current.list.archived
-        if (reset) previous.draft.photo?.files?.discard()
         val order = OpenAisleOrders.detail(app, this, repo, current?.list)
         val enabled = current?.list?.storeId?.toString() !in additionStores
         val rows = current?.let { displayItems(it.list, order, enabled) }.orEmpty()
         val history = if (current != null && !current.list.archived) repo.itemHistory() else emptyList()
+        val storeHistory = current?.list?.takeUnless { it.archived }?.storeId?.let(repo::storePurchaseHistory).orEmpty()
+        if (reset) clearDrafts()
         mutable.update {
             val target = templateTarget(it.dialog)
             it.copy(overview = overview, templates = orderedTemplates, stores = selectable,
-                history = history, items = rows, selected = current?.list?.id,
+                history = history, storeHistory = storeHistory, items = rows, selected = current?.list?.id,
                 aisleSessions = order?.sessions ?: 0, aisleEnabled = enabled,
                 draft = if (reset) ItemDraft() else it.draft,
+                duplicates = if (reset) emptyList() else it.duplicates,
                 browsingFlyers = !reset && it.browsingFlyers,
                 templateResult = it.templateResult?.takeIf { result -> !restored && result.list.id == current?.list?.id },
                 undo = if (restored) null else it.undo,
                 dialog = when {
+                    it.dialog is ListDialog.Archive && (reset || current?.list != it.dialog.original) -> null
                     restored && (target != null || it.dialog is ListDialog.SaveTemplate || it.dialog is ListDialog.Budget ||
                         it.dialog is ListDialog.New || it.dialog is ListDialog.Share || it.dialog is ListDialog.Qr) -> null
                     (restored || current?.list?.archived == true) && it.dialog is ListDialog.Photo -> null
@@ -161,7 +200,6 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     private fun templateTarget(dialog: ListDialog?): ShoppingList? = when (dialog) {
         is ListDialog.TemplateActions -> dialog.original
         is ListDialog.Rename -> dialog.original.takeIf { it.template }
-        is ListDialog.Delete -> dialog.original.takeIf { it.template }
         else -> null
     }
 
@@ -192,15 +230,21 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
 
     fun focusedEntry() { mutable.update { it.copy(focusEntry = false) } }
 
+    private fun clearDrafts() {
+        // Detach before touching files. A write which already acquired its snapshot owns its own pair.
+        mutable.getAndUpdate { it.copy(draft = ItemDraft(), duplicates = emptyList()) }.discardDraftPhotos()
+    }
+
     private fun navigate(id: Uuid?, dialog: ListDialog? = null) {
-        state.value.draft.photo?.files?.discard()
+        clearDrafts()
         val list = id?.let(repo::shoppingList)?.takeIf { it.deletedAt == null }
         if (list != null && !list.archived) rememberUsedList(app, list.id)
         val order = OpenAisleOrders.detail(app, this, repo, list)
         val enabled = list?.storeId?.toString() !in additionStores
         val rows = list?.let { displayItems(it, order, enabled) }.orEmpty()
         val history = if (id == null) emptyList() else repo.itemHistory()
-        mutable.update { it.copy(selected = id, items = rows, history = history, dialog = dialog, draft = ItemDraft(),
+        val storeHistory = list?.takeUnless { it.archived }?.storeId?.let(repo::storePurchaseHistory).orEmpty()
+        mutable.update { it.copy(selected = id, items = rows, history = history, storeHistory = storeHistory, duplicates = emptyList(), dialog = dialog, draft = ItemDraft(),
             aisleSessions = order?.sessions ?: 0, aisleEnabled = enabled,
             undo = null, message = null, templateResult = null, focusEntry = false, browsingFlyers = false) }
     }
@@ -235,7 +279,7 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     }
 
     private fun message(id: Int) { mutable.update { it.copy(message = id) } }
-    fun type(text: String, category: String? = null) { mutable.update { it.copy(draft = it.draft.copy(text = text, category = category)) } }
+    fun type(text: String, category: String? = null) { mutable.update { it.withDraft(it.draft.copy(text = text, category = category)) } }
 
     private fun write(conflict: Int = R.string.list_conflict, prepare: () -> Unit = {}, block: () -> Unit) {
         if (state.value.busy) return
@@ -247,6 +291,23 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
                 block()
             } } finally { mutable.update { it.copy(busy = false) } }
         }
+    }
+
+    /**
+     * Deletions have no confirmation, so two can come quickly. Unlike [write] each one runs, in the order of the taps.
+     * The dialog closes at once. It must not close the one that the user opens for the next deletion.
+     */
+    private fun deleting(conflict: Int, block: (visit: Int) -> UndoOffer<Any>?) {
+        val generation = state.value.generation
+        val visit = undoVisits.current
+        mutable.update { it.copy(dialog = null, message = null) }
+        viewModelScope.launch(worker) { guarded(conflict) {
+            if (generation != CardStorage.restoreGeneration) throw StaleListDraft()
+            // The second tap on the same action comes before its menu closes.
+            val offer = block(visit) ?: return@guarded
+            CardStorage.changed()
+            mutable.update { it.copy(undo = offer) }
+        } }
     }
 
     private fun changed() {
@@ -269,15 +330,23 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
         repo.editShoppingList(original.id, original) { it.copy(name = name.trim()) }
         changed()
     }
-    fun archive(original: ShoppingList) = write(R.string.list_changed) {
-        repo.setArchived(original, !original.archived)
+    fun archive(original: ShoppingList, choice: ArchiveChoice = ArchiveChoice.Ask) = write(R.string.list_changed) {
+        if (original.archived) {
+            repo.setArchived(original, false)
+        } else if (!repo.archiveList(original, choice)) {
+            dialog(ListDialog.Archive(original))
+            return@write
+        }
         changed()
     }
-    fun delete(original: ShoppingList) = write(R.string.list_changed) {
-        if (repo.shoppingList(original.id) != original) throw StaleListDraft()
-        repo.deleteShoppingList(original.id)
-        changed()
-        navigate(null)
+    fun delete(original: ShoppingList) = deleting(R.string.list_changed) { visit ->
+        val stored = repo.shoppingList(original.id)
+        if (stored?.deletedAt != null) return@deleting null
+        if (stored != original) throw StaleListDraft()
+        val deletion = repo.deleteShoppingListForUndo(original.id)
+        // Navigation clears the previous offer.
+        if (state.value.selected == original.id) navigate(null)
+        UndoOffer(if (original.template) R.string.template_deleted else R.string.list_deleted, deletion, visit)
     }
     fun reuse(original: ShoppingList, name: String, date: String?) {
         copyWithPhotos(original) { readable, missing ->
@@ -340,48 +409,92 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
 
     fun submit() {
         val before = state.value
-        if (before.dialog != null) return
         val list = before.selected ?: return
+        if (before.dialog != null || before.current?.list?.archived != false) return
         val draft = before.draft
         val input = parseItem(draft.text)
         if (input !is ItemInput.Ready) {
             val last = lastSubmission
-            if (draft == ItemDraft() && last != null && last.first == list && android.os.SystemClock.elapsedRealtime() - last.second < 500) return
+            if (draft == ItemDraft() && (before.submitting || (last != null && last.first == list &&
+                    android.os.SystemClock.elapsedRealtime() - last.second < 500))) return
             message(if (input == ItemInput.MissingName) R.string.item_required else R.string.item_too_long)
             return
         }
-        // Detach this draft immediately so a second Enter cannot duplicate it. Later typing
-        // belongs to the next item even while the preceding database write is in flight.
+        val submission = DraftSubmission(draft, input.item, list, before.generation)
         while (true) {
             val current = state.value
-            if (current.draft != draft || current.selected != list || current.generation != before.generation ||
+            if (current.draft !== draft || current.selected != list || current.generation != before.generation ||
                 current.dialog != null || current.current?.list?.archived != false) return
-            if (mutable.compareAndSet(current, current.copy(draft = ItemDraft(), message = null))) break
+            val next = current.withDraft(ItemDraft()).copy(pendingWrites = current.pendingWrites + 1, message = null)
+            if (mutable.compareAndSet(current, next)) break
         }
         lastSubmission = list to android.os.SystemClock.elapsedRealtime()
-        viewModelScope.launch(worker) {
+        enqueue(ItemWrite(submission, allowDuplicate = false))
+    }
+
+    fun finishDuplicate(submission: DraftSubmission, add: Boolean) {
+        while (true) {
+            val current = state.value
+            if (current.duplicate !== submission || current.selected != submission.list ||
+                current.generation != submission.generation) return
+            val inline = current.draft === submission.draft
+            val next = current.copy(duplicates = current.duplicates.drop(1),
+                draft = if (add && inline) ItemDraft() else current.draft,
+                pendingWrites = current.pendingWrites + if (add) 1 else 0)
+            if (!mutable.compareAndSet(current, next)) continue
+            if (add) enqueue(ItemWrite(submission, allowDuplicate = true))
+            else if (!inline) discardLater(submission.draft.photo)
+            return
+        }
+    }
+
+    private fun enqueue(write: ItemWrite) {
+        // trySend leaves ownership with the caller if the ViewModel's queue is already closed.
+        if (itemWrites.trySend(write).isFailure) {
+            discardLater(write.submission.draft.photo)
+            mutable.update { it.copy(pendingWrites = it.pendingWrites - 1) }
+        }
+    }
+
+    private fun saveSubmission(write: ItemWrite) {
+        val submission = write.submission
+        val photo = submission.draft.photo
+        var retained = false
+        try {
             guarded {
-                val photo = draft.photo
+                if (submission.generation != CardStorage.restoreGeneration || state.value.selected != submission.list) return@guarded
                 try {
-                    if (before.generation != CardStorage.restoreGeneration) throw StaleListDraft()
-                    val item = input.item
-                    if (photo == null) repo.createListItem(list, item.text) {
-                        it.copy(quantity = item.quantity, unit = item.unit, category = draft.category)
-                    } else photos.add(repo, list, item, draft.category, photo.files.image, photo.files.thumb, photo.source)
-                    CardStorage.changed()
+                    val item = submission.item
+                    if (photo == null) repo.addListItem(submission.list, item.text, write.allowDuplicate) {
+                        it.copy(quantity = item.quantity, unit = item.unit, category = submission.draft.category)
+                    } else photos.add(repo, submission.list, item, submission.draft.category, photo.files.image,
+                        photo.files.thumb, photo.source, allowDuplicate = write.allowDuplicate)
+                } catch (_: DuplicateListItem) {
+                    retained = returnSubmission(submission, duplicate = true)
+                    return@guarded
                 } catch (failure: Exception) {
-                    val current = state.value
-                    if (current.selected == list && before.generation == CardStorage.restoreGeneration &&
-                        current.draft == ItemDraft() && mutable.compareAndSet(current, current.copy(draft = draft))) throw failure
-                    photo?.files?.discard()
+                    retained = returnSubmission(submission, duplicate = false)
                     throw failure
                 }
-                photo?.files?.discard()
+                CardStorage.changed()
             }
-        }.invokeOnCompletion { cause ->
-            if (cause is CancellationException) synchronized(CardStorage) {
-                if (state.value.draft.photo != draft.photo) draft.photo?.files?.discard()
-            }
+        } finally {
+            if (!retained) photo?.files?.discard()
+            mutable.update { it.copy(pendingWrites = it.pendingWrites - 1) }
+        }
+    }
+
+    // The failed write owns the snapshot until the editor or a queued snackbar accepts it.
+    private fun returnSubmission(submission: DraftSubmission, duplicate: Boolean): Boolean {
+        while (true) {
+            val current = state.value
+            if (current.selected != submission.list || current.generation != submission.generation ||
+                current.current?.list?.archived != false) return false
+            val empty = current.draft == ItemDraft()
+            if (!empty && !duplicate) return false
+            val next = current.copy(draft = if (empty) submission.draft else current.draft,
+                duplicates = if (duplicate) current.duplicates + submission else current.duplicates)
+            if (mutable.compareAndSet(current, next)) return true
         }
     }
 
@@ -404,35 +517,41 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
         repo.moveItem(original, target)
         changed()
     }
-    fun delete(row: ListItem) = write {
+    fun delete(row: ListItem) = deleting(R.string.list_conflict) { visit ->
+        if (repo.listItem(row.id)?.deletedAt != null) return@deleting null
         if (repo.itemsForList(row.listId).find { it.id == row.id } != row) throw StaleListDraft()
-        val tombstone = repo.deleteListItem(row.id)
-        changed()
-        mutable.update { it.copy(undo = tombstone) }
+        UndoOffer(R.string.item_deleted, repo.deleteListItem(row.id), visit)
     }
-    fun finishUndo(row: ListItem, restore: Boolean) {
-        val generation = state.value.generation
+    fun finishUndo(offer: UndoOffer<Any>, restore: Boolean) {
+        // Given up at once, so that a quick return to the screen does not show it again.
+        if (mutable.getAndUpdate { if (it.undo === offer) it.copy(undo = null) else it }.undo !== offer || !restore) return
         viewModelScope.launch(worker) { guarded {
-            if (state.value.undo != row) return@guarded
-            mutable.update { it.copy(undo = null) }
-            if (!restore || generation != CardStorage.restoreGeneration) return@guarded
-            when (repo.undoDelete(row, photos::exists)) {
-                UndoResult.UNAVAILABLE -> message(R.string.item_cannot_restore)
-                UndoResult.RESTORED_WITHOUT_PHOTO -> {
-                    CardStorage.changed()
-                    message(R.string.item_restored_without_photo)
+            if (!offer.current) return@guarded message(R.string.undo_changed)
+            when (val deleted = offer.token) {
+                is ListItem -> restore(deleted)
+                is ListDeletion -> {
+                    val result = repo.undoListDeletion(deleted, photos::exists)
+                    if (result == DeletionUndo.RESTORED || result == DeletionUndo.RESTORED_WITHOUT_PHOTO) CardStorage.changed()
+                    undoMessage(result)?.let(::message)
                 }
-                UndoResult.RESTORED -> CardStorage.changed()
             }
         } }
+    }
+    private fun restore(row: ListItem) {
+        when (repo.undoDelete(row, photos::exists)) {
+            UndoResult.UNAVAILABLE -> message(R.string.item_cannot_restore)
+            UndoResult.RESTORED_WITHOUT_PHOTO -> {
+                CardStorage.changed()
+                message(R.string.item_restored_without_photo)
+            }
+            UndoResult.RESTORED -> CardStorage.changed()
+        }
     }
 
     fun removePhoto(row: ListItem?) {
         if (row == null) {
-            val before = mutable.getAndUpdate { it.copy(draft = it.draft.copy(photo = null), dialog = null) }
-            before.draft.photo?.let { photo ->
-                CoroutineScope(worker).launch { synchronized(CardStorage) { photo.files.discard() } }
-            }
+            val before = mutable.getAndUpdate { it.withDraft(it.draft.copy(photo = null)).copy(dialog = null) }
+            discardLater(before.draft.photo)
         } else write {
             photos.remove(repo, row)
             changed()
@@ -469,7 +588,7 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
                     if (original == null) {
                         val previous = mutable.getAndUpdate {
                             if (it.dialog !== loading) it
-                            else it.copy(draft = it.draft.copy(photo = DraftPhoto(prepared, source)))
+                            else it.withDraft(it.draft.copy(photo = DraftPhoto(prepared, source)))
                         }
                         retained = previous.dialog === loading
                         if (retained) previous.draft.photo?.files?.discard()
@@ -497,11 +616,12 @@ internal class ListsViewModel(private val app: Application) : AndroidViewModel(a
     }
 
     override fun onCleared() {
+        itemWrites.cancel()
         // The ViewModel scope is already cancelled. Finish behind any in-flight camera write
         // on its IO lane, without waiting for the global media lock on the activity thread.
         CoroutineScope(worker).launch { synchronized(CardStorage) {
             OpenAisleOrders.close(app, this@ListsViewModel)
-            state.value.draft.photo?.files?.discard()
+            clearDrafts()
         } }
         super.onCleared()
     }

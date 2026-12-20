@@ -68,16 +68,33 @@ internal fun listOverview(lists: List<ShoppingList>, stores: List<Store>, counts
 const val HISTORY_LIMIT = 2000
 data class Suggestion(val text: String, val category: String?)
 
-fun suggestions(history: List<ListItem>, current: List<ListItem>, input: String): List<Suggestion> {
+fun itemNameKey(text: String) = searchKey(cleanValue(text))
+
+data class ItemAddition(val listId: Uuid, val listName: String, val duplicate: Boolean)
+data class AddedItem(val item: ListItem, val addition: ItemAddition)
+class DuplicateListItem : IllegalStateException()
+
+sealed interface ArchiveChoice {
+    data object Ask : ArchiveChoice
+    data object Keep : ArchiveChoice
+    data class Move(val id: Uuid) : ArchiveChoice
+    data class Create(val name: String) : ArchiveChoice
+}
+
+fun suggestions(history: List<ListItem>, current: List<ListItem>, input: String,
+                storeHistory: List<ListItem> = emptyList()): List<Suggestion> {
     val exclude = current.filter { it.deletedAt == null && !it.checked }.mapTo(mutableSetOf()) { searchKey(it.text) }
     val prefix = searchKey(input.trim())
-    val groups = history.sortedWith(compareByDescending<ListItem> { it.updatedAt }.thenBy { it.id })
-        .take(HISTORY_LIMIT).groupBy { searchKey(it.text) }
-    return groups.entries.filter { (key, _) ->
-        key !in exclude && (prefix.isEmpty() || wordStart.findAll(key).any { key.startsWith(prefix, it.range.first) })
-    }.sortedWith(compareByDescending<Map.Entry<String, List<ListItem>>> { it.value.size }
-        .thenByDescending { it.value.first().updatedAt }.thenBy { it.key })
-        .take(8).map { (_, rows) -> Suggestion(rows.first().text, rows.first().category) }
+    fun ranked(rows: List<ListItem>): List<Suggestion> {
+        val groups = rows.sortedWith(compareByDescending<ListItem> { it.updatedAt }.thenBy { it.id })
+            .take(HISTORY_LIMIT).groupBy { searchKey(it.text) }
+        return groups.entries.filter { (key, _) ->
+            key !in exclude && (prefix.isEmpty() || wordStart.findAll(key).any { key.startsWith(prefix, it.range.first) })
+        }.sortedWith(compareByDescending<Map.Entry<String, List<ListItem>>> { it.value.size }
+            .thenByDescending { it.value.first().updatedAt }.thenBy { it.key })
+            .take(8).map { (_, rows) -> Suggestion(rows.first().text, rows.first().category) }
+    }
+    return (ranked(storeHistory) + ranked(history)).distinctBy { searchKey(it.text) }.take(8)
 }
 
 private val wordStart = Regex("""[\p{L}\p{N}]+""")

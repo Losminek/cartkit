@@ -47,6 +47,9 @@ Schéma databáze 10 (migrace `9.sqm`) doplňuje do seznamu obchodu volitelné `
 - Export a import přes SAF. Před importem se ukáže náhled (počty po sekcích) a volba „sloučit /
   nahradit“. Sloučení řeší `id` a `updatedAt` (stejná logika jako budoucí sync).
 - Sloučení volí vyšší `updatedAt`, při shodě vyšší `rev`, při další shodě místní záznam.
+  U dvou živých verzí téže karty dostane vítěz pozdější `lastUsedAt`. Nahrazení převezme čas ze zálohy.
+  Otevření karty od D56 aktualizuje pouze čas použití a místní počítadlo. U starších karet
+  a záloh nelze rozlišit, zda verzi zvýšilo otevření, nebo editace. Původní verze se zpětně neopravují.
   Používaný obchod zůstane aktivní a smazání seznamu se přenese na jeho položky.
   Nahrazení přepne také adresáře fotek. Změna místních dat od náhledu vyžaduje nový náhled.
 - ZIP v1 zůstává čitelný bez hesla. Aplikace na to před exportem upozorní. Šifrování přijde
@@ -74,6 +77,18 @@ Pole `reminders` přenáší pravidla včetně tombstonů, chybějící pole zna
 ### Hlídané výrazy (M5)
 
 Volitelná sekce `watchTerms` obsahuje výraz, filtr řetězců, zapnutí, UUID, časy, revizi a tombstone. Prázdná sekce se vynechá. Záloha s výrazy uvádí sedm počtů, pátý pro prodejny, šestý pro připomenutí a sedmý pro výrazy, včetně potřebných nul. Import odmítne neplatný výraz či filtr, duplicity a více než 50 nesmazaných výrazů. Pro stejné UUID volí sloučení vyšší `updatedAt`, potom `rev` a při úplné shodě místní záznam. Mezi různými UUID se stejným normalizovaným výrazem a filtrem rozhoduje `updatedAt`, potom `rev` a nakonec lexikograficky vyšší UUID. Poražený dostane novou revizi a tombstone, náhled uvede konflikt. Při překročení 50 aktivních výrazů náhled vysvětlí limit a nabídne nahrazení. Nahrazení vynuluje shody i základny a převzaté výrazy se tiše vyhodnotí nad dostupnou cache. Lokální tabulky `watch*` kromě `watchTerm` a volby DataStore se neexportují.
+
+### Poslední záloha na telefonu
+
+Nastavení ukazuje stáří posledního dokončeného plného exportu. Čas odpovídá pořízení snímku
+dat pod zámkem a zapisuje se až po uzavření výstupního dokumentu. Počítá se také dokončený
+export s vynechanou fotkou. Pokud se místní historie poškodí, další úspěšný plný export
+uloží nové datum. Obnova a export pro Catimu ponechají údaj beze změny.
+
+Od 31. kalendářního dne v časové zóně telefonu Nastavení doporučí další zálohu. Stejné
+doporučení se objeví při chybějícím záznamu, pokud v aplikaci existuje živá karta nebo seznam.
+SAF nabízí jméno s místním datem při potvrzení exportu, například `cartkit-zaloha-2026-12-19.zip`,
+v angličtině `cartkit-backup-2026-12-19.zip` a pro Catimu `catima-2026-12-19.zip`.
 
 ## 2. Catima
 

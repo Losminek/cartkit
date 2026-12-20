@@ -19,7 +19,7 @@ import kotlin.time.Instant
 import kotlin.concurrent.Volatile
 
 /** Identifies the list and the flyer tokens that a single indexing pass may continue. */
-class WatchBatch internal constructor(internal val chain: String, internal val branch: String,
+class WatchBatch internal constructor(internal val chain: String, val branch: String,
                                       internal val tokens: Map<String, String?>, internal val generation: Long)
 
 sealed interface RefreshOutcome {

@@ -38,6 +38,13 @@ class CardDeletion internal constructor(
     internal val openings: Long?,
 )
 
+/** The undo token of a deleted list or template. Its tombstone has already lost the name, store and budget. */
+class ListDeletion internal constructor(val list: ShoppingList, internal val tombstone: ShoppingList, internal val items: List<ListItem>)
+class ReminderDeletion internal constructor(val reminder: Reminder, internal val tombstone: Reminder)
+
+/** Anything but a restored result has changed nothing. */
+enum class DeletionUndo { RESTORED, RESTORED_WITHOUT_PHOTO, CHANGED, STORE_GONE, TEMPLATE_LIMIT, TERM_LIMIT, TERM_EXISTS }
+
 data class CatalogCandidate(val store: Store, val chain: Chain)
 enum class CatalogLinkResult { LINKED, ALREADY_LINKED, CHAIN_TAKEN, STORE_GONE, VERSION_LIMIT }
 class CatalogLinkFailure(val result: CatalogLinkResult) : IllegalStateException()
@@ -383,17 +390,13 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
 
     fun usageCounts() = queries.allCardUsage().executeAsList().associate { it.cardKey to it.openings }
 
-    fun markCardUsed(id: Uuid, allowReadAtSyncLimit: Boolean = false): Card = database.transactionWithResult {
+    fun markCardUsed(id: Uuid): Card = database.transactionWithResult {
         val used = now()
         val card = queries.readCard(id).executeAsOne()
         require(card.deletedAt == null)
-        val updated = if (allowReadAtSyncLimit && !canAdvanceVersion(card.updatedAt, card.rev, used)) card else {
-            val stamp = successorTime(card.updatedAt, card.rev, used)
-            check(queries.recordCardUse(used, stamp, id, card.rev).value == 1L)
-            card.copy(lastUsedAt = used, updatedAt = stamp, rev = card.rev + 1)
-        }
+        check(queries.recordCardUse(used, id, card.rev).value == 1L)
         queries.countOpening(id.toString())
-        updated
+        card.copy(lastUsedAt = used)
     }
 
     fun toggleFavorite(id: Uuid) = editCard(id) { it.copy(favorite = !it.favorite) }
@@ -619,8 +622,90 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         }
     }
 
+    /** Deletes the list. Null means that it or one of its items can no longer have the successor that undo needs. */
+    fun deleteShoppingListForUndo(id: Uuid): ListDeletion? = database.transactionWithResult {
+        val list = queries.readShoppingList(id).executeAsOne()
+        check(list.deletedAt == null)
+        val items = itemsForList(id).map { it.id }
+        deleteShoppingList(id)
+        val tombstone = queries.readShoppingList(id).executeAsOne()
+        val deleted = items.map { queries.readListItem(it).executeAsOne() }
+        val time = now()
+        if (!canAdvanceVersion(tombstone.updatedAt, tombstone.rev, time) ||
+            deleted.any { !canAdvanceVersion(it.updatedAt, it.rev, time) }) return@transactionWithResult null
+        ListDeletion(list, tombstone, deleted)
+    }
+
+    /** Restores the list with exactly the items deleted together with it, or nothing at all. */
+    fun undoListDeletion(deletion: ListDeletion, photoExists: (ListItem) -> Boolean): DeletionUndo =
+        database.transactionWithResult {
+            val list = deletion.list
+            val tombstone = deletion.tombstone
+            if (queries.readShoppingList(list.id).executeAsOneOrNull() != tombstone) return@transactionWithResult DeletionUndo.CHANGED
+            val rows = deletion.items.map { item ->
+                queries.readListItem(item.id).executeAsOneOrNull()?.takeIf { it.isSameDeletion(item) }
+                    ?: return@transactionWithResult DeletionUndo.CHANGED
+            }
+            if (list.storeId != null && !activeStore(list.storeId)) return@transactionWithResult DeletionUndo.STORE_GONE
+            if (list.template && templates().size >= FieldLimits.TEMPLATES) return@transactionWithResult DeletionUndo.TEMPLATE_LIMIT
+            check(queries.restoreDeletedList(createdAt = list.createdAt, stamp = nextTime(tombstone.updatedAt, tombstone.rev),
+                name = list.name, kind = list.kind, storeId = list.storeId, date = list.date, archived = list.archived,
+                branchId = list.branchId, template = list.template, budgetMinor = list.budgetMinor,
+                id = list.id, rev = tombstone.rev).value == 1L)
+            var missing = false
+            for (row in rows) {
+                val lost = row.photoPath != null && !photoExists(row)
+                missing = missing || lost
+                val restored = if (lost) row.withPhoto(null) else row
+                check(queries.restoreItemWithList(stamp = nextTime(row.updatedAt, row.rev), photoPath = restored.photoPath,
+                    thumbnailPath = restored.thumbnailPath, photoSha256 = restored.photoSha256, photoSource = restored.photoSource,
+                    id = row.id, rev = row.rev, listId = list.id).value == 1L)
+            }
+            if (missing) DeletionUndo.RESTORED_WITHOUT_PHOTO else DeletionUndo.RESTORED
+        }
+
+    /** A snapshot can clamp deletedAt backwards without editing the deleted version. */
+    private fun ListItem.isSameDeletion(tombstone: ListItem): Boolean {
+        val at = deletedAt ?: return false
+        val original = tombstone.deletedAt ?: return false
+        return at <= original && text.isNotEmpty() && this == tombstone.copy(deletedAt = at)
+    }
+
     fun setArchived(original: ShoppingList, archived: Boolean) =
         editShoppingList(original.id, original) { it.copy(archived = archived) }
+
+    /** Returns false when the caller must ask what to do with remaining items. */
+    fun archiveList(original: ShoppingList, choice: ArchiveChoice = ArchiveChoice.Ask): Boolean =
+        database.transactionWithResult {
+            requireCurrent(original)
+            requireActiveList(original.id)
+            if (choice == ArchiveChoice.Ask && remainingItemCount(original.id) > 0) return@transactionWithResult false
+            val target = when (choice) {
+                is ArchiveChoice.Move -> choice.id.also {
+                    require(it != original.id)
+                    requireActiveList(it)
+                }
+                is ArchiveChoice.Create -> {
+                    require(choice.name.isNotBlank())
+                    createShoppingList(choice.name.trim(), original.kind, original.storeId, original.date).id
+                }
+                ArchiveChoice.Ask, ArchiveChoice.Keep -> null
+            }
+            if (target != null) {
+                val remaining = itemsForList(original.id).filterNot { it.checked }
+                if (remaining.isNotEmpty()) {
+                    val first = nextPosition(target, remaining.size)
+                    for ((offset, item) in remaining.withIndex()) {
+                        aisles.forgetItem(original.id, item.id)
+                        val updated = queries.moveRemainingItem(target = target, position = first + offset,
+                            stamp = nextTime(item.updatedAt, item.rev), id = item.id, source = original.id, rev = item.rev)
+                        if (updated.value != 1L) throw StaleListDraft()
+                    }
+                }
+            }
+            setArchived(original, true)
+            true
+        }
 
     private fun freePosition(positions: List<Long>, count: Int): Long {
         var start = 0L
@@ -652,6 +737,19 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         requireActiveList(listId)
         insertListItem(listId, text, source, nextPosition(listId), configure)
     }
+
+    fun addListItem(listId: Uuid, text: String, allowDuplicate: Boolean, source: ItemSource = ItemSource.MANUAL,
+                    configure: (ListItem) -> ListItem = { it }): AddedItem = database.transactionWithResult {
+        val list = requireNotNull(shoppingList(listId))
+        require(!list.archived && list.deletedAt == null)
+        val duplicate = itemNameKey(text) in remainingNameKeys(listId)
+        if (duplicate && !allowDuplicate) throw DuplicateListItem()
+        val item = insertListItem(listId, text, source, nextPosition(listId), configure)
+        AddedItem(item, ItemAddition(list.id, list.name, duplicate))
+    }
+
+    private fun remainingNameKeys(listId: Uuid) =
+        queries.remainingNames(listId).executeAsList().mapTo(mutableSetOf(), ::itemNameKey)
 
     private fun insertListItem(listId: Uuid, text: String, source: ItemSource, position: Long,
                                configure: (ListItem) -> ListItem): ListItem {
@@ -710,6 +808,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         val counts = queries.listItemCounts().executeAsList().associate { it.listId to ItemCounts(it.remaining.toInt(), it.total.toInt()) }
         listOverview(shoppingLists(), stores, counts, today, includeTemplates)
     }
+    fun storePurchaseHistory(storeId: Uuid) = queries.storePurchaseHistory(storeId, HISTORY_LIMIT.toLong()).executeAsList()
     fun itemHistory() = queries.itemHistory(HISTORY_LIMIT.toLong()).executeAsList()
 
     /** [change] must be a pure function and must not call the repository. */
@@ -811,9 +910,7 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
 
     fun undoDelete(tombstone: ListItem, photoExists: (ListItem) -> Boolean): UndoResult = database.transactionWithResult {
         val row = queries.readListItem(tombstone.id).executeAsOneOrNull()
-        // A snapshot can clamp deletedAt backwards without editing the deleted version.
-        if (row?.deletedAt == null || tombstone.deletedAt == null || row.deletedAt > tombstone.deletedAt ||
-            row != tombstone.copy(deletedAt = row.deletedAt) || row.text.isEmpty() || !writableList(row.listId))
+        if (row == null || !row.isSameDeletion(tombstone) || !writableList(row.listId))
             return@transactionWithResult UndoResult.UNAVAILABLE
         val missing = row.photoPath != null && !photoExists(row)
         val restored = if (missing) row.withPhoto(null) else row
@@ -897,8 +994,8 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         val target = existing ?: createShoppingList(name, original.kind, original.storeId, date, original.budgetMinor)
         val source = itemsForList(original.id).sortedWith(compareBy(ListItem::position, ListItem::id))
         val toCopy = if (existing != null) {
-            val names = itemsForList(target.id).filterNot { it.checked }.mapTo(mutableSetOf()) { searchKey(cleanValue(it.text)) }
-            source.filter { names.add(searchKey(cleanValue(it.text))) }
+            val names = remainingNameKeys(target.id)
+            source.filter { names.add(itemNameKey(it.text)) }
         } else source
         if (toCopy.isNotEmpty()) {
             val first = nextPosition(target.id, toCopy.size)
@@ -912,15 +1009,28 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         return TemplateResult(target, toCopy.size, source.size - toCopy.size)
     }
 
+    private fun unmatchedImportItems(preview: ListPreview, targetId: Uuid?): List<SharedItem> {
+        val names = targetId?.let(::remainingNameKeys) ?: mutableSetOf()
+        return preview.items.filter { item ->
+            val key = itemNameKey(item.text)
+            if (item.checked) key !in names else names.add(key)
+        }
+    }
+
+    fun importMatches(preview: ListPreview, targetId: Uuid?) =
+        preview.items.size - unmatchedImportItems(preview, targetId).size
+
     /** Called only after the user confirms the preview. Creation and all appends commit together. */
-    fun importList(preview: ListPreview, targetId: Uuid?, fallbackName: String): ShoppingList =
+    fun importList(preview: ListPreview, targetId: Uuid?, fallbackName: String, skipMatches: Boolean = true): ShoppingList =
         database.transactionWithResult {
             require(preview.items.size in 1..ShareLimits.TEXT_ITEMS)
             val target = if (targetId == null) createShoppingList(preview.name?.takeIf { it.isNotBlank() } ?: fallbackName)
                 else requireNotNull(queries.readShoppingList(targetId).executeAsOneOrNull())
             requireActiveList(target.id)
-            val first = nextPosition(target.id, preview.items.size)
-            for ((offset, item) in preview.items.withIndex()) {
+            val items = if (skipMatches) unmatchedImportItems(preview, target.id) else preview.items
+            if (items.isEmpty()) return@transactionWithResult target
+            val first = nextPosition(target.id, items.size)
+            for ((offset, item) in items.withIndex()) {
                 insertListItem(target.id, item.text, ItemSource.MANUAL, first + offset) {
                     it.copy(quantity = item.quantity, unit = item.unit, checked = item.checked)
                 }
@@ -942,10 +1052,11 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
     }
 
     private fun requireActiveStore(id: Uuid) {
-        require(queries.readStore(id).executeAsOneOrNull()?.let { it.deletedAt == null } == true) {
+        require(activeStore(id)) {
             "Store must exist and be active"
         }
     }
+    private fun activeStore(id: Uuid) = queries.readStore(id).executeAsOneOrNull()?.let { it.deletedAt == null } == true
 
     private fun writableList(id: Uuid) =
         queries.readShoppingList(id).executeAsOneOrNull()?.let { it.deletedAt == null && !it.archived } == true
@@ -991,6 +1102,23 @@ class ShoppingRepository internal constructor(private val driver: SqlDriver, pri
         if (row.deletedAt != null) return@transaction
         check(expectedRev == null || row.rev == expectedRev)
         check(reminderQueries.deleteReminder(nextTime(row.updatedAt, row.rev), id, row.rev).value == 1L)
+    }
+
+    /** Deletes the reminder. Null means that it can no longer have the successor that undo needs. */
+    fun deleteReminderForUndo(id: Uuid, expectedRev: Long? = null): ReminderDeletion? = database.transactionWithResult {
+        val row = reminderQueries.readReminder(id).executeAsOne()
+        check(row.deletedAt == null)
+        deleteReminder(id, expectedRev)
+        val tombstone = reminderQueries.readReminder(id).executeAsOne()
+        if (canAdvanceVersion(tombstone.updatedAt, tombstone.rev, now())) ReminderDeletion(row, tombstone) else null
+    }
+
+    fun undoReminderDeletion(deletion: ReminderDeletion): DeletionUndo = database.transactionWithResult {
+        val row = deletion.tombstone
+        if (reminderQueries.readReminder(row.id).executeAsOneOrNull() != row) return@transactionWithResult DeletionUndo.CHANGED
+        if (!activeStore(row.storeId)) return@transactionWithResult DeletionUndo.STORE_GONE
+        check(reminderQueries.restoreReminder(nextTime(row.updatedAt, row.rev), row.id, row.rev).value == 1L)
+        DeletionUndo.RESTORED
     }
 
     fun reminders(includeDeleted: Boolean = false): List<Reminder> =

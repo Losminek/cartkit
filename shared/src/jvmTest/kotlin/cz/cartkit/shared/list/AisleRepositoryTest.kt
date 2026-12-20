@@ -116,6 +116,58 @@ class AisleRepositoryTest : ListDb() {
         assertEquals(3, finished)
     }
 
+    @Test fun undoBridgesTripForStoreAndBranchWithoutAddingARank() {
+        val list = shop("101")
+        val start = millis
+        fun checkAt(name: String, minute: Int) = repo.createListItem(list.id, name).also {
+            millis = start + minute * 60_000L
+            assertTrue(repo.setItemChecked(list.id, it.id, true))
+        }
+        checkAt("A", 0)
+        checkAt("B", 2)
+        val x = checkAt("X", 32)
+        millis = start + 34 * 60_000L
+        assertTrue(repo.setItemChecked(list.id, x.id, false))
+        checkAt("C", 58)
+        // Keep the bridging undo on this list. A second list supplies the trailing activity.
+        val other = shop("101")
+        val y = repo.createListItem(other.id, "Y")
+        assertTrue(repo.setItemChecked(other.id, y.id, true))
+        val lastItem = millis
+        millis += 2 * 60_000L
+        assertTrue(repo.setItemChecked(other.id, y.id, false))
+        val lastActivity = millis
+        millis++
+        closeTrip()
+        for (scope in listOf(list.storeId.toString(), "kaufland/101")) {
+            assertEquals(1L, count("aisleScope WHERE scope = '$scope' AND sessions = 1 AND lastAt = $lastActivity"))
+            assertEquals(3L, count("aisleRank WHERE scope = '$scope' AND seenAt = $lastItem"))
+            for ((key, rank) in listOf("n:a" to 0.0, "n:b" to 0.5, "n:c" to 1.0)) {
+                assertEquals(1L, count("aisleRank WHERE scope = '$scope' AND key = '$key' AND rank = $rank"))
+            }
+            assertEquals(3L, count("aisleRank WHERE scope = '$scope'"))
+        }
+        // A genuine pause longer than 45 minutes starts another visit.
+        trip(list, listOf("A", "B", "C"))
+        closeTrip()
+        assertEquals(2L, repo.aisleOrder(list.id).sessions)
+    }
+
+    @Test fun genuineBranchGapWithoutUndoStillSplitsVisits() {
+        val north = shop("101")
+        val south = shop("102")
+        val start = millis
+        trip(north)
+        millis = start + 33 * 60_000L
+        assertTrue(repo.setItemChecked(south.id, repo.createListItem(south.id, "X").id, true))
+        millis = start + 61 * 60_000L
+        trip(north)
+        closeTrip()
+        assertEquals(2L, repo.aisleOrder(north.id).sessions)
+        assertEquals(1L, repo.aisleOrder(south.id).sessions)
+        assertEquals(0L, count("aisleScope WHERE scope = 'kaufland/102'"))
+    }
+
     @Test fun undoingFirstCheckKeepsWidgetOrderUntilLastActivityExpires() {
         val store = shop("101")
         trip(store)

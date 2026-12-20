@@ -30,4 +30,7 @@
     <string name="catalog_chain_taken">Another shop already uses this chain.</string>
     <string name="catalog_version_limit">This link cannot be saved because the record has reached its version limit.</string>
     <string name="catalog_offer_changed">The suggestions have changed. Check the current links.</string>
+    <string name="card_move_up_for">Move card %1$s up</string>
+    <string name="card_move_down_for">Move card %1$s down</string>
+    <string name="photo_remove_for">Remove photo · %1$s</string>
 </resources>

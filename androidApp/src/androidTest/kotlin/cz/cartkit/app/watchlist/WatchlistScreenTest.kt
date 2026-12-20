@@ -13,30 +13,34 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
+import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.flyers.*
 import cz.cartkit.app.lists.ListStorageRule
 import cz.cartkit.app.nav.OPEN_WATCHLIST
 import cz.cartkit.shared.ItemSource
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.rules.*
 import org.junit.runner.RunWith
 
-@RunWith(AndroidJUnit4::class)
-class WatchlistScreenTest {
-    private val ui = createAndroidComposeRule<MainActivity>()
-    private val storage = ListStorageRule()
-    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-    private lateinit var env: FlyerTestEnvironment
+abstract class WatchlistUiFixture {
+    internal val ui = createAndroidComposeRule<MainActivity>()
+    internal val storage = ListStorageRule()
+    internal val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+    internal lateinit var env: FlyerTestEnvironment
     private val setup = object : ExternalResource() {
+        private lateinit var seen: Preferences
         private lateinit var watch: Preferences
         private lateinit var selected: Preferences
         private val old = WatchEngine.flyers
         override fun before() {
-            env = FlyerTestEnvironment(app, storage.repo, storage.root)
+            env = FlyerTestEnvironment(app, storage.repo, storage.root, app.seenFlyers)
             WatchEngine.flyers = { env.service }
             runBlocking {
+                seen = app.seenFlyers.data.first()
+                app.seenFlyers.edit { it.clear() }
                 watch = app.watchStore.data.first()
                 selected = app.flyerPreferences.data.first()
                 app.watchStore.edit { it.clear() }
@@ -47,6 +51,7 @@ class WatchlistScreenTest {
         override fun after() {
             WatchEngine.flyers = old
             runBlocking {
+                app.seenFlyers.updateData { seen }
                 app.watchStore.updateData { watch }
                 app.flyerPreferences.updateData { selected }
             }
@@ -63,17 +68,67 @@ class WatchlistScreenTest {
             ViewModelProvider(ui.activity, factory)[FlyersViewModel::class.java]
         }
     }
-    private fun text(id: Int) = app.getString(id)
-    private fun node(match: SemanticsMatcher, step: String = match.description): SemanticsNodeInteraction {
+    internal fun text(id: Int) = app.getString(id)
+    internal fun node(match: SemanticsMatcher, step: String = match.description): SemanticsNodeInteraction {
         ui.waitUntil(step, 10_000) {
             ui.onAllNodes(match).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         return ui.onAllNodes(match)[0]
     }
-    private fun tap(id: Int) = node(hasClickAction() and hasText(text(id))).performClick()
-    private fun launchHits() = ui.runOnUiThread {
+    internal fun tap(id: Int) = node(hasClickAction() and hasText(text(id))).performClick()
+    internal fun launchHits() = ui.runOnUiThread {
         ui.activity.startActivity(Intent(ui.activity, MainActivity::class.java)
             .setAction(OPEN_WATCHLIST).putExtra("x", "y"))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class WatchlistScreenTest : WatchlistUiFixture() {
+    @Test fun firstWatchPublicationSeedsOnlyTheFirstIssueAndOpeningTheHitMarksTheNext() {
+        storage.repo.watch.createTerm("sušenka")
+        runBlocking {
+            WatchEngine.run(app)
+            val seeded = app.seenFlyers.data.first()
+            Assert.assertEquals(true, seeded[androidx.datastore.preferences.core.booleanPreferencesKey("baseline/lidl/")])
+            val first = storage.repo.flyers.listed("lidl", "").single()
+            Assert.assertEquals(first.to, seeded[androidx.datastore.preferences.core.stringPreferencesKey("seen/lidl//${first.from}/${first.id}")])
+            env.sourceIds = listOf("second")
+            env.now.addAndGet(86_400_000)
+            WatchEngine.run(app)
+        }
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[FlyersViewModel::class.java] }
+        runBlocking { model.read() }
+        Assert.assertEquals(setOf("second"), model.state.value.chains.single { it.id == "lidl" }.newIssues)
+        launchHits()
+        tap(R.string.fs_open)
+        node(hasContentDescription(app.getString(R.string.fl_page_desc, 1, 4))).assertExists()
+        ui.waitUntil(10_000) { model.state.value.chains.single { it.id == "lidl" }.newIssues.isEmpty() }
+    }
+
+    @Test fun searchWatchActionShowsFirstPromptSuccessDuplicateAndLimit() {
+        tap(R.string.flyers)
+        node(hasTestTag("flyer-list")).assertExists()
+        node(hasContentDescription(text(R.string.fl_search_downloaded))).performClick()
+        node(hasText(text(R.string.fl_search_help))).assertExists()
+        val before = env.requests.toList()
+        val field = node(hasSetTextAction())
+        field.performTextReplacement("máslo")
+        Assert.assertTrue(storage.repo.watch.terms().isEmpty())
+        tap(R.string.fl_watch_query)
+        node(hasText(text(R.string.watch_prompt))).assertExists()
+        tap(R.string.watch_only_open)
+        node(hasText(text(R.string.fl_watch_saved))).assertExists()
+        Assert.assertEquals("máslo", storage.repo.watch.terms().single().text)
+        tap(R.string.fl_watch_query)
+        node(hasText(text(R.string.watch_failed))).assertExists()
+        node(hasClickAction() and hasText(text(R.string.form_back))).performClick()
+        Assert.assertEquals(1, storage.repo.watch.terms().size)
+        repeat(49) { storage.repo.watch.createTerm("Term $it") }
+        field.performTextReplacement("čaj")
+        tap(R.string.fl_watch_query)
+        node(hasText(text(R.string.watch_failed))).assertExists()
+        Assert.assertEquals(50, storage.repo.watch.terms().size)
+        Assert.assertEquals(before, env.requests.toList())
     }
 
     @Test fun foregroundRefreshWithNotifications() = assertForegroundNotice(true)
@@ -259,7 +314,7 @@ class WatchlistScreenTest {
         ui.onNodeWithText(text(R.string.watch_first)).assertDoesNotExist()
     }
 
-    @Test fun createEditDisableDelete() {
+    @Test fun createEditDisableDeleteAndUndo() {
         launchHits()
         tap(R.string.watch_new_term)
         val field = node(hasSetTextAction())
@@ -272,16 +327,142 @@ class WatchlistScreenTest {
         save.performClick()
         tap(R.string.watch_only_open)
         Assert.assertEquals("lidl", storage.repo.watch.terms().single().chains)
-        tap(R.string.card_edit)
+        node(hasContentDescription(app.getString(R.string.watch_edit_for, "máslo")) and hasText(text(R.string.card_edit)) and hasClickAction()).performClick()
         node(hasSetTextAction()).performTextReplacement("máslo Jihlavanka")
         tap(R.string.card_save)
         node(hasText("máslo Jihlavanka") and isToggleable()).performClick()
         ui.waitUntil(10_000) { !storage.repo.watch.terms().single().enabled }
-        tap(R.string.card_delete)
-        node(isDialog())
-        ui.onNode(hasAnyAncestor(isDialog()) and hasText(text(R.string.card_delete))).performClick()
-        ui.waitUntil(10_000) { storage.repo.watch.terms().isEmpty() }
+        node(hasContentDescription(app.getString(R.string.watch_delete_for, "máslo Jihlavanka")) and hasText(text(R.string.card_delete)) and hasClickAction()).performClick()
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        ui.onNode(isDialog()).assertDoesNotExist()
+        Assert.assertTrue(storage.repo.watch.terms().isEmpty())
+        tap(R.string.item_undo)
+        node(hasText("máslo Jihlavanka") and isToggleable()).assertIsOff()
+        Assert.assertEquals("lidl", storage.repo.watch.terms().single().chains)
         Assert.assertTrue(env.requests.isEmpty())
+    }
+
+    private fun deleteButton(term: String) =
+        node(hasContentDescription(app.getString(R.string.watch_delete_for, term)) and hasClickAction())
+
+    @Test fun undoFindsTheMatchesAgainWithoutTheNetwork() {
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        runBlocking { WatchEngine.run(app) }
+        launchHits()
+        node(hasText(env.productName, substring = true)).assertExists()
+        ui.waitUntil(10_000) { storage.repo.watch.hits().single().seenAt != null }
+        val before = env.requests.toList()
+        deleteButton("sušenka").performClick()
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(env.productName, substring = true).fetchSemanticsNodes().isEmpty() }
+        env.now.addAndGet(86_400_001) // A watch run would now be allowed to ask the network.
+        tap(R.string.item_undo)
+        node(hasText(env.productName, substring = true)).assertExists()
+        // A watch run shows the matches before it asks the network, and holds the engine until it ends.
+        runBlocking { WatchEngine.matchCache(app) }
+        Assert.assertEquals(1, storage.repo.watch.hits().size)
+        Assert.assertEquals(before, env.requests.toList())
+    }
+
+    @Test fun quickDeletionsOfTermsBothRunAndOnlyTheLastOneIsOffered() {
+        val (first, second) = listOf("čaj", "káva").map { storage.repo.watch.createTerm(it) }
+        launchHits()
+        deleteButton("káva")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        ui.runOnIdle {
+            model.delete(first)
+            model.delete(second)
+            model.delete(second)
+        }
+        ui.waitUntil(10_000) { storage.repo.watch.terms().isEmpty() && model.undo.value?.token?.term == second }
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        tap(R.string.item_undo)
+        deleteButton("káva")
+        Assert.assertEquals(listOf("káva"), storage.repo.watch.terms().map { it.text })
+        Assert.assertFalse(model.error.value)
+    }
+
+    @Test fun undoOfATermFromBeforeARestoredBackupIsRefused() {
+        val term = storage.repo.watch.createTerm("čaj")
+        launchHits()
+        deleteButton("čaj")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        ui.runOnIdle {
+            // The switch is not shown yet when the deletion comes.
+            model.enable(term, false)
+            model.delete(term)
+        }
+        node(hasText(text(R.string.item_undo)) and hasClickAction())
+        Assert.assertFalse(model.error.value)
+        synchronized(CardStorage) {
+            model.finishUndo(requireNotNull(model.undo.value), true)
+            storage.repo.restore(storage.repo.preview(storage.repo.snapshot(), true), Uuid.random().toString(), true) {}
+            CardStorage.restored()
+        }
+        node(hasText(text(R.string.undo_changed))).assertIsDisplayed()
+        Assert.assertTrue(storage.repo.watch.terms().isEmpty())
+    }
+
+    @Test fun undoOfATermRefusedAfterANewerDeletionStillSaysWhy() {
+        val second = listOf("čaj", "káva").map { storage.repo.watch.createTerm(it) }.last()
+        launchHits()
+        deleteButton("čaj").performClick()
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        storage.repo.watch.createTerm("Čaj")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        // The older offer is still on the screen while the newer deletion waits for the storage.
+        synchronized(CardStorage) {
+            ui.runOnUiThread {
+                val offer = requireNotNull(model.undo.value)
+                model.delete(second)
+                model.finishUndo(offer, true)
+            }
+        }
+        ui.waitUntil(10_000) { model.refusal.value != null && model.undo.value?.token?.term == second }
+        ui.waitForIdle()
+        if (ui.onAllNodesWithText(text(R.string.undo_term_exists)).fetchSemanticsNodes().isEmpty()) ui.mainClock.advanceTimeBy(11_000)
+        node(hasText(text(R.string.undo_term_exists))).assertIsDisplayed()
+    }
+
+    @Test fun newerDeletionDoesNotHideWhyTheUndoOfATermWasRefused() {
+        val (first, second) = listOf("čaj", "káva").map { storage.repo.watch.createTerm(it) }
+        launchHits()
+        deleteButton("čaj").performClick()
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        storage.repo.watch.createTerm("Čaj")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        ui.runOnIdle {
+            Assert.assertEquals(first, model.undo.value?.token?.term)
+            model.finishUndo(requireNotNull(model.undo.value), true)
+            model.delete(second)
+        }
+        node(hasText(text(R.string.undo_term_exists))).assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(11_000)
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        tap(R.string.item_undo)
+        ui.waitUntil(10_000) { storage.repo.watch.terms().any { it.text == "káva" } }
+    }
+
+    @Test fun expiredOrRefusedUndoOfATermChangesNothing() {
+        val term = storage.repo.watch.createTerm("čaj")
+        launchHits()
+        deleteButton("čaj").performClick()
+        node(hasText(text(R.string.watch_deleted))).assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(11_000)
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(text(R.string.item_undo)).fetchSemanticsNodes().isEmpty() }
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[WatchlistViewModel::class.java] }
+        Assert.assertNull(model.undo.value)
+        Assert.assertTrue(storage.repo.watch.terms().isEmpty())
+
+        val next = storage.repo.watch.createTerm("káva")
+        ui.runOnIdle { model.delete(next) }
+        node(hasText(text(R.string.item_undo)) and hasClickAction())
+        storage.repo.watch.createTerm("Káva")
+        tap(R.string.item_undo)
+        node(hasText(text(R.string.undo_term_exists))).assertIsDisplayed()
+        ui.onNodeWithText(text(R.string.item_undo)).assertDoesNotExist()
+        Assert.assertEquals(listOf("Káva"), storage.repo.watch.terms().map { it.text })
+        Assert.assertNotEquals(term.id, storage.repo.watch.terms().single().id)
     }
 
     @Test fun termDialogPreservesNewAndExistingDraftsAcrossRecreation() {
@@ -387,6 +568,22 @@ class WatchlistScreenTest {
             awaitAnchorTermIndex(if (enabled) 3 else 2)
             Assert.assertEquals("Earlier hit enabled=$enabled", top, followingTop(), 0f)
         }
+    }
+
+    @Test fun duplicateWatchHitKeepsOfferAndWarnsInTarget() {
+        env.productPage = 2
+        val target = storage.repo.createStoreList("Nákup podle hlídání", null, "lidl", "U stromu", 42)
+        val original = storage.repo.createListItem(target.id, env.productName)
+        storage.repo.watch.createTerm("sušenka", listOf("lidl"))
+        launchHits()
+        tap(R.string.watch_add)
+        node(hasText(app.getString(R.string.list_added_duplicate, target.name))).assertIsDisplayed()
+        val rows = storage.repo.itemsForList(target.id)
+        Assert.assertEquals(2, rows.size)
+        Assert.assertTrue(original in rows)
+        val added = rows.single { it.source == ItemSource.WATCHLIST }
+        Assert.assertEquals(2L, added.flyerPage)
+        Assert.assertEquals(storage.repo.watch.hits().single().validTo, added.offerValidTo)
     }
 
     @Test fun indexedHitOpensPageAndAddsItem() {

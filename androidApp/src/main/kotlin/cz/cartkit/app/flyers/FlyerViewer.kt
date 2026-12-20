@@ -76,7 +76,7 @@ internal fun canOpenCachedPage(bytes: ByteArray): Boolean = try {
 
 @Composable
 internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int,
-                        onPageChanged: (Int) -> Unit, bookmark: OfferSelection? = null, initialList: kotlin.uuid.Uuid? = null, close: () -> Unit) {
+                        onPageChanged: (Int) -> Unit, bookmark: OfferSelection? = null, initialList: kotlin.uuid.Uuid? = null, searchPageNumber: Int? = null, close: () -> Unit) {
     val editor = model.editor
     val activity = LocalActivity.current as? ComponentActivity
     var selecting by rememberSaveable(key.chain, key.branch, key.source) { mutableStateOf(false) }
@@ -140,7 +140,9 @@ internal fun FlyerViewer(model: FlyersViewModel, key: FlyerKey, initialPage: Int
                 val current = session
                 val failure = error
                 if (current != null) {
-                    PagePager(model, pages, current, failure, initialPage, onPageChanged, bookmark,
+                    val start = if (initialPage < 0 && searchPageNumber != null)
+                        pages.indexOfFirst { it.number == searchPageNumber }.coerceAtLeast(0) else initialPage
+                    PagePager(model, pages, current, failure, start, onPageChanged, bookmark,
                         selecting, { selecting = it }, meta, hasWeb, ::back, ::exit)
                 } else {
                     IconButton(onClick = ::back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
@@ -195,9 +197,9 @@ private fun ColumnScope.PagePager(model: FlyersViewModel, pages: List<PageRef>, 
         message?.let { snack.showSnackbar(resources.getString(it)); editor.consumeMessage() }
     }
     LaunchedEffect(added) {
-        added?.let { (id, name) ->
+        added?.let { (id, name, duplicate) ->
             setSelecting(false)
-            if (snack.showSnackbar(resources.getString(R.string.fs_added, name), resources.getString(R.string.fs_show),
+            if (snack.showSnackbar(resources.getString(if (duplicate) R.string.list_added_duplicate else R.string.fs_added, name), resources.getString(R.string.fs_show),
                     duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
                 close()
                 context.startActivity(Intent(context, MainActivity::class.java).setAction(OPEN_LIST)
@@ -292,7 +294,7 @@ private fun ColumnScope.PagePager(model: FlyersViewModel, pages: List<PageRef>, 
                         TextButton(onClick = editor::clear) { Text(stringResource(R.string.card_cancel)) }
                     }
                 }
-                cz.cartkit.app.cards.CardSnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+                cz.cartkit.app.ui.components.CartSnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
             }
         }
     }

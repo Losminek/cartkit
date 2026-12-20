@@ -25,12 +25,12 @@ internal enum class ReturnTo { APP, CALLER, BACKGROUND }
 internal sealed interface ImportPage {
     data object Reading : ImportPage
     data class TextChoice(val text: String) : ImportPage
-    data class Item(val form: SharedItemForm) : ImportPage
+    data class Item(val form: SharedItemForm, val duplicate: Boolean = false) : ImportPage
     data object Camera : ImportPage
-    data class Preview(val list: ListPreview, val generation: Long) : ImportPage
+    data class Preview(val list: ListPreview, val generation: Long, val requestId: Long) : ImportPage
     data object Saving : ImportPage
     data class Notice(val message: Int) : ImportPage
-    data class Opened(val id: Uuid) : ImportPage
+    data class Opened(val id: Uuid, val addition: ItemAddition? = null) : ImportPage
 }
 
 internal class ListImportViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -79,7 +79,7 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
         reading = viewModelScope.launch {
             val result = withContext(Dispatchers.Default) { importText(input.value) }
             if (request == id) mutable.value = when (result) {
-                is TextImport.Ready -> ImportPage.Preview(result.preview, generation)
+                is TextImport.Ready -> ImportPage.Preview(result.preview, generation, id)
                 TextImport.Empty -> ImportPage.Notice(R.string.list_nothing_to_import)
                 TextImport.TooMany -> ImportPage.Notice(R.string.list_too_many_items)
                 TextImport.TooLong -> ImportPage.Notice(R.string.list_text_too_long)
@@ -162,10 +162,24 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
         }
     }
 
-    fun saveItem() {
-        val form = (page.value as? ImportPage.Item)?.form ?: return
+    fun saveItem() = saveItem(null)
+
+    fun finishDuplicate(item: ImportPage.Item, add: Boolean) {
+        if (page.value !== item || !item.duplicate) return
+        if (add) saveItem(item) else mutable.value = item.copy(duplicate = false)
+    }
+
+    fun additionShown(result: ItemAddition) {
+        val opened = page.value as? ImportPage.Opened ?: return
+        if (opened.addition === result) mutable.value = opened.copy(addition = null)
+    }
+
+    private fun saveItem(confirmation: ImportPage.Item?) {
+        val item = page.value as? ImportPage.Item ?: return
+        if (confirmation != null && item !== confirmation) return
+        val form = item.form
         val price = cz.cartkit.app.flyers.manualPrice(form.price)
-        if (form.name.isBlank() || (form.price.isNotEmpty() && price == null)) return
+        if (form.needsTarget || form.name.isBlank() || (form.price.isNotEmpty() && price == null)) return
         reading?.cancel()
         val id = request
         mutable.value = ImportPage.Saving
@@ -178,21 +192,35 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
                             if (CardStorage.restoreGeneration != form.generation) ImportPage.Notice(R.string.import_stale)
                             else {
                                 val repo = CardStorage.repository(app)
-                                val row = ItemPhotos(CardStorage.mediaRoot(app)).addManual(repo, form.target,
-                                    form.name.trim(), price, photo?.image, photo?.thumb) {
+                                val result = ItemPhotos(CardStorage.mediaRoot(app)).addManual(repo, form.target,
+                                    form.name.trim(), price, photo?.image, photo?.thumb, allowDuplicate = photo != null || confirmation != null) {
                                     val store = form.store
                                     if (store == null) repo.createShoppingList(app.getString(R.string.list_new))
                                     else repo.createStoreList(store.name, store.id, store.chain, store.name, store.color)
                                 }
-                                rememberUsedList(app, row.listId)
+                                rememberUsedList(app, result.addition.listId)
                                 CardStorage.changed()
-                                ImportPage.Opened(row.listId)
+                                ImportPage.Opened(result.addition.listId, result.addition.takeIf { form.image != null })
                             }
                         }
                     } finally { photo?.discard() }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { ImportPage.Notice(R.string.list_failed) }
+            catch (_: DuplicateListItem) { ImportPage.Item(form.copy(recognizing = false), duplicate = true) }
+            catch (_: Exception) {
+                withContext(Dispatchers.IO) {
+                    synchronized(CardStorage) {
+                        if (CardStorage.restoreGeneration != form.generation) ImportPage.Notice(R.string.import_stale)
+                        else {
+                            val lists = try {
+                                CardStorage.repository(app).shoppingLists().filterNot { it.archived }
+                            } catch (_: Exception) { form.lists }
+                            ImportPage.Item(form.copy(lists = lists, recognizing = false, saveFailed = true,
+                                needsTarget = form.target != null && lists.none { it.id == form.target }))
+                        }
+                    }
+                }
+            }
             if (request == id) {
                 if (result is ImportPage.Opened) previousList = null
                 mutable.value = result
@@ -232,7 +260,7 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
                 catch (_: Exception) { QrImport.Invalid }
             }
             if (request == id) mutable.value = when (result) {
-                is QrImport.Ready -> ImportPage.Preview(result.preview, generation)
+                is QrImport.Ready -> ImportPage.Preview(result.preview, generation, id)
                 QrImport.NewerVersion -> ImportPage.Notice(R.string.list_qr_newer)
                 QrImport.Invalid -> ImportPage.Notice(R.string.list_qr_invalid)
                 QrImport.Limit -> ImportPage.Notice(R.string.list_qr_limit)
@@ -240,7 +268,11 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
         }
     }
 
-    fun confirm(preview: ImportPage.Preview, target: Uuid?) {
+    suspend fun matches(preview: ImportPage.Preview, target: Uuid?): Int = withContext(Dispatchers.IO) {
+        synchronized(CardStorage) { CardStorage.repository(app).importMatches(preview.list, target) }
+    }
+
+    fun confirm(preview: ImportPage.Preview, target: Uuid?, skipMatches: Boolean = true) {
         if (page.value !== preview) return
         val id = request
         mutable.value = ImportPage.Saving
@@ -250,7 +282,7 @@ internal class ListImportViewModel(private val app: Application) : AndroidViewMo
                     if (preview.generation != CardStorage.restoreGeneration) ImportPage.Notice(R.string.import_stale)
                     else try {
                         val repo = CardStorage.repository(app)
-                        val list = repo.importList(preview.list, target, app.getString(R.string.list_imported))
+                        val list = repo.importList(preview.list, target, app.getString(R.string.list_imported), skipMatches)
                         CardStorage.changed()
                         ImportPage.Opened(list.id)
                     } catch (e: CancellationException) { throw e }

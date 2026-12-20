@@ -27,6 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 import cz.cartkit.app.displayUnit
 import androidx.compose.ui.platform.LocalResources
 import cz.cartkit.app.R
+import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.CardCamera
 import cz.cartkit.app.cards.Choice
 import cz.cartkit.shared.card.BarcodeFormat
@@ -69,7 +70,7 @@ internal fun ImportOverlay(page: ImportPage?, model: ListImportViewModel, lists:
         is ImportPage.TextChoice -> AlertDialog(onDismissRequest = close, text = { Text(page.text) },
             confirmButton = { TextButton(onClick = { model.textChoice(true) }) { Text(stringResource(R.string.shared_as_item)) } },
             dismissButton = { TextButton(onClick = { model.textChoice(false) }) { Text(stringResource(R.string.shared_as_list)) } })
-        is ImportPage.Item -> SharedItemPanel(page.form, model, close)
+        is ImportPage.Item -> SharedItemPanel(page, model, close)
         ImportPage.Camera -> {
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                 if (uri != null) model.fromPicture(uri)
@@ -85,8 +86,16 @@ internal fun ImportOverlay(page: ImportPage?, model: ListImportViewModel, lists:
                 }
             }
         }
-        is ImportPage.Preview -> key(page) {
+        is ImportPage.Preview -> key(page.requestId) {
             var target by rememberSaveable { mutableStateOf<String?>(null) }
+            var skipMatches by rememberSaveable { mutableStateOf(true) }
+            val version by CardStorage.version.collectAsState()
+            val matches by produceState<Result<Int>?>(null, page.list, target, version) {
+                value = null
+                try { value = Result.success(model.matches(page, target?.let { Uuid.parse(it) })) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (failure: Exception) { value = Result.failure(failure) }
+            }
             val options = lists.filterNot { it.list.archived }.associate { it.list.id.toString() to it.list.name }
             val decimal = DecimalFormatSymbols.getInstance(LocalConfiguration.current.locales[0]).decimalSeparator
             AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.list_preview)) }, text = {
@@ -99,6 +108,10 @@ internal fun ImportOverlay(page: ImportPage?, model: ListImportViewModel, lists:
                     Choice<String?>(stringResource(R.string.list_import_to), target, listOf(null) + options.keys, {
                         if (it == null) stringResource(R.string.list_new) else options[it] ?: stringResource(R.string.list_unavailable)
                     }) { target = it }
+                    matches?.getOrNull()?.let { Text(stringResource(R.string.list_match_count, it)) }
+                    if (matches?.isFailure == true) ListError(R.string.list_failed)
+                    Choice(stringResource(R.string.list_match_mode), skipMatches, listOf(true, false),
+                        { stringResource(if (it) R.string.list_skip_matches else R.string.list_add_all) }) { skipMatches = it }
                     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         items(page.list.items) { row ->
                             val detail = listOfNotNull(row.quantity?.replace('.', decimal), LocalResources.current.displayUnit(row.unit), row.text).joinToString(" ")
@@ -113,8 +126,8 @@ internal fun ImportOverlay(page: ImportPage?, model: ListImportViewModel, lists:
                     }
                 }
             }, dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.card_cancel)) } },
-                confirmButton = { TextButton(enabled = target?.let(options::containsKey) ?: true, onClick = {
-                    model.confirm(page, target?.let { Uuid.parse(it) })
+                confirmButton = { TextButton(enabled = matches?.isSuccess == true && (target?.let(options::containsKey) ?: true), onClick = {
+                    model.confirm(page, target?.let { Uuid.parse(it) }, skipMatches)
                 }) { Text(stringResource(R.string.list_import)) } })
         }
     }

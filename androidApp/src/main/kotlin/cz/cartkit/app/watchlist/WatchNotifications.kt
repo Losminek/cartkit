@@ -28,7 +28,7 @@ internal class WatchNotifications(private val context: Context) {
     fun intent() = Intent(context, MainActivity::class.java).setAction(OPEN_WATCHLIST)
         .setData(Uri.parse("cartkit://watchlist/hits"))
 
-    fun build(notice: WatchNotice): Notification {
+    fun build(notice: WatchNotice, updating: Boolean = false): Notification {
         fun builder() = NotificationCompat.Builder(context, "watchlist").setSmallIcon(R.drawable.ic_reminder)
         val public = builder().setContentTitle(context.getString(R.string.watch_notice_public)).build()
         return builder().setContentTitle(context.getString(R.string.watch_title))
@@ -36,17 +36,25 @@ internal class WatchNotifications(private val context: Context) {
                 notice.count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), notice.count))
             .setContentIntent(PendingIntent.getActivity(context, 0, intent(), PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(public).setSilent(notice.silent).build()
+            .setOnlyAlertOnce(updating).setPublicVersion(public).setSilent(notice.silent).build()
     }
 
     fun cancel() = manager.cancel("watchlist", 1)
 
-    fun send(notice: WatchNotice) {
+    fun updateRemaining(count: Int) {
+        if (count == 0) {
+            cancel()
+        } else if (manager.activeNotifications.any { it.tag == "watchlist" && it.id == 1 }) {
+            send(WatchNotice(count.toLong(), silent = true), updating = true)
+        }
+    }
+
+    fun send(notice: WatchNotice, updating: Boolean = false) {
         channel()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) return
         if (enabled()) try {
-            manager.notify("watchlist", 1, build(notice))
+            manager.notify("watchlist", 1, build(notice, updating))
         } catch (_: SecurityException) {
             // Permission may be revoked between the permission check and binder call.
         }

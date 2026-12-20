@@ -57,7 +57,7 @@ class ListScreenTest {
         tap(str(R.string.list_new))
         field(R.string.list_name).performTextInput("Na víkend")
         tap(str(R.string.card_save))
-        node(hasText(str(R.string.item_input))).assertExists()
+        node(hasContentDescription(str(R.string.item_input))).assertExists()
         assertEquals(ListKind.FREE, fixture.repo.shoppingLists().single { it.name == "Na víkend" }.kind)
     }
 
@@ -134,7 +134,7 @@ class ListScreenTest {
         assertEquals("bal", fixture.repo.itemsForList(list.id).single().unit)
     }
 
-    @Test fun archivedListDeletionRequiresConfirmationAndLeavesATombstone() {
+    @Test fun archivedListIsDeletedAtOnceAndUndoReturnsItToTheArchive() {
         val original = fixture.repo.shoppingLists().single { it.name == "Spíž" }
         fixture.repo.setArchived(original, true)
         cz.cartkit.app.cards.CardStorage.changed()
@@ -147,21 +147,18 @@ class ListScreenTest {
         node(hasText(str(R.string.widget_archived))).assertIsDisplayed()
         node(hasContentDescription(str(R.string.list_more))).performClick()
         tap(str(R.string.card_delete))
-        val confirm = hasText(ui.activity.getString(R.string.list_delete_confirm, original.name))
-        node(confirm).assertIsDisplayed()
-        assertNull(fixture.repo.shoppingList(original.id)?.deletedAt)
-        tap(str(R.string.card_cancel))
-        node(hasContentDescription(str(R.string.list_more))).assertIsDisplayed()
-        node(hasContentDescription(str(R.string.list_more))).performClick()
-        tap(str(R.string.card_delete))
-        node(confirm).assertIsDisplayed()
-        tap(str(R.string.card_delete))
+        ui.onNode(isDialog()).assertDoesNotExist()
         node(hasText(str(R.string.list_new))).assertIsDisplayed()
+        node(hasText(str(R.string.list_deleted))).assertIsDisplayed()
         assertNotNull(fixture.repo.shoppingList(original.id)?.deletedAt)
         assertFalse(fixture.repo.shoppingLists().any { it.id == original.id })
         ui.onNodeWithText(original.name).assertDoesNotExist()
         ui.onNodeWithText(archiveLabel(1)).assertDoesNotExist()
-        ui.onNodeWithText(str(R.string.item_undo)).assertDoesNotExist()
+        tap(str(R.string.item_undo))
+        node(hasText(archiveLabel(1))).assertIsDisplayed()
+        val restored = fixture.repo.shoppingLists().single { it.id == original.id }
+        assertEquals(original.name, restored.name)
+        assertTrue(restored.archived)
     }
 
     @Test fun archivedItemAnnouncesItsShoppingStateWithoutAToggleAction() {
@@ -179,9 +176,10 @@ class ListScreenTest {
     @Test fun quickEntryKeepsFocusAndRestoresPosition() {
         lists()
         tap("Spíž")
-        val field = field(R.string.item_input)
+        val field = node(hasContentDescription(str(R.string.item_input)) and hasSetTextAction())
         for (text in listOf("2x mléko", "chléb", "1,5 kg brambory")) {
             field.performTextInput(text)
+            field.assert(hasContentDescription(str(R.string.item_input)))
             field.performImeAction()
             field.assertIsFocused()
         }
@@ -216,16 +214,19 @@ class ListScreenTest {
             tile.performClick()
         }
         open("Obchod U Lípy", R.string.open_card)
-        node(hasText(str(R.string.list_card_section))).assertExists()
-        node(hasText("U Lípy") and hasClickAction()).performScrollTo()
+        val heading = node(hasText(str(R.string.list_card_section))).performScrollTo().fetchSemanticsNode().boundsInRoot
+        val summary = node(hasText("U Lípy") and hasClickAction()).performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertEquals(heading.left, summary.left, 1f)
         open("U Lípy", R.string.open_list)
-        node(hasText(str(R.string.item_input))).assertExists()
+        node(hasContentDescription(str(R.string.item_input))).assertExists()
         node(hasContentDescription(str(R.string.form_back))).performClick()
         node(hasText("001")).assertExists()
-        node(hasText(ui.activity.getString(R.string.list_new_for, "Obchod U Lípy")) and hasClickAction()).performScrollTo().performClick()
+        val create = node(hasText(ui.activity.getString(R.string.list_new_for, "Obchod U Lípy")) and hasClickAction()).performScrollTo()
+        assertEquals(heading.left, create.fetchSemanticsNode().boundsInRoot.left, 1f)
+        create.performClick()
         field(R.string.list_name).assertTextContains("Obchod U Lípy")
         tap(str(R.string.card_save))
-        node(hasText(str(R.string.item_input))).assertExists()
+        node(hasContentDescription(str(R.string.item_input))).assertExists()
         val newList = fixture.repo.shoppingLists().single { it.name == "Obchod U Lípy" }
         assertEquals(fixture.repo.stores().single().id, newList.storeId)
     }

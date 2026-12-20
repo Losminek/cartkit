@@ -110,7 +110,7 @@ internal class FlyerEditor(private val model: FlyersViewModel, private val scope
     val working = preparing.asStateFlow()
     private val pendingMessage = MutableStateFlow<Int?>(null)
     val message = pendingMessage.asStateFlow()
-    private val savedItem = MutableStateFlow<Pair<Uuid, String>?>(null)
+    private val savedItem = MutableStateFlow<cz.cartkit.shared.list.ItemAddition?>(null)
     val added = savedItem.asStateFlow()
     private var engine: OcrPort? = null
     private var preparation: Job? = null
@@ -294,7 +294,7 @@ internal class FlyerEditor(private val model: FlyersViewModel, private val scope
                         current.photo, revision)
                 }
                 if (draft.value === saving) {
-                    viewerTarget.choose(saved.first)
+                    viewerTarget.choose(saved.listId)
                     savedItem.value = saved
                 }
             } catch (e: CancellationException) { throw e }

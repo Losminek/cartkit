@@ -1,5 +1,7 @@
 package cz.cartkit.app.lists
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -32,6 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -55,9 +58,14 @@ import java.time.Duration
 import cz.cartkit.app.ui.theme.NakupyType
 import cz.cartkit.app.ui.theme.CartPaper
 import cz.cartkit.app.flyers.FlyerListing
+import cz.cartkit.app.ui.components.CartSnackbarHost
 import cz.cartkit.app.ui.components.FlyerValidity
+import cz.cartkit.app.ui.components.UndoEffect
 import cz.cartkit.app.ui.components.ValidityChip
 import cz.cartkit.app.ui.theme.LocalCartColors
+import cz.cartkit.shared.card.StoreCard
+import cz.cartkit.app.nav.recentCardOrder
+import kotlin.uuid.Uuid
 import cz.cartkit.shared.PhotoSource
 import cz.cartkit.app.displayCzk
 import cz.cartkit.app.displayUnit
@@ -77,19 +85,39 @@ import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal fun listStoreCard(list: ShoppingList, rows: List<StoreCard>): Uuid? {
+    if (list.archived || list.template || list.storeId == null) return null
+    return rows.asSequence().map { it.card }.filter { it.storeId == list.storeId && it.deletedAt == null }
+        .minWithOrNull(recentCardOrder)?.id
+}
+
 @Composable
-internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, showLogos: Boolean = true, back: () -> Unit) {
+internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, showLogos: Boolean = true,
+                        cards: List<StoreCard> = emptyList(), openCard: ((Uuid, Uuid) -> Unit)? = null,
+                        openWatch: ((Uuid, String) -> Unit)? = null,
+                        cancelPendingCardOpen: () -> Unit = {}, back: () -> Unit) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.enterTab() }
     val dialog = state.dialog
     val current = state.current
     val host = remember { SnackbarHostState() }
-    val deleted = stringResource(R.string.item_deleted)
-    val undoLabel = stringResource(R.string.item_undo)
-    LaunchedEffect(state.undo) {
-        state.undo?.let { row ->
-            val result = host.showSnackbar(deleted, undoLabel, duration = SnackbarDuration.Long)
-            model.finishUndo(row, result == SnackbarResult.ActionPerformed)
+    UndoEffect(host, state.undo, model.undoVisits, model::finishUndo)
+
+    val duplicateText = stringResource(R.string.list_duplicate)
+    val addAnyway = stringResource(R.string.list_add_anyway)
+    LaunchedEffect(state.duplicate) {
+        state.duplicate?.let { submission ->
+            val result = host.showSnackbar(duplicateText, addAnyway, duration = SnackbarDuration.Long)
+            model.finishDuplicate(submission, result == SnackbarResult.ActionPerformed)
+        }
+    }
+    val importPage by imports.page.collectAsState()
+    val opened = importPage as? ImportPage.Opened
+    opened?.addition?.takeIf { it.duplicate && it.listId == state.selected }?.let { result ->
+        val text = stringResource(R.string.list_added_duplicate, result.listName)
+        LaunchedEffect(result) {
+            host.showSnackbar(text)
+            imports.additionShown(result)
         }
     }
 
@@ -134,8 +162,13 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, sh
                 if (state.browsingFlyers) {
                     ListFlyers(current.store?.chainId, current.list.id, showLogos, imports) { model.browseFlyers(false) }
                 } else {
-                    val pick = screenshotPicker(imports, current.list.storeId, current.list.id)
-                    ListToolbar(current.list, current.store, model, pick, back)
+                    val launch = screenshotPicker(imports, current.list.storeId, current.list.id)
+                    val pick = { cancelPendingCardOpen(); launch() }
+                    val card = remember(current.list, cards) { listStoreCard(current.list, cards) }
+                    ListToolbar(current.list, current.store, model, pick, back, card, openCard)
+                    if (openWatch != null && current.list.kind == cz.cartkit.shared.ListKind.STORE) {
+                        cz.cartkit.app.watchlist.WatchOffersRow(current.store?.chainId) { openWatch(current.list.id, it) }
+                    }
                     val rows = state.items
                     val zone = remember { ZoneId.of("Europe/Prague") }
                     val today by produceState(LocalDate.now(zone)) {
@@ -153,7 +186,7 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, sh
                     LaunchedEffect(state.focusEntry) { if (state.focusEntry) scroll.scrollToItem(0) }
                     LazyColumn(Modifier.fillMaxWidth(), state = scroll, contentPadding = PaddingValues(bottom = 16.dp)) {
                         if (!current.list.archived) item(key = "suggestions") {
-                            QuickEntryExtras(state, model, focus, pick) { model.browseFlyers(true) }
+                            QuickEntryExtras(state, model, focus, pick, cancelPendingCardOpen) { model.browseFlyers(true) }
                         }
                         if (state.aisleSessions >= 2 && current.store != null) item(key = "aisle-order") {
                             val label = stringResource(R.string.list_aisle_order, state.aisleSessions)
@@ -187,14 +220,7 @@ internal fun ListsScreen(model: ListsViewModel, imports: ListImportViewModel, sh
                 }
             }
         }
-        SnackbarHost(host, Modifier.align(Alignment.BottomCenter)) { data ->
-            val label = data.visuals.actionLabel
-            Snackbar(shape = MaterialTheme.shapes.extraSmall, action = if (label == null) null else ({
-                TextButton(onClick = data::performAction, shape = MaterialTheme.shapes.extraSmall) {
-                    Text(label, color = MaterialTheme.colorScheme.inversePrimary, style = MaterialTheme.typography.bodyMedium)
-                }
-            })) { Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium) }
-        }
+        CartSnackbarHost(host, Modifier.align(Alignment.BottomCenter))
     }
     ListDialogs(state, model, ::pick, back)
 }
@@ -233,7 +259,8 @@ internal fun ListError(id: Int) {
 }
 
 @Composable
-private fun ListToolbar(list: ShoppingList, store: cz.cartkit.shared.model.Store?, model: ListsViewModel, pick: () -> Unit, back: () -> Unit) {
+private fun ListToolbar(list: ShoppingList, store: cz.cartkit.shared.model.Store?, model: ListsViewModel, pick: () -> Unit, back: () -> Unit,
+                        card: Uuid?, openCard: ((Uuid, Uuid) -> Unit)?) {
     var options by remember { mutableStateOf(false) }
     var forget by rememberSaveable { mutableStateOf(false) }
     val canForget = !list.archived && !list.template && store != null
@@ -244,6 +271,9 @@ private fun ListToolbar(list: ShoppingList, store: cz.cartkit.shared.model.Store
         IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.form_back)) }
         Text(list.name, Modifier.weight(1f).padding(vertical = 12.dp).semantics { heading() },
             style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (openCard != null && store != null && card != null) IconButton(onClick = { openCard(list.id, card) }) {
+            Icon(painterResource(R.drawable.ic_cards), stringResource(R.string.list_open_store_card, store.name))
+        }
         IconButton(onClick = { model.dialog(ListDialog.Share(false)) }) {
             Icon(painterResource(R.drawable.ic_share), stringResource(R.string.list_share))
         }
@@ -264,7 +294,7 @@ private fun ListToolbar(list: ShoppingList, store: cz.cartkit.shared.model.Store
                 if (canForget) ListMenuItem(R.string.list_aisle_forget, dismiss) { forget = true }
                 ListMenuItem(if (list.archived) R.string.list_unarchive else R.string.list_archive_action, dismiss) { model.archive(list) }
                 HorizontalDivider()
-                ListMenuItem(R.string.card_delete, dismiss) { model.dialog(ListDialog.Delete(list)) }
+                ListMenuItem(R.string.card_delete, dismiss) { model.delete(list) }
             }
         }
     }
@@ -329,12 +359,14 @@ private fun QuickEntry(state: ListsState, model: ListsViewModel, focus: FocusReq
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val outline = if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier
-    TextField(state.draft.text, { model.type(it) }, Modifier.fillMaxWidth().heightIn(min = 56.dp).then(outline).focusRequester(focus).onPreviewKeyEvent {
+    val description = stringResource(R.string.item_input)
+    TextField(state.draft.text, { model.type(it) }, Modifier.fillMaxWidth().heightIn(min = 56.dp).then(outline)
+        .semantics { contentDescription = description }.focusRequester(focus).onPreviewKeyEvent {
         if (it.key == Key.Enter || it.key == Key.NumPadEnter) {
             if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) submit()
             true
         } else false
-    }, singleLine = true, label = { Text(stringResource(R.string.item_input), style = MaterialTheme.typography.bodyLarge) },
+    }, singleLine = true, placeholder = { Text(description, style = MaterialTheme.typography.bodyLarge) },
         interactionSource = interactions, shape = MaterialTheme.shapes.medium, colors = TextFieldDefaults.colors(
             focusedContainerColor = LocalCartColors.current.field, unfocusedContainerColor = LocalCartColors.current.field,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -353,7 +385,8 @@ private fun QuickEntry(state: ListsState, model: ListsViewModel, focus: FocusReq
 }
 
 @Composable
-private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: FocusRequester, pick: () -> Unit, flyers: () -> Unit) {
+private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: FocusRequester, pick: () -> Unit,
+                             openingRecent: () -> Unit, flyers: () -> Unit) {
     state.draft.photo?.let { photo ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             ZoomablePhoto(photo.files.image, photo.files.thumb, stringResource(R.string.item_photo_draft),
@@ -362,7 +395,7 @@ private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: Fo
         }
     }
     var recent by rememberSaveable { mutableStateOf(false) }
-    QuickActions(pick, flyers, { recent = true })
+    QuickActions(pick, flyers, { openingRecent(); recent = true })
     if (recent) {
         val store = state.current?.list?.storeId
         val purchases = remember(state.history, state.overview, store) {
@@ -382,8 +415,8 @@ private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: Fo
                 }
             }, confirmButton = { TextButton(onClick = { recent = false }) { Text(stringResource(R.string.dialog_close)) } })
     }
-    val chips by produceState<List<Suggestion>>(emptyList(), state.history, state.items, state.draft.text) {
-        value = withContext(Dispatchers.Default) { suggestions(state.history, state.items, state.draft.text) }
+    val chips by produceState<List<Suggestion>>(emptyList(), state.history, state.storeHistory, state.items, state.draft.text) {
+        value = withContext(Dispatchers.Default) { suggestions(state.history, state.items, state.draft.text, state.storeHistory) }
     }
     if (chips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         chips.forEach { chip ->
@@ -396,9 +429,9 @@ private fun QuickEntryExtras(state: ListsState, model: ListsViewModel, focus: Fo
 @Composable
 internal fun QuickActions(pick: () -> Unit, flyers: () -> Unit, recent: () -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickAction(R.string.list_from_screenshot, R.drawable.ic_screenshot, pick)
-        QuickAction(R.string.list_from_flyer, R.drawable.ic_flyers, flyers)
         QuickAction(R.string.list_recent, R.drawable.ic_history, recent)
+        QuickAction(R.string.list_from_flyer, R.drawable.ic_flyers, flyers)
+        QuickAction(R.string.list_from_screenshot, R.drawable.ic_screenshot, pick)
     }
 }
 
@@ -417,6 +450,9 @@ internal fun resolvedPhoto(row: ListItem, model: ListsViewModel, thumbnail: Bool
         }.value
     }
 
+internal fun interface ListCheckHaptic { fun confirm() }
+internal val LocalListCheckHaptic = staticCompositionLocalOf<ListCheckHaptic?> { null }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, today: LocalDate, first: Boolean, last: Boolean, modifier: Modifier) {
@@ -424,9 +460,20 @@ private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, tod
     val photo = stringResource(R.string.item_photo_action)
     val move = stringResource(R.string.item_move)
     val delete = stringResource(R.string.card_delete)
+    val view = LocalView.current
+    val haptic = LocalListCheckHaptic.current ?: remember(view) {
+        ListCheckHaptic {
+            val effect = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+                else HapticFeedbackConstants.VIRTUAL_KEY
+            view.performHapticFeedback(effect)
+        }
+    }
     val archivedState = stringResource(if (row.checked) R.string.archived_checked else R.string.archived_unchecked)
     val interaction = if (archived) Modifier.semantics(mergeDescendants = true) { stateDescription = archivedState } else Modifier.combinedClickable(
-        role = Role.Checkbox, onLongClick = { model.dialog(ListDialog.Actions(row)) }, onClick = { model.check(row) },
+        role = Role.Checkbox, onLongClick = { model.dialog(ListDialog.Actions(row)) }, onClick = {
+            if (!row.checked) haptic.confirm()
+            model.check(row)
+        },
     ).semantics {
         toggleableState = ToggleableState(row.checked)
         customActions = listOf(
@@ -441,10 +488,11 @@ private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, tod
     val colors = MaterialTheme.colorScheme
     val groupShape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
     Column(modifier.fillMaxWidth().clip(groupShape).background(colors.surfaceContainer)) {
-        Row(Modifier.fillMaxWidth().alpha(if (row.checked) 0.62f else 1f).then(interaction).heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+        val imageAlpha = if (row.checked) 0.62f else 1f
+        Row(Modifier.fillMaxWidth().then(interaction).heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!archived) Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
-                Checkbox(row.checked, onCheckedChange = null)
+                Checkbox(row.checked, onCheckedChange = null, modifier = Modifier.alpha(imageAlpha))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(row.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
@@ -478,7 +526,7 @@ private fun ItemRow(row: ListItem, archived: Boolean, model: ListsViewModel, tod
                     }
                 } else Modifier.border(1.dp, tokens.ring, shape)
                 val description = stringResource(R.string.item_photo_desc, row.text)
-                Box(Modifier.size(if (row.checked) 48.dp else 56.dp).clip(shape).background(CartPaper.background).then(outline)
+                Box(Modifier.size(if (row.checked) 48.dp else 56.dp).alpha(imageAlpha).clip(shape).background(CartPaper.background).then(outline)
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_photo)) { model.dialog(ListDialog.Zoom(row)) }
                     .semantics { contentDescription = description }) {
                     StoredPhoto(file, null, Modifier.fillMaxSize())

@@ -1,0 +1,11 @@
+<resources>
+    <string name="fl_new">Nový</string>
+    <string name="fl_search_downloaded">Hledat ve stažených letácích</string>
+    <string name="fl_search_coverage">Prohledáno %1$d z %2$d letáků</string>
+    <string name="fl_search_help">Text přibývá otevřením letáku nebo Hlídáním. Některé letáky obsahují pouze obrázky.</string>
+    <string name="fl_search_limit">Zobrazeno prvních %1$d výsledků. Zpřesněte hledání.</string>
+    <string name="fl_watch_query">Hlídat tento výraz</string>
+    <string name="fl_watch_saved">Výraz byl přidán do Hlídání.</string>
+    <string name="fl_short_web">Otevřít web</string>
+    <string name="fl_short_screenshot">Přidat ze snímku</string>
+</resources>

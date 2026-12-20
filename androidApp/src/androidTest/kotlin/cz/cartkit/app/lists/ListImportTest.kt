@@ -16,6 +16,7 @@ import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.Scan
 import cz.cartkit.shared.card.BarcodeFormat
+import cz.cartkit.shared.list.ItemAddition
 import cz.cartkit.shared.model.ShoppingList
 import org.junit.Assert.*
 import org.junit.Before
@@ -107,7 +108,7 @@ class ListImportTest {
             .performScrollTo().performClick()
         ui.onNodeWithText(target.name).performClick()
         ui.onNodeWithText(ctx.getString(R.string.card_save)).performScrollTo().performClick()
-        ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(target.id) }
+        ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(target.id, ItemAddition(target.id, target.name, false)) }
         val row = storage.repo.itemsForList(target.id).single()
         assertEquals("Čaj", row.text)
         assertEquals(1290L, row.offerPriceMinor)
@@ -116,6 +117,134 @@ class ListImportTest {
         assertEquals(cz.cartkit.shared.PhotoSource.GALLERY, row.photoSource)
         assertTrue(storage.root.resolve(requireNotNull(row.photoPath)).isFile)
         assertTrue(storage.root.resolve(requireNotNull(row.thumbnailPath)).isFile)
+    }
+
+    @Test fun duplicateSharedImageAddsPhotoAndWarnsInOpenedDetail() {
+        val existing = storage.repo.createListItem(target.id, "Čaj")
+        ui.runOnIdle { model.screenshot(imageUri(), null, target.id) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        ui.runOnIdle { model.editItem { it.copy(name = "CAJ", price = "12,90") }; model.saveItem() }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Opened }
+        assertEquals(ItemAddition(target.id, target.name, true), (model.page.value as ImportPage.Opened).addition)
+        val warning = ui.activity.getString(R.string.list_added_duplicate, target.name)
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(warning).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(warning).assertIsDisplayed()
+        val rows = storage.repo.itemsForList(target.id)
+        assertEquals(2, rows.size)
+        val added = rows.single { it.id != existing.id }
+        assertEquals(1290L, added.offerPriceMinor)
+        assertTrue(storage.root.resolve(requireNotNull(added.photoPath)).isFile)
+    }
+
+    @Test fun duplicateSharedTextRequiresCurrentOneShotConfirmation() {
+        storage.repo.createListItem(target.id, "Čaj")
+        ui.runOnIdle {
+            model.receive(IncomingList.Text("CAJ", offerItem = true), ReturnTo.APP)
+            model.textChoice(true)
+        }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        ui.runOnIdle { model.editItem { it.copy(target = target.id) }; model.saveItem() }
+        ui.waitUntil(10_000) { (model.page.value as? ImportPage.Item)?.duplicate == true }
+        val first = model.page.value as ImportPage.Item
+        assertEquals(1, storage.repo.itemsForList(target.id).size)
+        ui.runOnIdle {
+            model.editItem { it.copy(name = "Med") }
+            model.finishDuplicate(first, true)
+            assertEquals("Med", (model.page.value as ImportPage.Item).form.name)
+            model.editItem { it.copy(name = "CAJ") }
+            model.saveItem()
+        }
+        ui.waitUntil(10_000) { (model.page.value as? ImportPage.Item)?.duplicate == true }
+        val current = model.page.value as ImportPage.Item
+        ui.onNodeWithText(ui.activity.getString(R.string.list_add_anyway)).performClick()
+        ui.runOnIdle { model.finishDuplicate(current, true) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Opened }
+        assertEquals(listOf("Čaj", "CAJ"), storage.repo.itemsForList(target.id).map { it.text })
+    }
+
+    @Test fun archivedTargetKeepsCropAndRequiresExplicitReplacement() {
+        val ctx = ui.activity
+        val area = cz.cartkit.shared.flyer.NormRect(0.1, 0.2, 0.5, 0.6)
+        ui.runOnIdle { model.screenshot(imageUri(), null, target.id) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        val bitmap = (model.page.value as ImportPage.Item).form.image
+        val replacement = synchronized(CardStorage) {
+            storage.repo.setArchived(target, true)
+            storage.repo.createShoppingList("Další výlet")
+        }
+        ui.runOnIdle {
+            model.selectArea(area)
+            model.editItem { it.copy(name = "Čaj", price = "12,90", recognizing = true) }
+            model.saveItem()
+        }
+        ui.waitUntil(10_000) { model.page.value != ImportPage.Saving }
+        val form = (model.page.value as ImportPage.Item).form
+        assertSame(bitmap, form.image)
+        assertEquals(area, form.area)
+        assertEquals("Čaj", form.name)
+        assertEquals("12,90", form.price)
+        assertFalse(form.recognizing)
+        assertEquals(listOf(replacement.id), form.lists.map { it.id })
+        ui.onNodeWithText(ctx.getString(R.string.fs_target_gone)).assertExists()
+        val save = ui.onNodeWithText(ctx.getString(R.string.card_save))
+        save.assertIsNotEnabled()
+        ui.runOnIdle { model.saveItem() }
+        assertEquals(2, storage.repo.shoppingLists().size)
+        assertTrue(storage.repo.listItems(includeDeleted = true).isEmpty())
+        assertFalse(storage.root.resolve("items").walkTopDown().any { it.isFile })
+        ui.onNode(hasText(ctx.getString(R.string.list_import_to), substring = true) and hasClickAction())
+            .performScrollTo().performClick()
+        ui.onNodeWithText(replacement.name).performClick()
+        save.performScrollTo().performClick()
+        ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(replacement.id, ItemAddition(replacement.id, replacement.name, false)) }
+        val row = storage.repo.listItems(includeDeleted = true).single()
+        assertEquals(replacement.id, row.listId)
+        assertEquals("Čaj", row.text)
+        assertEquals(1290L, row.offerPriceMinor)
+        assertTrue(storage.root.resolve(requireNotNull(row.photoPath)).isFile)
+    }
+
+    @Test fun failedPhotoWriteKeepsActiveTargetAndRetryCommitsOnce() {
+        val ctx = ui.activity
+        ui.runOnIdle { model.screenshot(imageUri(), null, target.id) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        // Only replace the isolated fixture's scratch directory for the duration of this attempt.
+        val scratch = CardStorage.photoScratch(ctx.application)
+        val saved = storage.root.resolve("held-drafts")
+        assertTrue(scratch.renameTo(saved))
+        try {
+            scratch.writeText("a file cannot contain a prepared photo")
+            ui.runOnIdle {
+                model.editItem { it.copy(name = "Káva", price = "45") }
+                model.saveItem()
+            }
+            ui.waitUntil(10_000) { model.page.value != ImportPage.Saving }
+            val form = (model.page.value as ImportPage.Item).form
+            assertEquals(target.id, form.target)
+            assertEquals("Káva", form.name)
+            assertEquals("45", form.price)
+            ui.onNodeWithText(ctx.getString(R.string.list_failed)).assertExists()
+            ui.onNodeWithText(ctx.getString(R.string.card_save)).assertIsEnabled()
+            assertTrue(storage.repo.listItems(true).isEmpty())
+        } finally {
+            scratch.delete()
+            assertTrue(saved.renameTo(scratch))
+        }
+        ui.runOnIdle { model.saveItem(); model.saveItem() }
+        ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(target.id, ItemAddition(target.id, target.name, false)) }
+        assertEquals(4500L, storage.repo.listItems(true).single().offerPriceMinor)
+    }
+
+    @Test fun staleImageEditorEndsWithStaleNotice() {
+        ui.runOnIdle { model.screenshot(imageUri(), null, target.id) }
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Item }
+        synchronized(CardStorage) { CardStorage.restored() }
+        ui.runOnIdle {
+            model.editItem { it.copy(name = "Káva") }
+            model.saveItem()
+        }
+        ui.waitUntil(10_000) { model.page.value == ImportPage.Notice(R.string.import_stale) }
+        assertTrue(storage.repo.listItems(true).isEmpty())
     }
 
     @Test fun ownShareAuthorityIsRejectedByDispatchAndDecoder() = kotlinx.coroutines.runBlocking {
@@ -217,6 +346,34 @@ class ListImportTest {
         ui.waitUntil(10_000) { model.page.value == ImportPage.Opened(target.id) }
         assertEquals(listOf(target), storage.repo.shoppingLists())
         assertTrue(storage.repo.itemsForList(target.id).single { it.text == "sýr" }.checked)
+    }
+
+    @Test fun previewRecountsForTargetAndKeepsAddAllWhenRowsChange() {
+        storage.repo.createListItem(target.id, "MLEKO")
+        val text = "Nákup\n- [ ] 2 ks mléko\n- [x] chléb\n- " + "x".repeat(1025)
+        ui.runOnIdle { model.receive(IncomingList.Text(text), ReturnTo.APP) }
+        assertEquals(1, preview().list.skipped)
+        fun count(n: Int) = ui.activity.getString(R.string.list_match_count, n)
+        fun waitCount(n: Int) = ui.waitUntil(10_000) { ui.onAllNodesWithText(count(n)).fetchSemanticsNodes().isNotEmpty() }
+        fun choice(label: Int) = ui.onNode(hasClickAction() and hasText(ui.activity.getString(label), substring = true))
+        waitCount(0)
+        val invalid = ui.activity.resources.getQuantityString(R.plurals.list_preview_skipped, 1, 1)
+        ui.onNodeWithText(invalid).assertIsDisplayed()
+        choice(R.string.list_import_to).performClick()
+        ui.onNodeWithText(target.name).performClick()
+        waitCount(1)
+        choice(R.string.list_match_mode).assertTextContains(ui.activity.getString(R.string.list_skip_matches), substring = true)
+            .performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.list_add_all)).performClick()
+        synchronized(CardStorage) { storage.repo.createListItem(target.id, "Chléb"); CardStorage.changed() }
+        waitCount(2)
+        choice(R.string.list_import_to).assertTextContains(target.name, substring = true)
+        choice(R.string.list_match_mode).assertTextContains(ui.activity.getString(R.string.list_add_all), substring = true)
+        ui.onNode(hasAnyAncestor(isDialog()) and hasText(ui.activity.getString(R.string.list_import)) and hasClickAction()).performClick()
+        ui.waitUntil(10_000) { model.page.value is ImportPage.Opened }
+        val rows = storage.repo.itemsForList(target.id)
+        assertEquals(4, rows.size)
+        assertEquals("chléb", rows.single { it.checked }.text)
     }
 
     @Test fun restoredDatabaseRejectsOldPreview() {

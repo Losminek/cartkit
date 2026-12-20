@@ -22,7 +22,8 @@ import kotlinx.coroutines.sync.Mutex
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, root: File) {
+internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, root: File,
+    seenStore: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>? = null) {
     val now = AtomicLong(System.currentTimeMillis())
     val recipeChecks = AtomicLong()
     val imageRequests = AtomicLong()
@@ -32,6 +33,9 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
     @Volatile var offline = false
     @Volatile var largePage = false
     @Volatile var testOcr: cz.cartkit.shared.ocr.OcrPort? = null
+    @Volatile var sourceIds = listOf("test-one")
+    @Volatile var pageNumbers = (1..4).toList()
+    @Volatile var unnumberedProduct = false
     @Volatile var productPage = 1
     @Volatile var holdActions: CompletableDeferred<Unit>? = null
     val productName = "Měsíční sušenka"
@@ -157,8 +161,11 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
             url == "https://endpoints.leaflets.schwarz/v4/overview?client_locale=lidl/cs-CZ&region_id=0&store_id=0" ||
                 url == "https://endpoints.leaflets.schwarz/v4/overview?client_locale=kaufland/cs-CZ&store_id=9101" -> {
                 holdList?.await()
-                HttpResult(200, """{"categories":[{"subcategories":[{"name":"Jih","flyers":[{"id":"test-one","name":"$title",
-                    "offerStartDate":"$start","offerEndDate":"$end","regions":[{"code":"0"}],"flyerJson":"$detail"}]}]}]}""".encodeToByteArray())
+                val rows = sourceIds.joinToString(",") { id ->
+                    """{"id":"$id","name":"$title","offerStartDate":"$start","offerEndDate":"$end",
+                        "regions":[{"code":"0"}],"flyerJson":"$detail"}"""
+                }
+                okJson("""{"categories":[{"subcategories":[{"name":"Jih","flyers":[$rows]}]}]}""")
             }
             "/houses/" in url && "/documents?" in url -> HttpResult(200, """{"totalCount":1,"actionOffersDocuments":[
                 {"actionOfferId":"local-1","actionOfferName":"$title","validFrom":"$start","validTo":"$end",
@@ -198,10 +205,12 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
             url == "$publication/image.png" -> HttpResult(200, image(1))
             url == detail -> {
                 if (requests.count { it == detail } > 1) holdActions?.await()
-                val rows = (1..4).joinToString(",") { n ->
+                val rows = pageNumbers.joinToString(",") { n ->
                     val img = "https://imgproxy.leaflets.schwarz/test/$n"
                     val links = if (n == productPage) """[{"id":"test","displayType":"product","left":25,"top":25,"width":50,"height":50}]""" else "[]"
-                    """{"number":$n,"image":"$img","zoom":"$img","keyWords":"test","links":$links}"""
+                    val number = if (unnumberedProduct && n == productPage) "null" else n.toString()
+                    val words = if (n == 7) "Sedmá zahrada" else "test"
+                    """{"number":$number,"image":"$img","zoom":"$img","keyWords":"$words","links":$links}"""
                 }
                 HttpResult(200, """{"flyer":{"pages":[$rows],"products":{"test":{"title":"$productName","price":23.50}}}}""".encodeToByteArray())
             }
@@ -221,7 +230,7 @@ internal class FlyerTestEnvironment(app: Application, repo: ShoppingRepository, 
         root.resolve("selection.preferences_pb")
     }
     val services = FlyerServices(repo, bundles, service, prefs, { scheduler().state().primary },
-        ocr = { context -> testOcr ?: cz.cartkit.app.ocr.TesseractOcr(context) })
+        seen = seenStore ?: prefs, ocr = { context -> testOcr ?: cz.cartkit.app.ocr.TesseractOcr(context) })
 
     fun close() { runBlocking { job.cancelAndJoin() } }
 }

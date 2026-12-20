@@ -1,5 +1,10 @@
 # Změny v CartKitu
 
+## 1.3.0
+
+- cs: Kód karty otevřete přes celou obrazovku a displej u pokladny nezhasne. Rozepsaná karta se neztratí ani po zavření aplikace. Ze seznamu přejdete rovnou na kartu obchodu. Karty, seznamy a šablony se mažou hned a chvíli jde dát Vrátit. Zbylé položky při archivaci přesunete do jiného seznamu. Ve stažených letácích můžete hledat, u karty i seznamu uvidíte hlídané akce. Nastavení ukazuje stáří zálohy. Opravili jsme možné zaseknutí po startu.
+- en: Open a card code full screen, and the display stays on at the checkout. An unfinished card survives closing the app. Go from a list straight to the shop's card. Cards, lists and templates are deleted at once, with a moment to undo. When archiving, move the remaining items to another list. Search downloaded flyers and see watched offers on cards and lists. Settings show the age of your backup. We fixed a possible freeze after launch.
+
 ## 1.2.1
 
 - cs: V peněžence nebo při úpravě karty můžete propojit vlastní obchod s katalogem a získat dostupné logo a letáky. Změna obchodu u jednoho seznamu už nenaruší učení pořadí v ostatních seznamech. Nastavení widgetu seznamu spolehlivě načte aktivní seznamy.

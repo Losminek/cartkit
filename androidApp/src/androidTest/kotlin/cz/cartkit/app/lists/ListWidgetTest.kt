@@ -184,7 +184,7 @@ class ListWidgetTest {
 
     @Test fun quickAddFocusesAndDeletedTargetOpensOverviewWithoutWrites() {
         open(list.id, true)
-        val field = hasSetTextAction() and hasText(ui.activity.getString(R.string.item_input))
+        val field = hasSetTextAction() and hasContentDescription(ui.activity.getString(R.string.item_input))
         ui.waitUntil(10_000) { ui.onAllNodes(field and isFocused()).fetchSemanticsNodes().isNotEmpty() }
         val before = synchronized(CardStorage) {
             storage.repo.deleteShoppingList(list.id)

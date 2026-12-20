@@ -147,11 +147,20 @@ data class RestoreConflict(val id: Uuid, val kind: ConflictKind)
 data class RestorePlan(val before: DataSnapshot, val after: DataSnapshot, val sections: List<Changes>,
     val conflicts: List<RestoreConflict>)
 
-private fun <T> winners(local: List<T>, remote: List<T>, id: (T) -> Uuid, order: Comparator<T>): List<T> {
+internal fun Card.sameContentAs(other: Card) =
+    if (lastUsedAt == other.lastUsedAt) this == other else this == other.copy(lastUsedAt = lastUsedAt)
+
+private fun <T> winners(local: List<T>, remote: List<T>, id: (T) -> Uuid, order: Comparator<T>,
+                        merge: (T, T) -> T = { winner, _ -> winner }): List<T> {
     val result = local.associateByTo(linkedMapOf(), id)
     for (row in remote) {
-        val prior = result[id(row)]
-        if (prior == null || order.compare(row, prior) > 0) result[id(row)] = row
+        val key = id(row)
+        val prior = result[key]
+        result[key] = when {
+            prior == null -> row
+            order.compare(row, prior) > 0 -> merge(row, prior)
+            else -> merge(prior, row)
+        }
     }
     return result.values.toList()
 }
@@ -189,7 +198,11 @@ fun planRestore(local: DataSnapshot, remote: DataSnapshot, replace: Boolean, now
     val conflicts = mutableListOf<RestoreConflict>()
     val merged = if (replace) remote else {
         val storeOrder = compareBy<Store>({ it.updatedAt }, { it.rev })
-        val cards = winners(local.cards, remote.cards, Card::id, compareBy({ it.updatedAt }, { it.rev }))
+        val cards = winners(local.cards, remote.cards, Card::id, compareBy({ it.updatedAt }, { it.rev })) { winner, other ->
+            if (winner.deletedAt == null && other.deletedAt == null && compareValues(other.lastUsedAt, winner.lastUsedAt) > 0)
+                winner.copy(lastUsedAt = other.lastUsedAt)
+            else winner
+        }
         val lists = winners(local.lists, remote.lists, ShoppingList::id, compareBy({ it.updatedAt }, { it.rev }))
         val reminders = winners(local.reminders, remote.reminders, Reminder::id, compareBy({ it.updatedAt }, { it.rev }))
         val required = cards.filter { it.deletedAt == null }.map { it.storeId }.toSet() +
@@ -254,16 +267,17 @@ fun planRestore(local: DataSnapshot, remote: DataSnapshot, replace: Boolean, now
     }
     val after = merged.copy(stores = identified).redactTombstones(now)
     after.validate(now)
-    fun <T> changes(before: List<T>, end: List<T>, id: (T) -> Uuid, deleted: (T) -> Long?): Changes {
+    fun <T> changes(before: List<T>, end: List<T>, id: (T) -> Uuid, deleted: (T) -> Long?,
+                    sameContent: (T, T) -> Boolean = { a, b -> a == b }): Changes {
         val left = before.associateBy(id)
         val right = end.associateBy(id)
         val removed = before.count { id(it) !in right || (deleted(it) == null && right[id(it)]?.let(deleted) != null) }
         return Changes(end.count { id(it) !in left }, end.count { row ->
-            left[id(row)]?.let { row != it && (deleted(row) == null || deleted(it) != null) } == true
+            left[id(row)]?.let { !sameContent(row, it) && (deleted(row) == null || deleted(it) != null) } == true
         }, removed)
     }
     return RestorePlan(local, after, listOf(changes(local.stores, after.stores, Store::id, Store::deletedAt),
-        changes(local.cards, after.cards, Card::id, Card::deletedAt),
+        changes(local.cards, after.cards, Card::id, Card::deletedAt, Card::sameContentAs),
         changes(local.lists, after.lists, ShoppingList::id, ShoppingList::deletedAt),
         changes(local.items, after.items, ListItem::id, ListItem::deletedAt),
         // M7 (11)

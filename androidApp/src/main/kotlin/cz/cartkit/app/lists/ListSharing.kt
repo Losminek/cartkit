@@ -109,29 +109,34 @@ class ListShareProvider : FileProvider()
 internal data class ShareChooser(val intent: Intent, val warning: Int?, val omittedPhotos: Int)
 
 internal object ShareFiles {
+    private const val MAX_SHARES = 16
+    private const val MAX_AGE = 24 * 60 * 60 * 1000L
     private var started = false
 
     @Synchronized fun start(context: Context) {
         if (!started) {
-            clear(context)
+            prune(context.cacheDir.resolve("share"))
             started = true
         }
     }
 
-    private fun clear(context: Context): File {
-        val dir = File(context.cacheDir, "share")
-        check(dir.deleteRecursively())
-        return dir
+    private fun prune(root: File, pending: File? = null) {
+        val keep = if (pending == null) MAX_SHARES else MAX_SHARES - 1
+        val cutoff = System.currentTimeMillis() - MAX_AGE
+        root.listFiles()?.filter { it != pending }?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, entry ->
+            if (index >= keep || entry.lastModified() < cutoff) check(entry.deleteRecursively())
+        }
     }
 
     /** Called on IO. An old read grant can never address a later copy. */
     @Synchronized fun chooser(context: Context, plan: SharePlan): ShareChooser {
-        val dir = clear(context)
-        started = true
+        val root = context.cacheDir.resolve("share")
+        val dir = if (plan.photos.isEmpty()) null else {
+            root.resolve(Uuid.random().toString()).also { check(it.mkdirs()) }
+        }
         try {
             val uris = ArrayList<Uri>()
-            if (plan.photos.isNotEmpty()) {
-                check(dir.mkdirs())
+            if (dir != null) {
                 synchronized(CardStorage) {
                     val files = PhotoFiles(CardStorage.mediaRoot(context.applicationContext as android.app.Application))
                     for (photo in plan.photos) {
@@ -140,6 +145,7 @@ internal object ShareFiles {
                     }
                 }
             }
+            if (uris.isEmpty()) dir?.delete() else prune(root, dir)
             val ready = if (uris.isEmpty()) plan.copy(photos = emptyList()) else plan
             val send = Intent(ready.action).setType(ready.mime).putExtra(Intent.EXTRA_TEXT, ready.text)
             if (uris.isNotEmpty()) {
@@ -158,7 +164,7 @@ internal object ShareFiles {
             }
             return ShareChooser(chooser, warning, plan.photos.size - uris.size)
         } catch (failure: Exception) {
-            dir.deleteRecursively()
+            dir?.deleteRecursively()
             throw failure
         }
     }

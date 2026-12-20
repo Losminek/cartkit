@@ -8,6 +8,7 @@ import cz.cartkit.app.recipes.Recipes
 import cz.cartkit.app.lists.OpenAisleOrders
 import cz.cartkit.app.lists.widget.WidgetUpdates
 import cz.cartkit.app.lists.widget.widgetUpdates
+import cz.cartkit.shared.CardDeletion
 import cz.cartkit.shared.ShoppingRepository
 import cz.cartkit.shared.openShoppingRepository
 import cz.cartkit.shared.list.ItemPhotos
@@ -20,10 +21,16 @@ import java.nio.file.LinkOption
 internal object CardStorage {
     val version = kotlinx.coroutines.flow.MutableStateFlow(0L)
     // A second activity can collect photos while the first is showing Undo.
-    private val undoPhotos = java.util.Collections.synchronizedMap(java.util.WeakHashMap<CardsViewModel, List<String>>())
-    fun retainUndoPhotos(owner: CardsViewModel, paths: List<String>) { undoPhotos[owner] = paths }
+    /** The last deletion of each model. Its photos stay on the disk as long as it can be undone. */
+    private val undoPhotos = java.util.Collections.synchronizedMap(java.util.WeakHashMap<CardsViewModel, CardDeletion>())
+    fun retainUndoPhotos(owner: CardsViewModel, deletion: CardDeletion) { undoPhotos[owner] = deletion }
+    fun retainsUndoPhotos(owner: CardsViewModel, deletion: CardDeletion) = undoPhotos[owner] === deletion
     fun releaseUndoPhotos(owner: CardsViewModel) { undoPhotos.remove(owner) }
-    fun retainedPhotoPaths() = synchronized(undoPhotos) { undoPhotos.values.flatten() }
+    /** A newer deletion of the same owner keeps its own photos. */
+    fun releaseUndoPhotos(owner: CardsViewModel, deletion: CardDeletion) { undoPhotos.remove(owner, deletion) }
+    fun retainedPhotoPaths() = synchronized(undoPhotos) {
+        undoPhotos.values.flatMap { with(it.card) { listOfNotNull(frontPhotoPath, backPhotoPath, customImagePath) } }
+    }
     private var updates: WidgetUpdates? = null
 
     @Synchronized fun requestWidgetUpdate(app: Application) {
@@ -69,6 +76,12 @@ internal object CardStorage {
     private var recovered = false
     private val scratchLock = Any()
     private var scratch: File? = null
+
+    private var draftStore: CardDrafts? = null
+    /** Has its own lock like the photo scratch: opening the form never waits for the database. */
+    fun drafts(app: Application): CardDrafts = synchronized(scratchLock) {
+        draftStore ?: CardDrafts((testRoot ?: app.noBackupFilesDir).resolve("card-draft")).also { draftStore = it }
+    }
 
     private fun draftRoot(app: Application) = (testRoot ?: app.cacheDir).resolve("card-drafts")
 
@@ -134,10 +147,11 @@ internal object CardStorage {
         val wasRecovered = recovered
         val oldUpdates = updates
         updates = testUpdates
-        val oldScratch = synchronized(scratchLock) {
-            val old = scratch
+        val (oldScratch, oldDrafts) = synchronized(scratchLock) {
+            val old = scratch to draftStore
             testRoot = root
             scratch = null
+            draftStore = null
             old
         }
         val oldRecipes = recipeServices
@@ -157,6 +171,8 @@ internal object CardStorage {
                 synchronized(scratchLock) {
                     testRoot = null
                     scratch = oldScratch
+                    draftStore?.close()
+                    draftStore = oldDrafts
                 }
                 recovered = wasRecovered
                 instance = previous

@@ -36,7 +36,8 @@ internal const val MAX_SHARED_IMAGE = 20 * 1024 * 1024
 internal data class SharedItemForm(val image: Bitmap?, val lists: List<ShoppingList>, val stores: List<StoreOption>,
     val target: Uuid?, val store: StoreOption?, val name: String, val generation: Long, val price: String = "",
     val area: NormRect = NormRect(0.0, 0.0, 1.0, 1.0), val recognizing: Boolean = false, val manualHint: Boolean = false,
-    val automaticName: Boolean = false, val automaticPrice: Boolean = false)
+    val automaticName: Boolean = false, val automaticPrice: Boolean = false,
+    val saveFailed: Boolean = false, val needsTarget: Boolean = false)
 
 private fun Application.listUsage() = getSharedPreferences("list-usage", android.content.Context.MODE_PRIVATE)
 internal fun rememberUsedList(app: Application, id: Uuid) {

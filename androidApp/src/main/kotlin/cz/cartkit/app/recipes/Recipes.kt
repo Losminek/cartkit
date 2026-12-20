@@ -34,18 +34,22 @@ internal class Recipes(private val app: Application, private val root: File, pri
         }.also { checker = it }
     }
 
-    private var flyerService: FlyerRefresher? = null
+    @Volatile private var flyerService: FlyerRefresher? = null
 
     /** Vytváří se až pro letákové obrazovky. Volající provádí DB a souborové operace na IO. */
-    @Synchronized
     fun flyers(): FlyerRefresher? {
         flyerService?.let { return it }
-        val manager = bundles() ?: return null
-        return FlyerRefresher(isolatedRepo ?: CardStorage.repository(app), {
-            (manager.state() as? BundleResult.Ok)?.value?.content ?: manager.bundledContent
-        }, { scheduler()?.check() }, requestGate, { contact -> offline ?: OkFlyerHttpPort(http, onContact = contact) },
-            offline ?: OkFlyerHttpPort(http, timeoutMs = 30_000), DiskFlyerImages(root.toPath().resolve("flyers")),
-            System::currentTimeMillis, composer = AndroidPageComposer).also { flyerService = it }
+        // Pořadí monitorů je CardStorage → Recipes. Repozitář získáme ještě před zamčením této instance.
+        val repo = isolatedRepo ?: CardStorage.repository(app)
+        return synchronized(this) {
+            flyerService?.let { return it }
+            val manager = bundles() ?: return null
+            FlyerRefresher(repo, {
+                (manager.state() as? BundleResult.Ok)?.value?.content ?: manager.bundledContent
+            }, { scheduler()?.check() }, requestGate, { contact -> offline ?: OkFlyerHttpPort(http, onContact = contact) },
+                offline ?: OkFlyerHttpPort(http, timeoutMs = 30_000), DiskFlyerImages(root.toPath().resolve("flyers")),
+                System::currentTimeMillis, composer = AndroidPageComposer).also { flyerService = it }
+        }
     }
 
     private var instance: RecipeBundles? = null

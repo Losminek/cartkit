@@ -38,6 +38,42 @@ class CzechLocaleResourcesTest {
         assertEquals("Zbývá 1 z 5", forms.getValue("one").format(1, 5))
     }
 
+    @Test fun cardDisplayTranslationsKeepFormatArgumentsAndPluralForms() {
+        for ((folder, quantities) in listOf("values" to setOf("one", "few", "many", "other"),
+                "values-en" to setOf("one", "other"))) {
+            val resources = entries(listOf(File("src/main/res/$folder/cards_display.xml")))
+            val argument = Regex("""%[0-9]+\$[a-z]""")
+            fun arguments(text: String) = argument.findAll(text).map { it.value }.toList()
+            val strings = resources.filterKeys { it.first == "string" }.mapKeys { it.key.second }
+            assertEquals(setOf("card_manual_checkout", "list_open_store_card", "card_expired", "card_used_today",
+                "card_used_yesterday"), strings.keys)
+            strings.forEach { (name, value) ->
+                assertEquals(if (name == "list_open_store_card") listOf("%1\$s") else emptyList(), arguments(value.textContent))
+            }
+            for (name in listOf("card_expires_in", "card_used_days")) {
+                val items = resources.getValue("plurals" to name).getElementsByTagName("item")
+                val forms = (0 until items.length).map { items.item(it) as Element }
+                assertEquals(quantities, forms.map { it.getAttribute("quantity") }.toSet())
+                forms.forEach { assertEquals(listOf("%1\$d"), arguments(it.textContent)) }
+            }
+        }
+    }
+
+    @Test fun cardFormTranslationsShareKeysAndArguments() {
+        val argument = Regex("""%[0-9]+\$[a-z]""")
+        val arguments = listOf("values", "values-en").map { folder ->
+            entries(listOf(File("src/main/res/$folder/cards_form.xml"))).mapValues { (_, value) ->
+                argument.findAll(value.textContent).map { it.value }.toList()
+            }
+        }
+        assertEquals(arguments[0], arguments[1])
+        assertEquals(listOf("%1\$s"), arguments[0].getValue("string" to "card_draft_banner"))
+        for (folder in listOf("values", "values-en")) {
+            val label = source("main/res/$folder").getValue("string" to "card_date").textContent
+            assertTrue("-MM-" !in label, label)
+        }
+    }
+
     @Test fun flyerLabelsUseSentenceCaseAndConsistentRetailerTerminology() {
         assertEquals("zatím nikdy", source("main/res/values").getValue("string" to "fl_never").textContent)
         val english = source("main/res/values-en")

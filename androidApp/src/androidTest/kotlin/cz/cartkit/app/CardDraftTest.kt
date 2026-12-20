@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
@@ -84,8 +83,14 @@ class CardDraftTest {
             field(R.string.customer_number_optional).performScrollTo().performTextReplacement("X".repeat(65))
             saveAndCheck(R.string.customer_number_optional, R.string.customer_number_invalid)
             field(R.string.customer_number_optional).performTextReplacement("")
-            field(R.string.card_date).performScrollTo().performTextReplacement("2026-02-31")
-            saveAndCheck(R.string.card_date, R.string.card_date_invalid)
+            scenario.onActivity { activity ->
+                ViewModelProvider(activity)[CardsViewModel::class.java].field { it.copy(date = "2026-02-31") }
+            }
+            ui.onNodeWithText(ctx.getString(R.string.card_save)).performScrollTo().performClick()
+            val date = hasText(ctx.getString(R.string.card_date), substring = true) and hasClickAction()
+            ui.waitUntil(5_000) { ui.onAllNodes(date and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNode(date).assertIsDisplayed()
+            ui.onNodeWithText(ctx.getString(R.string.card_date_invalid), useUnmergedTree = true).assertIsDisplayed()
         }
     }
 
@@ -251,7 +256,7 @@ class CardDraftTest {
         }
     }
 
-    @Test fun savingAfterMergeDiscardsDraftAndShowsRestoredDetail() {
+    @Test fun savingAfterMergeKeepsTheRestoredCardAndOffersTheRefusedDraft() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val repo = CardStorage.repository(app)
         val store = repo.createStore("Test", 42)
@@ -276,8 +281,10 @@ class CardDraftTest {
                 assertEquals(Page.DETAIL, state.page)
                 assertEquals(card.id, state.selected)
                 assertEquals(restored, state.rows.single { it.card.id == card.id }.card)
-                assertEquals(R.string.card_draft_conflict, state.error)
+                assertEquals(R.string.card_draft_conflict_kept, state.error)
+                assertEquals("Draft", state.storedDraft?.note)
                 scenario.onActivity {
+                    model.discardStoredDraft(model.state.value.storedLineage)
                     model.edit(state.rows.single { row -> row.card.id == card.id })
                     assertEquals(restored, model.state.value.draft?.original)
                     assertNull(model.state.value.error)

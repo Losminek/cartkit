@@ -1,0 +1,12 @@
+<resources>
+    <string name="list_duplicate">Už v seznamu je</string>
+    <string name="list_add_anyway">Přidat i tak</string>
+    <string name="list_added_duplicate">Přidáno do seznamu %1$s. Položka už v seznamu byla.</string>
+    <string name="list_match_count">Počet shod: %1$d</string>
+    <string name="list_skip_matches">Přeskočit shodné</string>
+    <string name="list_add_all">Přidat vše</string>
+    <string name="archive_remaining">V seznamu zbývají nenakoupené položky</string>
+    <string name="archive_move">Přesunout do…</string>
+    <string name="archive_keep">Archivovat i s nimi</string>
+    <string name="list_match_mode">Shodné položky</string>
+</resources>

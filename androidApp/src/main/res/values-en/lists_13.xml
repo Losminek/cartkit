@@ -1,0 +1,12 @@
+<resources>
+    <string name="list_duplicate">Already on the list</string>
+    <string name="list_add_anyway">Add anyway</string>
+    <string name="list_added_duplicate">Added to %1$s. This item was already on the list.</string>
+    <string name="list_match_count">Matching items: %1$d</string>
+    <string name="list_skip_matches">Skip matches</string>
+    <string name="list_add_all">Add all</string>
+    <string name="archive_remaining">This list still has items to buy</string>
+    <string name="archive_move">Move to…</string>
+    <string name="archive_keep">Archive with remaining items</string>
+    <string name="list_match_mode">Matching items</string>
+</resources>

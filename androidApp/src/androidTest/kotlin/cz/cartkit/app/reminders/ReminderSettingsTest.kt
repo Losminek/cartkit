@@ -120,7 +120,7 @@ class ReminderSettingsTest {
         } }
     }
 
-    @Test fun createEditDisableAndConfirmDelete() {
+    @Test fun createEditDisableDeleteAndUndo() {
         val app = ui.activity
         if (Build.VERSION.SDK_INT >= 33) InstrumentationRegistry.getInstrumentation().uiAutomation
             .grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -168,11 +168,10 @@ class ReminderSettingsTest {
         ui.onNode(switch).performScrollTo().assertIsOn().performClick()
         awaitRule { !it.enabled }
         ui.onNodeWithContentDescription(app.getString(R.string.reminder_delete_for, store.name)).performScrollTo().performClick()
-        button(R.string.card_cancel).performClick()
-        assertEquals(1, rows().size)
-        button(R.string.card_delete).performScrollTo().performClick()
-        ui.onNode(hasText(str(R.string.card_delete)) and hasAnyAncestor(isDialog())).performClick()
-        ui.waitUntil(10_000) { rows().isEmpty() }
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(str(R.string.reminder_deleted)).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(isDialog()).assertDoesNotExist()
         assertNotNull(storage.repo.reminders(includeDeleted = true).single().deletedAt)
+        button(R.string.item_undo).assertIsDisplayed().performClick()
+        awaitRule { !it.enabled && it.storeId == store.id && it.days == 33L && it.minuteOfDay == 555L }
     }
 }

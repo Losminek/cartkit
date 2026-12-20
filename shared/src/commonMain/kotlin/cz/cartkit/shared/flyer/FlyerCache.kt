@@ -2,14 +2,28 @@ package cz.cartkit.shared.flyer
 
 import cz.cartkit.shared.db.NakupyDatabase
 import cz.cartkit.shared.model.FlyerCache as FlyerRow
+import cz.cartkit.shared.model.MatchPages
 import cz.cartkit.shared.model.FlyerPageCache
 import cz.cartkit.shared.model.FlyerBranchRefresh
 import cz.cartkit.shared.model.FlyerRefresh
+import cz.cartkit.shared.watch.WatchExpression
+import app.cash.sqldelight.Query
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.Json
 
 data class FlyerKey(val chain: String, val branch: String, val source: String)
 internal fun FlyerRow.key() = FlyerKey(chainId, branchId, sourceId)
 internal fun FlyerRow.meta() = FlyerMeta(sourceId, name, validFrom, validTo, region, detail, token, pageCount?.toInt(), cover)
+
+data class FlyerSearchHit(val key: FlyerKey, val flyerName: String, val label: String, val page: Int?, val price: Double?,
+                          val entryId: String)
+data class FlyerSearchResult(val hits: List<FlyerSearchHit>, val searched: Int, val total: Int, val truncated: Boolean)
+
+data class StoredFlyerList(val rows: List<FlyerMeta>, val receipt: FlyerBranchRefresh?)
+private data class SearchText(val name: String, val itemsJson: String?, val pages: List<MatchPages>)
 
 interface FlyerImageFiles {
     fun path(chain: String, url: String): String
@@ -40,6 +54,10 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
     internal fun record(state: FlyerRefresh) = q.setChainRefresh(state)
     fun listed(chain: String, branch: String, today: String = businessDay(clock.now().toString())) =
         q.listedFlyers(chain, branch, today).executeAsList().map { it.meta() }
+    fun storedList(chain: String, branch: String, today: String): StoredFlyerList = db.transactionWithResult {
+        StoredFlyerList(listed(chain, branch, today), branchState(chain, branch))
+    }
+
     internal fun flyer(k: FlyerKey) = q.cachedFlyer(k.chain, k.branch, k.source).executeAsOneOrNull()
     internal fun pages(k: FlyerKey) = q.cachedPages(k.chain, k.branch, k.source).executeAsList()
     internal fun page(k: FlyerKey, number: Int) = q.cachedPage(k.chain, k.branch, k.source, number.toLong()).executeAsOneOrNull()
@@ -64,11 +82,93 @@ class FlyerCache internal constructor(private val db: NakupyDatabase, private va
         record(emptyRefresh(chain).copy(lastContact = now, lastAttempt = now, contacted = 1))
     }
 
+    private fun searchText(key: FlyerKey, today: String): SearchText? = db.transactionWithResult {
+        val row = flyer(key) ?: return@transactionWithResult null
+        if (row.listed == 0L || row.validTo < today) return@transactionWithResult null
+        val items = q.cachedItems(key.chain, key.branch, key.source).executeAsOneOrNull()
+        val pages = if (row.renewPages == 0L)
+            db.watchQueries.matchPages(key.chain, key.branch, key.source).executeAsList() else emptyList()
+        SearchText(row.name, items?.takeIf { it.token == row.token }?.itemsJson, pages)
+    }
+
+    /** Materialize at most one issue's text at a time; JSON decoding and matching do not hold a DB transaction. */
+    fun searchDownloaded(branches: Map<String, String>, text: String, today: String, limit: Int = 60,
+                         checkActive: () -> Unit = {}): FlyerSearchResult {
+        require(limit >= 0)
+        val expression = WatchExpression(text)
+        val results = mutableListOf<FlyerSearchHit>()
+        var searched = 0
+        var total = 0
+        var truncated = false
+        for ((chain, branch) in branches) for (meta in listed(chain, branch, today)) {
+            checkActive()
+            val key = FlyerKey(chain, branch, meta.id)
+            val content = searchText(key, today) ?: continue
+            total++
+            var readable = false
+            val occurrences = mutableMapOf<String, Int>()
+            fun consider(label: String, page: Int?, price: Double?, identity: String) {
+                checkActive()
+                if (label.none(Char::isLetterOrDigit)) return
+                readable = true
+                if (truncated || text.isBlank() || !expression.matches(label)) return
+                if (results.size == limit) truncated = true
+                else {
+                    val occurrence = occurrences.getOrElse(identity) { 0 }
+                    occurrences[identity] = occurrence + 1
+                    results += FlyerSearchHit(key, content.name, searchExcerpt(label, expression), page, price, "$occurrence/$identity")
+                }
+            }
+            if (content.itemsJson != null) {
+                val items = try { decodeItems(content.itemsJson) } catch (_: IllegalArgumentException) { emptyList() }
+                for (item in items) consider(item.name, item.page, item.price, "item/${item.page}/${item.name}")
+            }
+            for (page in content.pages) {
+                consider(page.pageText, page.pageNumber.toInt(), null, "page/${page.pageNumber}")
+            }
+            if (readable) searched++
+        }
+        return FlyerSearchResult(results, searched, total, truncated)
+    }
+
+    fun observeDownloadedSearch(branches: Map<String, String>, text: String, today: String): Flow<FlyerSearchResult> {
+        if (branches.isEmpty()) return flowOf(FlyerSearchResult(emptyList(), 0, 0, false))
+        return callbackFlow {
+            // SQLDelight invalidates whole tables. Register before reading the initial snapshot.
+            // These queries are listener handles only; their bound values are never executed.
+            val tables = listOf(q.allFlyers(), q.cachedItems("", "", ""), q.storedImages())
+            val listener = object : Query.Listener {
+                override fun queryResultsChanged() { trySend(Unit) }
+            }
+            tables.forEach { it.addListener(listener) }
+            trySend(Unit)
+            awaitClose { tables.forEach { it.removeListener(listener) } }
+        }.conflate().map {
+            val context = currentCoroutineContext()
+            searchDownloaded(branches, text, today) { context.ensureActive() }
+        }.distinctUntilChanged()
+    }
+
+    private fun searchExcerpt(label: String, expression: WatchExpression): String {
+        val text = label.trim()
+        if (text.length <= 160) return text
+        for (start in 0 until text.length step 80) {
+            val part = text.substring(start, minOf(start + 160, text.length))
+            if (expression.matches(part)) return part.trim()
+        }
+        // The words of a multiword expression can be farther apart than one excerpt.
+        return text.take(160)
+    }
+
+    private fun decodeItems(json: String): List<FlyerItem> {
+        require(json.length <= ITEM_CACHE_BYTES)
+        return Json.decodeFromString(json)
+    }
+
     internal fun cachedItems(k: FlyerKey, token: String?): FlyerActions.Available? =
         q.cachedItems(k.chain, k.branch, k.source).executeAsOneOrNull()?.takeIf { it.token == token }?.let {
             try {
-                require(it.itemsJson.length <= ITEM_CACHE_BYTES)
-                FlyerActions.Available(Json.decodeFromString(it.itemsJson), it.truncated != 0L)
+                FlyerActions.Available(decodeItems(it.itemsJson), it.truncated != 0L)
             } catch (_: IllegalArgumentException) {
                 q.removeCachedItems(k.chain, k.branch, k.source)
                 null

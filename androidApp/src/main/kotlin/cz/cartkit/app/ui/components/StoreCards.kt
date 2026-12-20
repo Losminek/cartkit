@@ -44,7 +44,7 @@ import cz.cartkit.shared.card.contrastRatio
 
 @Composable
 fun StoreTile(name: String, color: Color, logo: ImageBitmap?, favorite: Boolean, onClick: () -> Unit,
-              modifier: Modifier = Modifier, plasticModifier: Modifier = Modifier) {
+              modifier: Modifier = Modifier, plasticModifier: Modifier = Modifier, validityWarning: String? = null) {
     val favoriteState = stringResource(R.string.card_favorite)
     Column(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).width(184.dp)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_card), onClick = onClick)
@@ -52,6 +52,9 @@ fun StoreTile(name: String, color: Color, logo: ImageBitmap?, favorite: Boolean,
         verticalArrangement = Arrangement.spacedBy(CartSpacing.unit)) {
         Box {
             StoreCardFace(name, color, logo, Modifier.fillMaxWidth().then(plasticModifier))
+            if (validityWarning != null) Box(Modifier.matchParentSize().padding(4.dp), contentAlignment = Alignment.BottomStart) {
+                WarningValidityChip(validityWarning)
+            }
             if (favorite) FavoriteSticker(Modifier.align(Alignment.TopEnd).padding(7.dp))
         }
         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,

@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -93,13 +96,15 @@ class ListRedesignTest {
         ui.onNodeWithText(ui.activity.getString(R.string.list_cart_subtitle, store.name, 1)).assertDoesNotExist()
     }
 
-    private fun detail(large: Boolean = false) {
+    private fun detail(large: Boolean = false, feedback: ListCheckHaptic? = null) {
         val list = fixture.repo.shoppingLists().single()
         val model = ui.runOnIdle { ViewModelProvider(ui.activity)[ListsViewModel::class.java] }
         val imports = ui.runOnIdle { ViewModelProvider(ui.activity)[ListImportViewModel::class.java] }
         ui.runOnIdle { model.open(list.id) }
-        sample(large) { ListsScreen(model, imports) {} }
-        ui.waitUntil(10_000) { ui.onAllNodes(hasText(ui.activity.getString(R.string.item_input))).fetchSemanticsNodes().isNotEmpty() }
+        sample(large) {
+            CompositionLocalProvider(LocalListCheckHaptic provides feedback) { ListsScreen(model, imports) {} }
+        }
+        ui.waitUntil(10_000) { ui.onAllNodes(hasContentDescription(ui.activity.getString(R.string.item_input))).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun itemAtDoubleFontWrapsAndCanStillBeChecked() {
@@ -113,6 +118,33 @@ class ListRedesignTest {
         ui.waitUntil(10_000) { fixture.repo.itemsForList(fixture.repo.shoppingLists().single().id).all { it.checked } }
         scroll.performScrollToNode(hasText(product) and isToggleable())
         row.assertIsOn()
+    }
+
+    @Test fun checkingGivesOneConfirmationAndReturningGivesNone() {
+        var count = 0
+        detail(feedback = ListCheckHaptic { count++ })
+        val match = hasText(product) and isToggleable()
+        val scroll = ui.onNode(hasScrollToIndexAction())
+        scroll.performScrollToNode(match)
+        ui.onNode(match).assertIsOff().performClick()
+        ui.runOnIdle { assertEquals(1, count) }
+        ui.waitUntil(10_000) { fixture.repo.listItems().single { it.text == product }.checked }
+        scroll.performScrollToNode(match and isOn())
+        ui.onNode(match).assertIsOn().performClick()
+        ui.waitUntil(10_000) { !fixture.repo.listItems().single { it.text == product }.checked }
+        ui.runOnIdle { assertEquals(1, count) }
+    }
+
+    @Test fun checkedNameUsesOpaqueVariantInkInRenderedRow() {
+        detail()
+        val row = hasText("Čaj") and isToggleable()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(row)
+        ui.onNode(row).assertIsOn()
+        val name = hasText("Čaj") and hasAnyAncestor(isToggleable())
+        val pixels = ui.onNode(name, useUnmergedTree = true).captureToImage().toPixelMap()
+        val expected = cz.cartkit.app.ui.theme.fixedScheme(cz.cartkit.app.Palette.NETKIT, false).onSurfaceVariant.toArgb()
+        assertTrue("No opaque text pixel in the checked name",
+            (0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y].toArgb() == expected } })
     }
 
     @Test fun cartCollapsesWithoutChangingChecks() {
@@ -140,10 +172,30 @@ class ListRedesignTest {
     @Test fun allQuickActionsScrollIntoViewAndDispatchOnce() {
         val taps = mutableListOf<Int>()
         sample { QuickActions({ taps.add(0) }, { taps.add(1) }, { taps.add(2) }) }
+        val order = listOf(R.string.list_recent, R.string.list_from_flyer, R.string.list_from_screenshot)
+        val chips = ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        assertEquals(order.map { ui.activity.getString(it) }, chips.flatMap {
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { label -> label.text }
+        })
         listOf(R.string.list_from_screenshot, R.string.list_from_flyer, R.string.list_recent).forEach { label ->
             ui.onNodeWithText(ui.activity.getString(label)).performScrollTo().assertIsDisplayed().performClick()
         }
         ui.runOnIdle { assertEquals(listOf(0, 1, 2), taps) }
+    }
+
+    @Test fun pureBlackKeepsItsValueWhileExplicitLightModeDisablesTheRow() {
+        val settings = ui.runOnIdle { ViewModelProvider(ui.activity)[cz.cartkit.app.AppearanceViewModel::class.java] }
+        val mode = mutableStateOf(cz.cartkit.app.Mode.LIGHT)
+        sample {
+            cz.cartkit.app.AppearanceSettings(Appearance(mode = mode.value, pureBlack = true), settings, {}, {}, false, {})
+        }
+        val switch = ui.onNode(isToggleable() and hasText(ui.activity.getString(R.string.pure_black)))
+        switch.performScrollTo().assertIsOn().assertIsNotEnabled()
+        switch.assertTextContains(ui.activity.getString(R.string.pure_black_dark_only))
+        ui.runOnIdle { mode.value = cz.cartkit.app.Mode.SYSTEM }
+        switch.assertIsOn().assertIsEnabled()
+        ui.runOnIdle { mode.value = cz.cartkit.app.Mode.DARK }
+        switch.assertIsOn().assertIsEnabled()
     }
 
     @Test fun settingsSwitchCanBeToggledFromTheIconEndOfTheRow() {

@@ -4,9 +4,11 @@ import cz.cartkit.shared.flyer.NormRect
 
 /** Printed offer prices, in hundredths of a koruna. No floating-point rounding. */
 object PriceText {
-    private val grouped = """(?:[0-9]{1,3}(?: [0-9]{3})+|[0-9]+)"""
+    private val thousands = """[0-9]{1,3}(?: [0-9]{3})+"""
+    private val grouped = """(?:$thousands|[0-9]+)"""
+    private val currencyWhole = """(?:$thousands|[0-9]{1,7})"""
     private val amount = Regex(
-        """(?<![\p{L}\d.,])(?:(?:Kč *)?($grouped)(?:[.,]([0-9]{2}|-)|-)(?: *Kč)?|Kč *([0-9]{1,7})|([0-9]{1,7}) *Kč)(?![\p{L}\d.,])""",
+        """(?<![\p{L}\d.,])(?:(?:Kč *)?($grouped)(?:[.,]([0-9]{2}|-)|-)(?: *Kč)?|Kč *($currencyWhole)(?! +[0-9])|($currencyWhole) *Kč)(?![\p{L}\d.,])""",
         RegexOption.IGNORE_CASE)
     private val raisedAmount = Regex("([0-9]{1,5})([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})")
 
@@ -49,15 +51,15 @@ object PriceText {
                 previousEnd = match.range.last + 1
                 if (prefix.lastOrNull()?.isDigit() == true || datePrefix.containsMatchIn(prefix)) continue
                 val whole = match.groupValues[1]
-                if (whole.isNotEmpty()) {
-                    val crowns = whole.replace(" ", "").toLongOrNull() ?: continue
+                val currencyDigits = match.groupValues[3].ifEmpty { match.groupValues[4] }
+                if (whole.isNotEmpty() || ' ' in currencyDigits) {
+                    val crowns = whole.ifEmpty { currencyDigits }.replace(" ", "").toLongOrNull() ?: continue
                     if (crowns <= 99_999) add(crowns * 100 + (match.groupValues[2].toIntOrNull() ?: 0))
                 } else {
-                    val value = match.groupValues[3].ifEmpty { match.groupValues[4] }
                     val printed = line.substring(match.range).replace("Kč", "", ignoreCase = true).trim()
                     val explicit = explicitMinor(printed)
                     if (explicit != null) add(explicit)
-                    else if (flattened || value.length < 4) add(withCurrency(value))
+                    else if (flattened || currencyDigits.length < 4) add(withCurrency(currencyDigits))
                 }
             }
         }

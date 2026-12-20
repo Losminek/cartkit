@@ -51,6 +51,8 @@ class CardRedesignTest {
     private lateinit var first: Card
     private lateinit var other: Card
     private val storage = ListStorageRule { repo ->
+        val thirdShop = repo.createStore("Žitný vrch", 0xff555555)
+        repo.markCardUsed(repo.createCard(thirdShop.id, "003", "NONE", "003").id)
         val shop = repo.createStore("Žitný dvůr", 0xff317567)
         first = repo.createCard(shop.id, "001", "CODE_128", "001")
         repo.editCard(first.id) { it.copy(customerNumber = "C-017") }
@@ -119,7 +121,7 @@ class CardRedesignTest {
         ui.onNodeWithText("L1").assertIsDisplayed()
     }
 
-    @Test fun deleteFromMenuRequiresConfirmationAndUndoRestoresTheSameCard() {
+    @Test fun deleteFromMenuIsImmediateAndUndoRestoresTheSameCard() {
         val files = PhotoFiles(storage.root)
         val path = synchronized(CardStorage) {
             val jpeg = storage.root.resolve("fixture.jpg")
@@ -138,11 +140,9 @@ class CardRedesignTest {
         ui.onNodeWithText("C-017").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription(text(R.string.card_more_actions)).performScrollTo().performClick()
         ui.onNodeWithText(text(R.string.card_delete)).performClick()
-        ui.onNodeWithText(text(R.string.card_confirm_delete)).assertIsDisplayed()
-        assertTrue(synchronized(CardStorage) { storage.repo.cards().any { it.id == first.id } })
-        ui.onNode(hasText(text(R.string.card_delete)) and hasAnyAncestor(isDialog())).performClick()
         val undo = text(R.string.item_undo)
         ui.waitUntil(10_000) { ui.onAllNodesWithText(undo).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(isDialog()).assertDoesNotExist()
         assertTrue(synchronized(CardStorage) { storage.repo.cards(true).single { it.id == first.id }.deletedAt != null })
         val undoBounds = ui.onNodeWithText(undo).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val addBounds = ui.onNode(hasText(text(R.string.card_add)) and hasClickAction())

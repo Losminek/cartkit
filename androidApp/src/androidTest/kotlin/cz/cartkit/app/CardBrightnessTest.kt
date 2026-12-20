@@ -233,7 +233,7 @@ class CardBrightnessTest {
             val linearHeight = ui.onNode(barcode).fetchSemanticsNode().size.height
             awaitNode(hasText("Víkend"))
             ui.onNodeWithText("Víkend").performScrollTo().performClick()
-            awaitNode(hasText(activity.getString(R.string.item_input)))
+            awaitNode(hasContentDescription(activity.getString(R.string.item_input)))
             ui.onNode(lists).assertIsSelected()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             awaitNode(hasText("001"))

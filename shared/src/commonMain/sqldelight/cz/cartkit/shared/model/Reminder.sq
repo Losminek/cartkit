@@ -37,6 +37,10 @@ deleteReminder:
 UPDATE reminder SET deletedAt = :stamp, updatedAt = :stamp, rev = rev + 1
 WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
 
+restoreReminder:
+UPDATE reminder SET deletedAt = NULL, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND rev = :rev AND deletedAt IS NOT NULL;
+
 activeRemindersForStore:
 SELECT count(*) FROM reminder WHERE storeId = ? AND deletedAt IS NULL;
 

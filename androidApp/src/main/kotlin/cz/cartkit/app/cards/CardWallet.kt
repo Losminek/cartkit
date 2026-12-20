@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,14 +79,14 @@ internal fun cardArtwork(row: StoreCard, files: PhotoFiles?, logos: CardLogos?, 
 
 @Composable
 internal fun StoreTile(row: StoreCard, files: PhotoFiles?, logos: CardLogos?, enabled: Boolean,
-                       face: Modifier = Modifier, open: () -> Unit) {
+                       face: Modifier = Modifier, warning: String? = null, open: () -> Unit) {
     PlasticTile(row.store.name, Color(opaqueStoreColor(row.store.colorArgb)), cardArtwork(row, files, logos, enabled, 184.dp),
-        row.card.favorite, open, Modifier.fillMaxWidth().testTag("card-tile-${row.card.id}"), face)
+        row.card.favorite, open, Modifier.fillMaxWidth().testTag("card-tile-${row.card.id}"), face, warning)
 }
 
 @Composable
 internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMedia?, boost: Boolean, logos: Boolean,
-                        restore: () -> Unit, sections: @Composable (Store) -> Unit) {
+                        grid: LazyGridState, direction: NestedScrollConnection, restore: () -> Unit, onDetailBack: () -> Unit, sections: @Composable (Store) -> Unit) {
     var order by rememberSaveable { mutableStateOf(CardOrder.RECENT) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -102,15 +104,20 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
             onDismiss = { model.dismissCatalog(candidates); review = null },
             onLink = { model.linkCatalog(it); review = null })
     }
-    val grid = rememberLazyGridState()
+    val day = currentCardDay()
     val avatarScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val cards = remember(state.rows, order, query) { cardDirectory(state.rows, query, order) }
+    val manualOrder = remember(state.rows, order, query) {
+        if (order == CardOrder.MANUAL && query.isNotBlank()) cardDirectory(state.rows, "", order) else cards
+    }
     val frequent = remember(state.rows, state.openings) {
         state.rows.filter { it.card.lastUsedAt != null || it.card.id.toString() in state.openings }.groupBy { it.store.id }.values
+            .takeIf { it.size >= 3 }.orEmpty()
             .sortedWith(compareByDescending<List<StoreCard>> { group -> group.sumOf { state.openings[it.card.id.toString()] ?: 1L } }
                 .thenByDescending { group -> group.maxOf { it.card.lastUsedAt ?: 0L } })
             .take(8).map { group -> group.maxBy { it.card.lastUsedAt ?: 0L } }
     }
+    var shownTop by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     // Keep the source in place while markCardUsed changes both recent order and the avatar row.
     var departure by remember { mutableStateOf<Pair<List<StoreCard>, List<StoreCard>>?>(null) }
     fun open(row: StoreCard, avatar: Boolean) {
@@ -175,17 +182,28 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
                     val content = if (entering) Modifier.animateEnterExit(enter = fadeIn(tween(260, 520)) +
                         slideInVertically(tween(260, 520)) { rise },
                         exit = ExitTransition.None) else Modifier
-                    CardDetail(row, model, media, boost && id == visibleId, logos, face(visibleId, fromAvatar), receipt, content, sections)
+                    CardDetail(row, model, media, boost && id == visibleId, logos, face(visibleId, fromAvatar),
+                        receipt, content, day, state, onDetailBack, sections)
                 }
             } else Column(Modifier.fillMaxSize()) {
+                val showStrip = !searching && avatars.isNotEmpty()
+                val top = showStrip to showOffer
+                SideEffect {
+                    // The grid follows its first key, which would leave a newly added strip or offer above the viewport.
+                    if (top != shownTop && grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0)
+                        grid.requestScrollToItem(0)
+                    shownTop = top
+                }
                 WalletHeading(searching, query, state.rows.isNotEmpty(), { query = it },
                     { searching = true }, { searching = false; query = "" })
+                state.offeredDraft?.let { DraftBanner(it, state.storedLineage, !state.busy, model) }
                 if (state.rows.isEmpty()) EmptyState(model::begin, restore, Modifier.verticalScroll(rememberScrollState()))
-                else LazyVerticalGrid(GridCells.Fixed(2), state = grid, modifier = Modifier.fillMaxSize().testTag("cards-grid"),
+                else LazyVerticalGrid(GridCells.Fixed(2), state = grid,
+                    modifier = Modifier.fillMaxSize().nestedScroll(direction).testTag("cards-grid"),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
                     horizontalArrangement = Arrangement.spacedBy(CartSpacing.columnGap),
                     verticalArrangement = Arrangement.spacedBy(CartSpacing.cardRow)) {
-                    if (!searching && avatars.isNotEmpty()) item(key = "frequent", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showStrip) item(key = "frequent", span = { GridItemSpan(maxLineSpan) }) {
                         FrequentStores(avatars, avatarScroll, media, logos, { face(it, true) }, { open(it, true) })
                     }
                     if (showOffer) item(key = "catalog", span = { GridItemSpan(maxLineSpan) }) {
@@ -208,10 +226,15 @@ internal fun CardWallet(state: CardsState, model: CardsViewModel, media: CardMed
                     if (tiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(stringResource(R.string.card_no_matches)) }
                     items(tiles, key = { it.card.id.toString() }) { row ->
                         Column {
-                            StoreTile(row, media?.files, media?.logos, logos, face(row.card.id, false)) { open(row, false) }
+                            StoreTile(row, media?.files, media?.logos, logos, face(row.card.id, false),
+                                validityWarning(daysUntil(row.card.validUntil, day.today))) { open(row, false) }
                             if (order == CardOrder.MANUAL) FlowRow {
-                                TextButton(onClick = { model.move(row.card.id, -1) }) { Text(stringResource(R.string.move_up)) }
-                                TextButton(onClick = { model.move(row.card.id, 1) }) { Text(stringResource(R.string.move_down)) }
+                                val up = stringResource(R.string.card_move_up_for, row.store.name)
+                                val down = stringResource(R.string.card_move_down_for, row.store.name)
+                                TextButton(onClick = { model.move(row.card.id, -1) }, enabled = row != manualOrder.firstOrNull(),
+                                    modifier = Modifier.semantics { contentDescription = up }) { Text(stringResource(R.string.move_up)) }
+                                TextButton(onClick = { model.move(row.card.id, 1) }, enabled = row != manualOrder.lastOrNull(),
+                                    modifier = Modifier.semantics { contentDescription = down }) { Text(stringResource(R.string.move_down)) }
                             }
                         }
                     }
@@ -317,18 +340,5 @@ private fun SortHeading(order: CardOrder, count: Int, choose: (CardOrder) -> Uni
         }
         Text(stringResource(R.string.cards_count, count), style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-internal fun CardSnackbarHost(host: SnackbarHostState, modifier: Modifier) {
-    SnackbarHost(host, modifier) { data ->
-        Snackbar(shape = MaterialTheme.shapes.extraSmall, action = {
-            data.visuals.actionLabel?.let { label ->
-                TextButton(onClick = data::performAction, shape = MaterialTheme.shapes.extraSmall) {
-                    Text(label, color = MaterialTheme.colorScheme.inversePrimary, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }) { Text(data.visuals.message, style = MaterialTheme.typography.bodyMedium) }
     }
 }

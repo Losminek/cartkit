@@ -1,9 +1,7 @@
 package cz.cartkit.app.watchlist
 
-import android.Manifest
 import android.content.Intent
 import android.os.Bundle
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -24,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import cz.cartkit.app.R
 import cz.cartkit.app.flyers.*
+import cz.cartkit.app.ui.components.CartSnackbarHost
+import cz.cartkit.app.ui.components.UndoEffect
 import cz.cartkit.shared.chain.ChainCatalog
 import cz.cartkit.shared.flyer.*
 import cz.cartkit.shared.model.WatchHit
@@ -45,7 +47,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.*
 
 @Composable
-private fun model(): WatchlistViewModel {
+internal fun model(): WatchlistViewModel {
     val activity = LocalActivity.current as ComponentActivity
     return remember(activity) { ViewModelProvider(activity)[WatchlistViewModel::class.java] }
 }
@@ -63,7 +65,9 @@ internal fun WatchHeader(open: Boolean, show: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.watch_title), style = MaterialTheme.typography.bodyMedium)
                 if (count > 0) Badge(Modifier.padding(start = 4.dp).sizeIn(minWidth = 22.dp, minHeight = 22.dp)) {
-                    Text(count.toString(), style = MaterialTheme.typography.labelMedium)
+                    val summary = pluralStringResource(R.plurals.watch_new_offers, count, count)
+                    Text(count.toString(), Modifier.clearAndSetSemantics { contentDescription = summary },
+                        style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -71,13 +75,11 @@ internal fun WatchHeader(open: Boolean, show: () -> Unit) {
 }
 
 @Composable
-internal fun WatchlistScreen(visit: Long) {
+internal fun WatchlistScreen(visit: Long, chainFilter: String?, clearFilter: () -> Unit) {
     val vm = model()
     // Keep the interval builder and its deferred item lambdas on the same publication.
     val state = vm.state.collectAsState().value
     val added by vm.addedTo.collectAsState()
-    val prompt by vm.prompt.collectAsState()
-    val error by vm.error.collectAsState()
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val notices = remember(context) { WatchNotifications(context) }
@@ -89,34 +91,39 @@ internal fun WatchlistScreen(visit: Long) {
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permitted = notices.enabled() }
-    fun background(value: Boolean) {
-        vm.setBackground(value)
-        if (value) {
-            notices.channel()
-            if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context,
-                    Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
+    fun background(value: Boolean) = setWatchBackground(vm, value, context, notices) { permission.launch(it) }
     DisposableEffect(vm) { onDispose { vm.addedTo.value = null } }
     val badges = remember(vm, visit) { vm.badgesForVisit(visit) }
     val newThisVisit by badges.collectAsState()
+    val currentFilter = rememberUpdatedState(chainFilter)
     LaunchedEffect(vm, activity, badges) {
-        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.open() }
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.open(snapshotFlow { currentFilter.value }) }
     }
     var edit by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingRev by rememberSaveable { mutableLongStateOf(0) }
     val editing = state.terms.find { it.id.toString() == editingId }
-    var deleting by remember { mutableStateOf<WatchTerm?>(null) }
+    val undo by vm.undo.collectAsState()
+    val refusal by vm.refusal.collectAsState()
+    val host = remember { SnackbarHostState() }
+    // The reason belongs to the older deletion, so it comes first.
+    UndoEffect(host, refusal, vm.undoVisits, vm::finishUndo)
+    UndoEffect(host, undo, vm.undoVisits, vm::finishUndo)
     var viewer by rememberSaveable { mutableStateOf<Bundle?>(null) }
     var viewerPage by rememberSaveable { mutableIntStateOf(-1) }
     var diagnostics by remember { mutableStateOf(false) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(Modifier.fillMaxSize()) { LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (chainFilter != null) item(key = "store-filter") {
+            TextButton(onClick = clearFilter) {
+                Text(stringResource(R.string.watch_store_filter, chainName(chainFilter)))
+            }
+        }
         item(key = "new-term", contentType = "action") {
             Button(onClick = { editingId = null; edit = true }) { Text(stringResource(R.string.watch_new_term)) }
         }
         for (term in state.terms) {
+            val hits = state.hitsByTerm[term.id].orEmpty().filter { chainFilter == null || it.chainId == chainFilter }
+            if (chainFilter != null && hits.isEmpty()) continue
             item(key = term.id.toString(), contentType = "term") {
                 Column {
                     val ids = term.chains.split(',').filter(String::isNotEmpty)
@@ -134,12 +141,14 @@ internal fun WatchlistScreen(visit: Long) {
                         Text(unavailableReason(id, state))
                     }
                     Row {
-                        TextButton(onClick = { editingId = term.id.toString(); editingRev = term.rev; edit = true }) { Text(stringResource(R.string.card_edit)) }
-                        TextButton(onClick = { deleting = term }) { Text(stringResource(R.string.card_delete)) }
+                        val editLabel = stringResource(R.string.watch_edit_for, term.text)
+                        val deleteLabel = stringResource(R.string.watch_delete_for, term.text)
+                        TextButton(modifier = Modifier.semantics { contentDescription = editLabel }, onClick = { editingId = term.id.toString(); editingRev = term.rev; edit = true }) { Text(stringResource(R.string.card_edit)) }
+                        TextButton(modifier = Modifier.semantics { contentDescription = deleteLabel }, onClick = { vm.delete(term) }) { Text(stringResource(R.string.card_delete)) }
                     }
                 }
             }
-            items(state.hitsByTerm[term.id].orEmpty(), key = { hit ->
+            items(hits, key = { hit ->
                 // Bundle-saveable composite primary key from Watch.sq.
                 arrayListOf(hit.termId.toString(), hit.chainId, hit.branchId, hit.flyerId, hit.hitKey)
             }, contentType = { "hit" }) { hit ->
@@ -154,8 +163,10 @@ internal fun WatchlistScreen(visit: Long) {
                         else stringResource(R.string.watch_until, displayDate(hit.validTo, locale)))
                     if (hit.seenAt == null || hit.identity() in newThisVisit) Text(stringResource(R.string.watch_new))
                     Row {
-                        TextButton(onClick = { viewer = hit.bookmark(); viewerPage = -1 }) { Text(stringResource(R.string.fs_open)) }
-                        TextButton(onClick = { vm.add(hit, term) }) { Text(stringResource(R.string.watch_add)) }
+                        val openLabel = stringResource(R.string.watch_open_for, label, chainName(hit.chainId))
+                        val addLabel = stringResource(R.string.watch_add_for, label, chainName(hit.chainId))
+                        TextButton(modifier = Modifier.semantics { contentDescription = openLabel }, onClick = { viewer = hit.bookmark(); viewerPage = -1 }) { Text(stringResource(R.string.fs_open)) }
+                        TextButton(modifier = Modifier.semantics { contentDescription = addLabel }, onClick = { vm.add(hit, term) }) { Text(stringResource(R.string.watch_add)) }
                     }
                 }
             }
@@ -183,21 +194,15 @@ internal fun WatchlistScreen(visit: Long) {
             }
         }
     }
-    added?.let { name -> AlertDialog(onDismissRequest = { vm.addedTo.value = null },
-        text = { Text(stringResource(R.string.fs_added, name)) },
+        CartSnackbarHost(host, Modifier.align(Alignment.BottomCenter))
+    }
+    added?.let { result -> AlertDialog(onDismissRequest = { vm.addedTo.value = null },
+        text = { Text(stringResource(if (result.duplicate) R.string.list_added_duplicate else R.string.fs_added, result.listName)) },
         confirmButton = { TextButton(onClick = { vm.addedTo.value = null }) { Text(stringResource(R.string.form_back)) } }) }
     if (edit && (editingId == null || editing != null)) TermDialog(editing, state, { edit = false }) { text, chains ->
         vm.save(editing?.copy(rev = editingRev), text, chains); edit = false
     }
-    deleting?.let { term -> AlertDialog(onDismissRequest = { deleting = null },
-        text = { Text(stringResource(R.string.watch_delete, term.text)) },
-        confirmButton = { TextButton(onClick = { vm.delete(term); deleting = null }) { Text(stringResource(R.string.card_delete)) } },
-        dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.card_cancel)) } }) }
-    if (prompt) AlertDialog(onDismissRequest = { vm.prompt.value = false }, text = { Text(stringResource(R.string.watch_prompt)) },
-        confirmButton = { TextButton(onClick = { vm.prompt.value = false; background(true) }) { Text(stringResource(R.string.watch_enable)) } },
-        dismissButton = { TextButton(onClick = { vm.prompt.value = false }) { Text(stringResource(R.string.watch_only_open)) } })
-    if (error) AlertDialog(onDismissRequest = { vm.error.value = false }, text = { Text(stringResource(R.string.watch_failed)) },
-        confirmButton = { TextButton(onClick = { vm.error.value = false }) { Text(stringResource(R.string.form_back)) } })
+    WatchSaveFeedback(vm) { background(true) }
     viewer?.let { bookmark -> ForegroundFlyers { flyers ->
         // Opening is a user gesture. Fetch a missing image through the normal viewer and then show the bookmark.
         val key = FlyerKey(requireNotNull(bookmark.getString("chain")), requireNotNull(bookmark.getString("branch")),

@@ -6,12 +6,25 @@ import android.app.Instrumentation
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Process
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
@@ -21,6 +34,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cz.cartkit.app.MainActivity
 import cz.cartkit.app.R
 import cz.cartkit.app.appearanceStore
+import cz.cartkit.app.cards.CardStorage
+import cz.cartkit.app.cards.Page
 import cz.cartkit.app.cards.CardsViewModel
 import cz.cartkit.app.lists.ListStorageRule
 import cz.cartkit.shared.ItemSource
@@ -32,6 +47,8 @@ import cz.cartkit.shared.ocr.OcrPort
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Before
@@ -107,6 +124,12 @@ class FlyerScreensTest {
         ui.onNode(matcher).performClick()
     }
     private fun waitFor(condition: () -> Boolean) = ui.waitUntil(10_000, condition)
+    /** Closing a viewer needs the test thread to keep Compose running while the block waits for its lock. */
+    private fun awaitIo(block: suspend () -> Unit) {
+        val job = CoroutineScope(Dispatchers.IO).async { block() }
+        try { waitFor { job.isCompleted } } finally { job.cancel() }
+        runBlocking { job.await() }
+    }
     private fun expect(text: String) = waitFor { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun openCard(id: Uuid) = ui.runOnIdle { ViewModelProvider(ui.activity)[CardsViewModel::class.java].open(id) }
     private fun leaveCard() = ui.runOnIdle { ViewModelProvider(ui.activity)[CardsViewModel::class.java].back() }
@@ -115,6 +138,132 @@ class FlyerScreensTest {
         ui.onNodeWithTag("flyer-list").performTouchInput { swipeDown() }
     }
     private fun listCalls() = env.requests.count { "/overview?" in it }
+
+    @Test fun downloadedSearchResolvesSparsePagesWithoutBookmarkMode() {
+        env.pageNumbers = listOf(2, 7)
+        env.productPage = 7
+        runBlocking { env.services.preferences.edit { it[selectionKey] = setOf("lidl") } }
+        tab(R.string.flyers)
+        expect(env.title)
+        waitFor { ui.onAllNodesWithTag("flyer-list").fetchSemanticsNodes().isNotEmpty() }
+        val key = FlyerKey("lidl", "", "test-one")
+        runBlocking {
+            env.service.withViewer(key) { /* Cache only the page descriptions. */ }
+            env.unnumberedProduct = true
+            val result = FlyerItemsLoader(env.service).load(key, ItemsTrigger.USER_FLYER_ACTIONS) as FlyerActions.Available
+            assertNull(result.items.single().page)
+            env.unnumberedProduct = false
+        }
+        val requests = env.requests.toList()
+        ui.onNodeWithContentDescription(label(R.string.fl_search_downloaded)).performClick()
+        expect(label(R.string.fl_search_help))
+        expect(label(R.string.fl_search_coverage, 1, 1))
+        val field = ui.onNode(hasSetTextAction())
+        field.performTextReplacement("sedma")
+        expect("Sedmá zahrada")
+        expect("Lidl · ${env.title}")
+        assertEquals(requests, env.requests.toList())
+        ui.onNode(hasText("Sedmá zahrada") and hasClickAction()).performClick()
+        val second = label(R.string.fl_page_desc, 2, 2)
+        waitFor { ui.onAllNodesWithContentDescription(second).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(env.requests.any { it.endsWith("/test/7") })
+        ui.onNode(hasClickAction() and hasContentDescription(label(R.string.form_back)) and
+            hasAnyAncestor(hasAnyDescendant(hasContentDescription(label(R.string.fl_jump))))).performClick()
+        field.performTextReplacement("susenka")
+        expect(env.productName)
+        ui.onNode(hasText(env.productName) and hasClickAction()).performClick()
+        val first = label(R.string.fl_page_desc, 1, 2)
+        waitFor { ui.onAllNodesWithContentDescription(first).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(env.requests.any { it.endsWith("/test/2") })
+    }
+
+    @Test fun emptyCacheFailureAndFirstSuccessfulEmptyResponseHaveDifferentBaselines() = runBlocking {
+        val prefs = env.services.seen
+        val row = FlyerMeta("shared/id", env.title, "2026-12-01", "2026-12-10", null)
+        val day = "2026-12-04"
+        suspend fun inspect(chain: String, branch: String, rows: List<FlyerMeta>, success: Boolean) =
+            prefs.newFlyers(chain, branch, rows, 2L.takeIf { success }, day)
+        // Neither the initial read nor a failure receipt contains a success timestamp.
+        env.offline = true
+        model.read()
+        model.refresh(setOf("lidl")) { _, _ -> }
+        assertNull(storage.repo.flyers.lastSuccess("lidl", ""))
+        assertTrue(inspect("lidl", "", listOf(row), true).isEmpty())
+        // Now try a previously unseen branch through the real foreground publication path.
+        model.choose("kaufland", model.state.value.chains.single { it.id == "kaufland" }.stores!!.stores.first())
+        model.select("kaufland", true)
+        env.offline = false
+        env.sourceIds = emptyList()
+        model.refresh(setOf("kaufland")) { _, _ -> }
+        assertNotNull(storage.repo.flyers.lastSuccess("kaufland", "9101"))
+        env.sourceIds = listOf("test-one")
+        env.now.addAndGet(86_400_000)
+        model.refresh(setOf("kaufland")) { _, _ -> }
+        assertEquals(setOf("test-one"), model.state.value.chains.single { it.id == "kaufland" }.newIssues)
+        assertTrue(inspect("globus", "north", emptyList(), true).isEmpty())
+        assertEquals(setOf(row.id), inspect("globus", "north", listOf(row), true))
+        prefs.markFlyerOpened("globus", "north", row)
+        val renewed = row.copy(token = "new", cover = "https://example.invalid/cover")
+        assertTrue(inspect("globus", "north", listOf(renewed), true).isEmpty())
+        assertEquals(setOf(row.id), inspect("globus", "north", listOf(renewed.copy(from = day)), true))
+        assertTrue(inspect("globus", "south", listOf(row), true).isEmpty())
+        assertTrue(inspect("rossmann", "", listOf(row), true).isEmpty())
+        prefs.awaitFirstFlyerList("rossmann", "", 2L)
+        assertTrue(inspect("rossmann", "", listOf(row), true).isEmpty())
+        val firstDownload = row.copy(id = "fresh")
+        assertTrue(prefs.newFlyers("rossmann", "", listOf(firstDownload), 3L, day).isEmpty())
+        assertEquals(setOf("later"), prefs.newFlyers("rossmann", "", listOf(row.copy(id = "later")), 4L, day))
+        prefs.newFlyers("globus", "north", emptyList(), null, "2026-12-11")
+        assertFalse(prefs.data.first().asMap().containsValue(row.to))
+        assertEquals(setOf(row.id), inspect("globus", "north", listOf(row), true))
+    }
+
+    @Test fun unreadableBadgeStoreLeavesTheOverviewAndViewerUsable() = runBlocking {
+        env.service.refresh("lidl", setOf("lidl"), manual = false)
+        val key = FlyerKey("lidl", "", "test-one")
+        env.service.withViewer(key) {}
+        val store = object : DataStore<Preferences> by env.services.seen {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                throw java.io.IOException("badge")
+        }
+        val model = FlyersViewModel(env.now::get) { env.services.copy(seen = store) }
+        model.read()
+        val row = model.state.value.chains.single { it.id == "lidl" }
+        assertEquals(env.title, row.rows.single().name)
+        assertTrue(row.newIssues.isEmpty())
+        ui.runOnIdle { model.bindViewer(key) }
+        model.view(key, cachedOnly = true) { pages ->
+            assertEquals(listOf(1, 2, 3, 4), (pages as FlyerResult.Success).value.map { it.number })
+        }
+        ui.runOnIdle { model.closeViewer() }
+    }
+
+    @Test fun newCoverIsAnnouncedOnCardAndTabUntilTheViewerOpens() {
+        runBlocking { env.services.preferences.edit { it[selectionKey] = setOf("lidl") } }
+        tab(R.string.flyers)
+        expect(env.title)
+        ui.onNodeWithText(label(R.string.fl_new)).assertDoesNotExist()
+        waitFor { ui.onAllNodesWithTag("flyer-list").fetchSemanticsNodes().isNotEmpty() }
+        env.sourceIds = listOf("second")
+        env.now.addAndGet(86_400_000)
+        runBlocking { model.refresh(setOf("lidl")) { _, _ -> } }
+        val badge = hasClickAction() and hasText(env.title) and hasText(label(R.string.fl_new))
+        waitFor { ui.onAllNodes(badge).fetchSemanticsNodes().isNotEmpty() }
+        tab(R.string.cards)
+        openCard(lidl)
+        ui.onNode(badge).performScrollTo().performClick()
+        waitFor { model.state.value.chains.single { it.id == "lidl" }.newIssues.isEmpty() }
+        ui.onNode(hasContentDescription(label(R.string.form_back)) and hasAnyAncestor(isDialog())).performClick()
+        awaitIo {
+            model.clearCache()
+            env.sourceIds = listOf("second", "third")
+            env.now.addAndGet(86_400_000)
+            model.refresh(setOf("lidl")) { _, _ -> }
+        }
+        val reloaded = model.state.value.chains.single { it.id == "lidl" }
+        assertEquals(setOf("second", "third"), reloaded.rows.map { it.id }.toSet())
+        assertEquals(setOf("third"), reloaded.newIssues)
+    }
 
     @Test fun expiredFlyerDisappearsAtPragueMidnightWithoutAnotherRequest() {
         val midnight = env.end.plusDays(1).atStartOfDay(java.time.ZoneId.of("Europe/Prague")).toInstant().toEpochMilli()
@@ -345,7 +494,7 @@ class FlyerScreensTest {
         click(R.string.fs_add)
         expect(label(R.string.fs_added, target.name))
         click(R.string.fs_show)
-        expect(label(R.string.item_input))
+        waitFor { ui.onAllNodesWithContentDescription(label(R.string.item_input)).fetchSemanticsNodes().isNotEmpty() }
         expect("Ovesné vločky")
         assertEquals(target.id, storage.repo.listItems().single().listId)
     }
@@ -374,6 +523,10 @@ class FlyerScreensTest {
         assertNull(current.target)
         ui.onNodeWithText(label(R.string.list_new_for, "Sadová")).performScrollTo().performClick()
         expect(target.name)
+        val radio = SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role,
+            androidx.compose.ui.semantics.Role.RadioButton)
+        ui.onNode(hasText(label(R.string.list_new_for, "Sadová")) and radio).assertIsSelected()
+        ui.onNode(hasText(target.name) and radio).assertIsNotSelected()
         ui.onNodeWithText(template.name).assertDoesNotExist()
         ui.onNodeWithText(target.name).performClick()
         ui.activityRule.scenario.recreate()
@@ -404,8 +557,17 @@ class FlyerScreensTest {
         val origin = image.fetchSemanticsNode().positionInRoot
         image.performTouchInput { doubleClick(center / 2f) }
         waitFor { image.fetchSemanticsNode().positionInRoot.x < origin.x }
+        // A restored item can link to an issue that this phone has not opened yet.
+        runBlocking {
+            env.services.seen.edit { prefs ->
+                prefs.asMap().keys.filter { it.name.startsWith("seen/") }.forEach { prefs.remove(it) }
+            }
+            model.read()
+        }
+        assertEquals(setOf("test-one"), model.state.value.chains.single { it.id == "lidl" }.newIssues)
         click(R.string.fs_backlink)
         waitFor { ui.onAllNodesWithContentDescription(second).fetchSemanticsNodes().isNotEmpty() }
+        waitFor { model.state.value.chains.single { it.id == "lidl" }.newIssues.isEmpty() }
         assertEquals(before, env.requests.toList())
         // The list toolbar behind the photo dialog has its own Back action.
         // Since 1.1 the viewer toolbar has a Back icon; the "page gone" dialog keeps its Back text button.
@@ -466,6 +628,9 @@ class FlyerScreensTest {
         expect(label(R.string.fs_add))
         click(R.string.fs_add)
         waitFor { storage.repo.listItems().size == 2 }
+        val targetId = storage.repo.listItems().map { it.listId }.distinct().single()
+        expect(label(R.string.list_added_duplicate, requireNotNull(storage.repo.shoppingList(targetId)).name))
+        expect(label(R.string.fs_show))
         assertTrue(storage.repo.listItems().all { it.source == ItemSource.FLYER_ITEM && it.offerPriceMinor == 2350L })
         assertEquals(before.size + 1, env.requests.size)
     }
@@ -971,10 +1136,11 @@ class FlyerScreensTest {
         withBrowser { intents ->
             for ((index, id) in ids.withIndex()) {
                 openCard(cards.getValue(id))
-                val button = if (id == "dm") R.string.fl_dm_web else R.string.fl_web
+                val button = if (id == "teta") R.string.fl_web else R.string.fl_short_web
                 expect(label(button))
                 if (id == "teta") expect(label(R.string.fl_missing_recipe, 3))
-                ui.onNodeWithContentDescription(label(button)).performScrollTo().performClick()
+                val description = if (id == "teta") label(button) else label(R.string.fl_web_for, label(button), "Testov $id")
+                ui.onNodeWithContentDescription(description).performScrollTo().performClick()
                 waitFor { intents.size == index + 1 }
                 assertEquals(Intent.ACTION_VIEW, intents.last().action)
                 assertEquals(runBlocking { withContext(Dispatchers.IO) { model.webUrl(id) } }, intents.last().dataString)
@@ -985,6 +1151,8 @@ class FlyerScreensTest {
         openCard(custom)
         expect("U studny")
         ui.onNodeWithText(label(R.string.fl_web)).assertDoesNotExist()
+        ui.onNodeWithText(label(R.string.fl_short_web)).assertDoesNotExist()
+        ui.onNodeWithText(label(R.string.fl_short_screenshot)).assertDoesNotExist()
         ui.onNodeWithText(label(R.string.fl_kupi_open)).assertDoesNotExist()
         leaveCard()
         tab(R.string.flyers)
@@ -1000,13 +1168,70 @@ class FlyerScreensTest {
         assertTrue(env.requests.isEmpty())
     }
 
+    @Test fun compactWebActionsWrapAtDoubleFontScaleAndOpenTheCard() {
+        val store = "Zkušební samoobsluha"
+        val id = card(store, "albert")
+        cz.cartkit.app.cards.CardStorage.changed()
+        val cards = ui.runOnIdle { ViewModelProvider(ui.activity)[CardsViewModel::class.java] }
+        waitFor { cards.state.value.rows.any { it.card.id == id } }
+        runBlocking { env.services.preferences.edit { it[selectionKey] = emptySet() } }
+        tab(R.string.flyers)
+        expect(store)
+        ui.onNodeWithContentDescription(label(R.string.open_card)).performScrollTo().performClick()
+        waitFor { cards.state.value.page == cz.cartkit.app.cards.Page.DETAIL && cards.state.value.selected == id }
+        ui.onNodeWithContentDescription(label(R.string.fl_web_for, label(R.string.fl_short_web), store))
+            .performScrollTo().assertIsDisplayed()
+
+        val opened = java.util.concurrent.atomic.AtomicReference<String>()
+        val picked = java.util.concurrent.atomic.AtomicInteger()
+        ui.runOnIdle {
+            ui.activity.setContent {
+                val density = Density(LocalDensity.current.density, fontScale = 2f)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    var detail by remember { mutableStateOf(false) }
+                    cz.cartkit.app.ui.theme.NakupyTheme(cz.cartkit.app.Appearance(), false) {
+                        Column(Modifier.width(270.dp).then(if (detail) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+                            FlyerListing("albert", false, all = if (detail) ({ _: String -> }) else null,
+                                screenshot = { picked.incrementAndGet() }, openCard = {
+                                    opened.set(it)
+                                    detail = true
+                                })
+                        }
+                    }
+                }
+            }
+        }
+        val web = label(R.string.fl_short_web)
+        val screenshot = label(R.string.fl_short_screenshot)
+        val webButton = ui.onNodeWithContentDescription(label(R.string.fl_web_for, web, store))
+        val pickButton = ui.onNodeWithContentDescription(label(R.string.fl_web_for, screenshot, store))
+        expect(store)
+        ui.onAllNodesWithText(store).assertCountEquals(1)
+        for (detail in listOf(false, true)) {
+            if (detail) {
+                ui.onNodeWithContentDescription(label(R.string.open_card)).performScrollTo().performClick()
+                assertEquals("albert", opened.get())
+                ui.onNodeWithText(store).assertDoesNotExist()
+            }
+            webButton.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            pickButton.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            val first = webButton.fetchSemanticsNode().boundsInRoot
+            val second = pickButton.fetchSemanticsNode().boundsInRoot
+            assertTrue(first.bottom <= second.top || first.right <= second.left)
+            pickButton.performClick()
+        }
+        assertEquals(2, picked.get())
+    }
+
     @Test fun webTabFiltersByCardAndSettingsOfferSevenChoices() {
         card("U kašny", "albert")
         tab(R.string.flyers)
         expect(label(R.string.fl_web_only))
         expect("U kašny")
         ui.onNodeWithText("Tesco").assertDoesNotExist()
-        ui.onNodeWithText(label(R.string.fl_dm_web)).assertDoesNotExist()
+        val dm = cz.cartkit.shared.chain.ChainCatalog.entries.single { it.id == "dm" }.name
+        for (action in listOf(R.string.fl_short_web, R.string.fl_short_screenshot))
+            ui.onNodeWithContentDescription(label(R.string.fl_web_for, label(action), dm)).assertDoesNotExist()
         tab(R.string.settings)
         ui.onNodeWithText(label(R.string.fl_settings)).performScrollTo().performClick()
         expect(label(R.string.fl_dm_web))
@@ -1093,4 +1318,213 @@ class FlyerScreensTest {
                 assertFalse("Unexpected flyer data in process log", marker in if (checkBranch) output else interval)
         } finally { proc.destroy() }
     }
+
+    @Test fun backFromFlyersDuringCardOpenLeavesWalletOnGrid() {
+        val cards = ui.runOnIdle { ViewModelProvider(ui.activity)[CardsViewModel::class.java] }
+        synchronized(CardStorage) {
+            for (id in listOf(globus, custom)) {
+                storage.repo.markCardUsed(id)
+                storage.repo.editCard(id) { it.copy(lastUsedAt = 1_000L) }
+            }
+            CardStorage.changed()
+        }
+        val before = storage.walletUsage()
+        assertNull(before.lastUsedAt.getValue(lidl))
+        assertNull(before.openings[lidl.toString()])
+        assertEquals(lidl, before.recentOrder.last())
+        runBlocking { env.services.preferences.edit { it[selectionKey] = setOf("lidl") } }
+        waitFor { ui.onAllNodesWithTag("cards-grid").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("cards-grid").assertIsDisplayed()
+        tab(R.string.flyers)
+        expect(env.title)
+        val button = ui.onNode(hasContentDescription(label(R.string.open_card)) and hasClickAction())
+        val open = requireNotNull(button.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                open()
+                assertTrue(cards.state.value.busy)
+                ui.activity.onBackPressedDispatcher.onBackPressed()
+            }
+        }
+        waitFor { !cards.state.value.busy }
+        ui.runOnIdle {
+            assertEquals(Page.GRID, cards.state.value.page)
+            assertNull(cards.state.value.selected)
+        }
+        ui.onNodeWithTag("cards-grid").assertIsDisplayed()
+        assertEquals(before, storage.walletUsage())
+        ui.onNodeWithTag("frequent-cards").assertDoesNotExist()
+
+        // This is the first accepted use of the third store.
+        tab(R.string.flyers)
+        expect(env.title)
+        button.performScrollTo().performClick()
+        waitFor { cards.state.value.selected == lidl && !cards.state.value.busy }
+        ui.onNode(hasText(label(R.string.cards)) and hasClickAction()).assertIsSelected()
+        assertEquals(Page.DETAIL, cards.state.value.page)
+        ui.onNodeWithContentDescription(label(R.string.card_more_actions)).assertIsDisplayed()
+        assertNull(cards.state.value.previousUse)
+        ui.onNodeWithText(label(R.string.card_used_today)).assertDoesNotExist()
+        val after = storage.walletUsage()
+        assertEquals(before.openings + (lidl.toString() to 1L), after.openings)
+        assertNotNull(after.lastUsedAt.getValue(lidl))
+        assertEquals(lidl, after.recentOrder.first())
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor { ui.onAllNodesWithTag("frequent-cards").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("frequent-cards").assertIsDisplayed()
+    }
+
+    @Test fun openingSearchCancelsPendingCardOpen() {
+        val models = ui.runOnIdle { ViewModelProvider(ui.activity) }
+        val cards = ui.runOnIdle { models[CardsViewModel::class.java] }
+        val nav = ui.runOnIdle { models[cz.cartkit.app.HomeNavigation::class.java] }
+        runBlocking { env.services.preferences.edit { it[selectionKey] = setOf("lidl") } }
+        tab(R.string.flyers)
+        expect(env.title)
+        val before = storage.walletUsage()
+        fun click(description: Int) = requireNotNull(ui.onNode(hasContentDescription(label(description)) and hasClickAction())
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val open = click(R.string.open_card)
+        val search = click(R.string.fl_search_downloaded)
+        ui.runOnIdle {
+            synchronized(CardStorage) {
+                open()
+                assertTrue(cards.state.value.busy)
+                search()
+            }
+        }
+        waitFor { !cards.state.value.busy }
+        ui.runOnIdle {
+            assertEquals(cz.cartkit.app.Tab.FLYERS, nav.tab.value)
+            assertEquals(Page.GRID, cards.state.value.page)
+            assertNull(cards.state.value.selected)
+        }
+        ui.onNode(hasSetTextAction()).assertIsDisplayed()
+        assertEquals(before, storage.walletUsage())
+    }
+
+    @Test fun pickingScreenshotCancelsPendingCardOpen() {
+        synchronized(CardStorage) { card("U kašny", "albert"); CardStorage.changed() }
+        runBlocking { for (id in IN_APP_FLYER_CHAINS) model.select(id, false) }
+        val models = ui.runOnIdle { ViewModelProvider(ui.activity) }
+        val cards = ui.runOnIdle { models[CardsViewModel::class.java] }
+        val nav = ui.runOnIdle { models[cz.cartkit.app.HomeNavigation::class.java] }
+        waitFor { cards.state.value.rows.any { it.store.chainId == "albert" } }
+        tab(R.string.flyers)
+        val description = label(R.string.fl_web_for, label(R.string.fl_short_screenshot), "U kašny")
+        waitFor { ui.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        val before = storage.walletUsage()
+        fun click(description: String) = requireNotNull(ui.onNode(hasContentDescription(description) and hasClickAction())
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val open = click(label(R.string.open_card))
+        val pick = click(description)
+        cz.cartkit.app.lists.withCancelledPhotoPicker { launches ->
+            ui.runOnIdle {
+                synchronized(CardStorage) {
+                    open()
+                    assertTrue(cards.state.value.busy)
+                    pick()
+                }
+            }
+            waitFor { !cards.state.value.busy }
+            assertEquals(1, launches.get())
+        }
+        ui.runOnIdle {
+            assertEquals(cz.cartkit.app.Tab.FLYERS, nav.tab.value)
+            assertEquals(Page.GRID, cards.state.value.page)
+            assertNull(cards.state.value.selected)
+        }
+        assertEquals(before, storage.walletUsage())
+    }
+
+    @Test fun searchKeepsItsVisibleRowDuringReplacementAndHidesHitsFromAnotherQuery() {
+        runBlocking {
+            env.services.preferences.edit { it[selectionKey] = setOf("lidl") }
+            model.read()
+        }
+        val meta = FlyerMeta("issue", "Původní", "2026-12-01", "2099-12-31", null)
+        val state = model.state.value
+        val screen = mutableStateOf(state.copy(chains = state.chains.map {
+            if (it.id == "lidl") it.copy(rows = listOf(meta)) else it
+        }))
+        val day = mutableStateOf("2026-12-10")
+        data class Request(val branches: Map<String, String>, val query: String,
+                           val replies: Channel<FlyerSearchResult> = Channel(Channel.UNLIMITED))
+        val requests = CopyOnWriteArrayList<Request>()
+        ui.runOnIdle {
+            ui.activity.setContent {
+                cz.cartkit.app.ui.theme.NakupyTheme(cz.cartkit.app.Appearance(), false) {
+                    SearchContent(model, screen.value, day.value, observe = { branches, query, _ -> flow {
+                        val call = Request(branches, query)
+                        requests += call
+                        try { for (result in call.replies) emit(result) }
+                        finally { call.replies.cancel() }
+                    } }) {}
+                }
+            }
+        }
+        fun request(query: String, chains: Set<String>): Request {
+            waitFor { requests.any { it.query == query && it.branches.keys == chains } }
+            return requests.last { it.query == query && it.branches.keys == chains }
+        }
+        val field = ui.onNode(hasSetTextAction())
+        field.performTextReplacement("máslo")
+        val call = request("máslo", setOf("lidl"))
+        val key = FlyerKey("lidl", "", "issue")
+        val hits = (1..40).map { FlyerSearchHit(key, "Původní", "Máslo $it", it, null, "page/$it") }
+        call.replies.trySend(FlyerSearchResult(hits, 1, 1, false)).getOrThrow()
+        expect("Máslo 1")
+        val scroll = ui.onNode(hasScrollToIndexAction())
+        scroll.performScrollToIndex(20)
+        val anchor = ui.onNodeWithText("Máslo 20")
+        val top = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        ui.runOnIdle { screen.value = screen.value.copy(bytes = screen.value.bytes + 1) }
+        ui.waitForIdle()
+        assertEquals(1, requests.count { it.query == "máslo" })
+        ui.runOnIdle { screen.value = screen.value.copy(selected = setOf("lidl", "teta")) }
+        val replacement = request("máslo", setOf("lidl", "teta"))
+        assertEquals(top, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        val inserted = hits.first().copy(label = "Máslo nové", entryId = "new")
+        replacement.replies.trySend(FlyerSearchResult((listOf(inserted) + hits).map {
+            it.copy(flyerName = "Doplněno")
+        }, 1, 1, false)).getOrThrow()
+        expect("Lidl · Doplněno")
+        assertEquals(top, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        scroll.performScrollToIndex(0)
+        expect("Máslo nové")
+        ui.runOnIdle { day.value = "2026-12-11" }
+        waitFor { requests.count { it.query == "máslo" && "teta" in it.branches } == 2 }
+        ui.onNodeWithText("Máslo nové").assertDoesNotExist()
+        val nextDay = requests.last()
+        nextDay.replies.trySend(FlyerSearchResult(hits, 1, 1, false)).getOrThrow()
+        expect("Máslo 1")
+        ui.runOnIdle { screen.value = screen.value.copy(selected = setOf("teta")) }
+        request("máslo", setOf("teta"))
+        ui.onNodeWithText("Máslo 1").assertDoesNotExist()
+        ui.runOnIdle { screen.value = screen.value.copy(selected = setOf("lidl", "teta")) }
+        waitFor { requests.count { it.query == "máslo" && it.branches.keys == setOf("lidl", "teta") } == 3 }
+        requests.last().replies.trySend(FlyerSearchResult(hits, 1, 1, false)).getOrThrow()
+        expect("Máslo 1")
+        field.performTextReplacement("čaj")
+        request("čaj", setOf("lidl", "teta"))
+        ui.onNodeWithText("Máslo 1").assertDoesNotExist()
+
+        fun selectStore(id: String) {
+            val branch = storage.repo.selectBranch("globus", id, "Testov")
+            ui.runOnIdle {
+                screen.value = screen.value.copy(selected = setOf("globus"), chains = screen.value.chains.map {
+                    if (it.id == "globus") it.copy(branch = branch, rows = listOf(meta)) else it
+                })
+            }
+        }
+        selectStore("9001")
+        val north = request("čaj", setOf("globus"))
+        val tea = FlyerSearchHit(FlyerKey("globus", "9001", meta.id), meta.name, "Čaj Sever", 2, null, "page/2")
+        north.replies.trySend(FlyerSearchResult(listOf(tea), 1, 1, false)).getOrThrow()
+        expect("Čaj Sever")
+        selectStore("9002")
+        waitFor { requests.any { it.branches == mapOf("globus" to "9002") } }
+        ui.onNodeWithText("Čaj Sever").assertDoesNotExist()
+    }
+
 }

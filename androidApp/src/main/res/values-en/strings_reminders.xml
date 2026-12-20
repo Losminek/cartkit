@@ -10,7 +10,6 @@
     <string name="reminder_add">Add reminder</string>
     <string name="reminder_rule">Weekly reminder</string>
     <string name="reminder_error">Could not load or save the change. Check the current rule and try again.</string>
-    <string name="reminder_delete_question">Delete reminder?</string>
     <string name="reminder_time">Reminder time</string>
     <string name="reminder_clock">Use clock face</string>
     <string name="reminder_keyboard">Use keyboard</string>

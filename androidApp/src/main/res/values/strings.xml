@@ -17,13 +17,14 @@
     <string name="orchid">Orchidej</string>
     <string name="graphite">Grafit</string>
     <string name="dynamic">Dynamické</string>
-    <string name="pure_black">Čistě černá v tmavém režimu</string>
+    <string name="pure_black">Čistě černá</string>
     <string name="settings_io_error">Nastavení vzhledu se nepodařilo načíst nebo uložit.</string>
     <string name="card_brightness">Zvýšit jas při zobrazení karty</string>
     <string name="card_failed">Akci se nepodařilo dokončit. Zkontrolujte obrázek a dostupné místo nebo to zkuste znovu.</string>
     <string name="card_draft_conflict">Karta se mezitím změnila, například obnovou zálohy. Otevřete ji znovu.</string>
+    <string name="card_draft_conflict_kept">Karta se mezitím změnila, například obnovou zálohy. Rozepsané údaje najdete v přehledu karet.</string>
     <string name="card_required">Toto pole je povinné.</string>
-    <string name="card_date_invalid">Zadejte platné datum ve tvaru RRRR-MM-DD.</string>
+    <string name="card_date_invalid">Vyberte platné datum, nebo ho vymažte.</string>
     <string name="card_no_code">Na obrázku se nepodařilo najít kód.</string>
     <string name="card_unsupported">Tento formát kódu aplikace nepodporuje.</string>
     <string name="card_number_only_scan">Číslo je načtené. Tento kód nelze vykreslit. Ke kartě můžete přidat fotku.</string>
@@ -32,7 +33,7 @@
     <string name="camera_allow">Povolit kameru</string>
     <string name="camera_settings">Nastavení aplikace</string>
     <string name="form_back">Zpět</string>
-    <string name="card_manual">Ručně</string>
+    <string name="card_manual">Zadat ručně</string>
     <string name="card_gallery">Z obrázku</string>
     <string name="torch_on">Zapnout svítilnu</string>
     <string name="torch_off">Vypnout svítilnu</string>
@@ -45,7 +46,7 @@
     <string name="move_down">Níž</string>
     <string name="choose_store">Vyberte obchod</string>
     <string name="other_store">Jiný obchod</string>
-    <string name="card_scan">Skenovat</string>
+    <string name="card_scan">Naskenovat</string>
     <string name="choose_code">Vyberte kód z obrázku</string>
     <string name="card_cancel">Zrušit</string>
     <string name="order_recent">Oblíbené a naposledy použité</string>
@@ -68,7 +69,7 @@
     <string name="number_copied">Zkopírováno</string>
     <string name="card_number">Číslo karty</string>
     <string name="card_format">Formát kódu</string>
-    <string name="card_format_auto_hint">Formát se rozpozná z čísla nebo hodnoty kódu. Pokud kód u pokladny nepůjde načíst, zvol formát podle původní karty.</string>
+    <string name="card_format_auto_hint">Formát se rozpozná z čísla nebo hodnoty kódu. Pokud kód u pokladny nepůjde načíst, zvolte formát podle původní karty.</string>
     <string name="no_barcode">Karta pouze s číslem</string>
     <string name="barcode_value">Hodnota kódu</string>
     <string name="barcode_default">Prázdné pole použije číslo karty.</string>
@@ -78,7 +79,7 @@
     <string name="barcode_empty">Zadejte hodnotu kódu.</string>
     <string name="barcode_encoding">Hodnotu nelze uložit ve zvoleném kódování.</string>
     <string name="card_note">Poznámka</string>
-    <string name="card_date">Platnost do (RRRR-MM-DD)</string>
+    <string name="card_date">Platnost do</string>
     <string name="tile_style">Vzhled dlaždice</string>
     <string name="tile_logo">Logo</string>
     <string name="tile_photo">Fotka karty</string>
@@ -91,7 +92,6 @@
     <string name="favorite_remove">Odebrat z oblíbených</string>
     <string name="card_edit">Upravit</string>
     <string name="card_delete">Smazat</string>
-    <string name="card_confirm_delete">Smazat kartu včetně jejích fotek?</string>
     <string name="photo_cleanup">Část nepoužívaných fotek se nepodařilo odstranit. Úklid se zopakuje při dalším otevření.</string>
     <string name="swatch_green">Zelená</string>
     <string name="swatch_blue">Modrá</string>
@@ -159,7 +159,6 @@
     <string name="template_create">Vytvořit</string>
     <string name="template_create_from">Vytvořit ze šablony %1$s</string>
     <string name="template_actions">Možnosti šablony</string>
-    <string name="template_delete_confirm">Smazat šablonu %1$s?</string>
     <string name="template_limit">Lze uložit nejvýše 50 šablon.</string>
     <string name="list_budget_menu">Rozpočet…</string>
     <string name="list_budget">Rozpočet</string>
@@ -190,7 +189,6 @@
     <string name="list_unarchive">Vrátit z archivu</string>
     <string name="list_reuse">Použít znovu</string>
     <string name="list_rename">Přejmenovat</string>
-    <string name="list_delete_confirm">Smazat seznam „%1$s“ se všemi položkami?</string>
     <string name="list_more">Možnosti seznamu</string>
     <string name="list_failed">Změnu se nepodařilo uložit. Zkontrolujte zadané hodnoty a volné místo.</string>
     <string name="list_conflict">Položka se mezitím změnila. Otevřete úpravu znovu.</string>
@@ -359,4 +357,5 @@
     <string name="list_aisle_confirm_chain">Zapomenout pořadí pro obchod %1$s a pro všechny prodejny jeho řetězce?</string>
     <string name="list_aisle_confirm_all">Smazat naučená pořadí a údaje o průběhu nákupů ve všech obchodech?</string>
     <string name="list_aisle_order">Pořadí podle obchodu · nákupů: %d</string>
+    <string name="pure_black_dark_only">Jen v tmavém režimu</string>
 </resources>

@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -29,8 +31,8 @@ import cz.cartkit.app.R
 import cz.cartkit.app.ui.theme.*
 
 sealed interface FlyerValidity {
-    data class Current(val until: String) : FlyerValidity
-    data class Upcoming(val from: String) : FlyerValidity
+    data class Current(val until: String, val fullDate: String = until) : FlyerValidity
+    data class Upcoming(val from: String, val fullDate: String = from) : FlyerValidity
     data object EndsToday : FlyerValidity
 }
 
@@ -42,6 +44,22 @@ fun ValidityChip(validity: FlyerValidity, modifier: Modifier = Modifier) {
         is FlyerValidity.Upcoming -> Triple(stringResource(R.string.validity_starts, validity.from), colors.info, colors.infoSoft)
         FlyerValidity.EndsToday -> Triple(stringResource(R.string.validity_ends_today), colors.warn, colors.warnSoft)
     }
+    val spoken = when (validity) {
+        is FlyerValidity.Current -> stringResource(R.string.valid_until, validity.fullDate)
+        is FlyerValidity.Upcoming -> stringResource(R.string.validity_starts, validity.fullDate)
+        FlyerValidity.EndsToday -> label
+    }
+    ValidityChipContent(validity, label, spoken, ink, soft, modifier)
+}
+
+@Composable
+internal fun WarningValidityChip(label: String, modifier: Modifier = Modifier) {
+    val colors = LocalCartColors.current
+    ValidityChipContent(FlyerValidity.EndsToday, label, label, colors.warn, colors.warnSoft, modifier)
+}
+
+@Composable
+private fun ValidityChipContent(validity: FlyerValidity, label: String, spoken: String, ink: Color, soft: Color, modifier: Modifier) {
     Row(modifier.background(soft, CartShapes.material.extraSmall).heightIn(min = 24.dp)
         .padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -64,15 +82,16 @@ fun ValidityChip(validity: FlyerValidity, modifier: Modifier = Modifier) {
                 }
             }
         })
-        Text(label, color = ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val semantics = if (spoken == label) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(spoken) }
+        Text(label, semantics, color = ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun FlyerCover(title: String, storeName: String, storeColor: Color, preview: ImageBitmap?,
                validity: FlyerValidity, onClick: () -> Unit, modifier: Modifier = Modifier,
-               logo: ImageBitmap? = null) {
+               logo: ImageBitmap? = null, isNew: Boolean = false) {
     val colors = LocalCartColors.current
     val openLabel = stringResource(R.string.flyer_open_for_store, storeName)
     Column(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).width(112.dp)
@@ -98,6 +117,9 @@ fun FlyerCover(title: String, storeName: String, storeColor: Color, preview: Ima
                     }
                 }
             }
+            if (isNew) Text(stringResource(R.string.fl_new), Modifier.align(Alignment.TopEnd)
+                .background(colors.infoSoft, CartShapes.material.extraSmall).padding(horizontal = 6.dp),
+                color = colors.info, style = MaterialTheme.typography.labelMedium)
         }
         Text(title, style = NakupyType.listDetail, fontWeight = FontWeight.Bold,
             maxLines = 2, overflow = TextOverflow.Ellipsis)

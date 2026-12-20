@@ -1,0 +1,15 @@
+<resources>
+    <string name="card_discard_title">Discard changes?</string>
+    <string name="card_discard_text">Unsaved details and photos of the unfinished card will be deleted.</string>
+    <string name="card_discard">Discard</string>
+    <string name="card_keep_editing">Keep editing</string>
+    <string name="card_draft_banner">Unfinished card · %1$s</string>
+    <string name="card_draft_unnamed">Unfinished card</string>
+    <string name="card_draft_continue">Continue</string>
+    <string name="card_draft_photo_missing">Some photos of the unfinished card could not be loaded. Everything else was kept.</string>
+    <string name="card_draft_detached">The original card has been changed or deleted. Your edits will be saved as a new card. Photos stored with the original card were not copied.</string>
+    <string name="card_draft_detached_photo">The original card has been changed or deleted. Your edits will be saved as a new card. Photos stored with the original card were not copied, and some new photos could not be loaded.</string>
+    <string name="card_date_none">Not set</string>
+    <string name="card_date_clear">Clear</string>
+    <string name="card_date_clear_label">Clear the expiry date</string>
+</resources>

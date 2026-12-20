@@ -1,0 +1,15 @@
+<resources>
+    <string name="card_discard_title">Zahodit změny?</string>
+    <string name="card_discard_text">Neuložené údaje a fotky rozepsané karty se smažou.</string>
+    <string name="card_discard">Zahodit</string>
+    <string name="card_keep_editing">Pokračovat v úpravách</string>
+    <string name="card_draft_banner">Rozepsaná karta · %1$s</string>
+    <string name="card_draft_unnamed">Rozepsaná karta</string>
+    <string name="card_draft_continue">Pokračovat</string>
+    <string name="card_draft_photo_missing">Některou fotku rozepsané karty se nepodařilo načíst. Ostatní údaje zůstaly.</string>
+    <string name="card_draft_detached">Původní karta se mezitím změnila nebo smazala. Rozepsané údaje uložíte jako novou kartu. Fotky uložené u původní karty se nepřenesly.</string>
+    <string name="card_draft_detached_photo">Původní karta se mezitím změnila nebo smazala. Rozepsané údaje uložíte jako novou kartu. Fotky uložené u původní karty se nepřenesly a některou novou fotku se nepodařilo načíst.</string>
+    <string name="card_date_none">Neuvedeno</string>
+    <string name="card_date_clear">Vymazat</string>
+    <string name="card_date_clear_label">Vymazat datum platnosti</string>
+</resources>

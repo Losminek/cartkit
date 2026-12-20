@@ -4,9 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,9 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import cz.cartkit.app.Appearance
+import cz.cartkit.app.setAppearanceContent
 import cz.cartkit.app.R
-import cz.cartkit.app.ui.theme.NakupyTheme
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.shared.model.ShoppingList
 import kotlin.uuid.Uuid
@@ -58,28 +55,26 @@ class ListWidgetConfigActivity : ComponentActivity() {
                 }
             }
         }
-        setContent {
+        setAppearanceContent { _, _, _ ->
             var saving by remember { mutableStateOf(false) }
-            NakupyTheme(Appearance(), isSystemInDarkTheme()) {
-                Scaffold { insets ->
-                    Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
-                        Text(stringResource(R.string.widget_select), style = MaterialTheme.typography.headlineSmall)
-                        val lists = choices.value
-                        when {
-                            lists == null -> CircularProgressIndicator()
-                            lists.isEmpty() -> Text(stringResource(R.string.widget_create_first))
-                            else -> LazyColumn {
-                                items(lists, key = { it.id.toString() }) { list ->
-                                    TextButton(enabled = !saving, modifier = Modifier.fillMaxWidth(), onClick = {
-                                        saving = true
-                                        lifecycleScope.launch {
-                                            if (bind(id, list.id)) {
-                                                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-                                            }
-                                            finish()
+            Scaffold { insets ->
+                Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
+                    Text(stringResource(R.string.widget_select), style = MaterialTheme.typography.headlineSmall)
+                    val lists = choices.value
+                    when {
+                        lists == null -> CircularProgressIndicator()
+                        lists.isEmpty() -> Text(stringResource(R.string.widget_create_first))
+                        else -> LazyColumn {
+                            items(lists, key = { it.id.toString() }) { list ->
+                                TextButton(enabled = !saving, modifier = Modifier.fillMaxWidth(), onClick = {
+                                    saving = true
+                                    lifecycleScope.launch {
+                                        if (bind(id, list.id)) {
+                                            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                                         }
-                                    }) { Text(list.name) }
-                                }
+                                        finish()
+                                    }
+                                }) { Text(list.name) }
                             }
                         }
                     }

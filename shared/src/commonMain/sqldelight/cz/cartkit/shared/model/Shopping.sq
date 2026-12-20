@@ -196,7 +196,7 @@ insertCard:
 INSERT INTO card VALUES ?;
 
 recordCardUse:
-UPDATE card SET lastUsedAt = :used, updatedAt = :stamp, rev = rev + 1
+UPDATE card SET lastUsedAt = :used
 WHERE id = :id AND rev = :rev AND deletedAt IS NULL;
 
 allCardUsage:
@@ -299,6 +299,12 @@ UPDATE shoppingList SET createdAt = 0, name = '', kind = 'FREE', storeId = NULL,
     template = 0, budgetMinor = NULL
 WHERE deletedAt IS NOT NULL AND id = coalesce(:target, id);
 
+restoreDeletedList:
+UPDATE shoppingList SET createdAt = :createdAt, updatedAt = :stamp, deletedAt = NULL, rev = rev + 1,
+    name = :name, kind = :kind, storeId = :storeId, date = :date, archived = :archived, branchId = :branchId,
+    template = :template, budgetMinor = :budgetMinor
+WHERE id = :id AND rev = :rev AND deletedAt IS NOT NULL;
+
 insertListItem:
 INSERT INTO listItem VALUES ?;
 
@@ -388,11 +394,31 @@ WHERE deletedAt <= :cutoff;
 itemHistory:
 SELECT * FROM listItem WHERE text <> '' ORDER BY updatedAt DESC, id LIMIT :rowLimit;
 
+storePurchaseHistory:
+SELECT * FROM listItem
+WHERE checked = 1 AND deletedAt IS NULL AND text <> '' AND listId IN (
+    SELECT id FROM shoppingList WHERE storeId = :storeId AND deletedAt IS NULL AND template = 0
+)
+ORDER BY updatedAt DESC, id LIMIT :rowLimit;
+
+remainingNames:
+SELECT text FROM listItem WHERE listId = ? AND checked = 0 AND deletedAt IS NULL;
+
+moveRemainingItem:
+UPDATE listItem SET listId = :target, position = :position, updatedAt = :stamp, rev = rev + 1
+WHERE id = :id AND listId = :source AND rev = :rev AND checked = 0 AND deletedAt IS NULL;
+
 restoreItemVersion:
 UPDATE listItem SET position = :position, deletedAt = NULL, updatedAt = :stamp, rev = rev + 1,
     photoPath = :photoPath, thumbnailPath = :thumbnailPath, photoSha256 = :photoSha256, photoSource = :photoSource
 WHERE id = :id AND rev = :rev AND deletedAt IS NOT NULL
     AND listId IN (SELECT id FROM shoppingList WHERE deletedAt IS NULL AND archived = 0);
+
+-- Unlike restoreItemVersion this also serves archived lists and templates, whose parent returns in the same transaction.
+restoreItemWithList:
+UPDATE listItem SET deletedAt = NULL, updatedAt = :stamp, rev = rev + 1,
+    photoPath = :photoPath, thumbnailPath = :thumbnailPath, photoSha256 = :photoSha256, photoSource = :photoSource
+WHERE id = :id AND rev = :rev AND listId = :listId AND deletedAt IS NOT NULL;
 
 tombstoneItemVersion:
 UPDATE listItem SET deletedAt = :deletedAt, updatedAt = :stamp, rev = rev + 1

@@ -2,6 +2,7 @@ package cz.cartkit.app
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.MutablePreferences
@@ -22,7 +23,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
@@ -67,20 +71,35 @@ internal fun readAppearance(preferences: Preferences) = Appearance(
     logos = preferences[logoPreference] ?: true,
 )
 
-class AppearanceViewModel(app: Application) : AndroidViewModel(app) {
-    private val store = app.appearanceStore
+class AppearanceViewModel internal constructor(app: Application, private val store: DataStore<Preferences>,
+    private val retryDelayMillis: Long = 250L) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, app.appearanceStore)
+
+    private val subscription = MutableStateFlow(0L)
+    private var readFailed = false
 
     private val writeError = MutableStateFlow(false)
 
-    val appearance = store.data.retryWhen { error, attempt ->
+    private fun read() = store.data.retryWhen { error, attempt ->
         if (error !is IOException || attempt >= 3) return@retryWhen false
-        delay(250L * (attempt + 1))
+        delay(retryDelayMillis * (attempt + 1))
         true
-    }.map(::readAppearance).catch { error ->
+    }.map(::readAppearance).onEach { readFailed = false }.catch { error ->
         if (error !is IOException) throw error
+        readFailed = true
         emit(Appearance(ioError = true, logos = false))
-    }.combine(writeError) { saved, failed -> saved.copy(ioError = saved.ioError || failed) }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val appearance = subscription.flatMapLatest { read() }.combine(writeError) { saved, failed -> saved.copy(ioError = saved.ioError || failed) }
         .pendingFirstAppearance(viewModelScope)
+
+    fun retryFailedRead() {
+        if (readFailed) {
+            readFailed = false
+            subscription.update { it + 1 }
+        }
+    }
 
     private val resetFailed = MutableStateFlow(false)
     internal val aisleResetFailed = resetFailed.asStateFlow()
@@ -109,6 +128,7 @@ class AppearanceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 store.edit { change(it) }
+                retryFailedRead()
                 writeError.value = false
             } catch (_: IOException) {
                 writeError.value = true

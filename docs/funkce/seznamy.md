@@ -14,10 +14,26 @@
   Při chybějící fotce nebo miniatuře se položka vrátí bez médií. Obnova zálohy čekající vrácení ruší.
 - Našeptávač vychází z posledních 2 000 položek historie. Nabídne nejvýš osm textů, vynechá
   nenakoupené položky tohoto seznamu a při výběru doplní poslední kategorii.
+  U seznamu obchodu mají přednost jeho nákupy včetně archivu. Pro prvních 2 000 nákupů
+  obchodu se počítají jen živé odškrtnuté položky živých seznamů mimo šablony. Zbývající
+  místa doplní globální historie, která zahrnuje i dosud nevyčištěné smazané položky.
+- Ručně zadaný název se při odeslání porovná s nenakoupenými položkami seznamu po vyčištění
+  mezer a bez rozlišení velikosti písmen a diakritiky. Při shodě lze zvolit **Přidat i tak**.
+  Po odeslání lze hned psát a odeslat další položku. Při shodě se název s množstvím a fotkou
+  vrátí do prázdného pole. Pokud už píšete další položku, její obsah zůstane v poli a volba
+  **Přidat i tak** přidá původní položku. Stejnou kontrolou názvu projdou také předvyplněný
+  návrh, naposledy koupená položka a jedna sdílená textová položka.
+  Z letáku, Hlídání a sdíleného obrázku se i shodná položka uloží samostatně se svými údaji
+  a aplikace na shodu upozorní.
+- Odškrtnutí v detailu doprovází krátká haptická odezva podle nastavení systému.
+- Při archivaci seznamu se zbylými položkami lze archivaci zrušit,
+  uložit seznam do archivu i se zbývajícími položkami nebo je přesunout do jiného aktivního seznamu.
+  Nově vytvořený cíl přebírá druh a obchod nebo datum zdroje. Přesun zachová UUID, cenu, fotku
+  i odkaz na leták. Nakoupené položky a rozpočet zůstanou v archivu.
 - **Fotka u položky (D17):** ke každé položce jde přidat, vyměnit nebo odebrat jednu fotku, aby
   bylo v obchodě jasné, který produkt přesně koupit. Viz §1a.
-- Položky archivovaného seznamu jsou jen ke čtení. Celý seznam lze z archivu smazat po
-  stejném potvrzení jako aktivní seznam. Smazání uloží tombstone a nenabízí akci „Vrátit“.
+- Položky archivovaného seznamu jsou jen ke čtení. Celý seznam lze z archivu smazat
+  stejně jako aktivní seznam (níže).
   „Použít znovu“ vytvoří seznam stejného typu, u denního nabídne datum.
   Aktivní položky zkopíruje v pořadí pozic jako nenakoupené, s novými UUID, vlastními kopiemi
   fotografií a zdrojem MANUAL. Odkaz na leták se do kopie nepřenáší.
@@ -41,6 +57,17 @@ vymaže také naučená pořadí prodejen celého řetězce. Nastavení → Sezn
 pořadí vymaže učení všech obchodů včetně rozpracovaných nákupů. Položky a stav košíku
 zůstanou v seznamu. Pořadí se počítá pouze v telefonu a nepřenáší se zálohou.
 
+### Smazání a Vrátit (D60)
+
+Seznam, šablona, připomenutí, hlídaný výraz i karta se smažou hned, bez potvrzovacího dialogu.
+Snackbar pak asi 10 sekund nabízí **Vrátit**. Otočení obrazovky nabídku zachová, odchod z obrazovky ji ukončí.
+Další smazání stejného druhu nabídku nahradí.
+
+- Seznam nebo šablona se vrátí se všemi položkami, které měly v okamžiku smazání, včetně pořadí, cen a fotek.
+  Dříve smazané položky zůstanou smazané. Když fotka mezitím chybí, položka se vrátí bez ní.
+- Vrácení je nová změna: zvýší `rev` a `updatedAt`, aby při sloučení vyhrálo nad smazáním.
+- Když se záznam mezitím změnil, obchod zmizel nebo se mezitím obnovila záloha, aplikace nic nezmění a napíše proč.
+
 ### Šablony nákupů (D50)
 
 V menu detailu seznamu vyberte **Uložit jako šablonu**. Název se předvyplní podle seznamu.
@@ -55,7 +82,7 @@ Sekce **Šablony** je nad aktivními seznamy a řadí názvy bez ohledu na velik
 U obchodu s aktivním seznamem přidá jen položky, které mezi nenakoupenými chybějí podle názvu.
 Jinak vznikne nový seznam s rozpočtem šablony. Denní seznam dostane dnešní datum v Praze.
 Položky se kopírují jako nenakoupené s vlastními fotkami, bez cen a bez odkazu na leták.
-Dlouhým podržením karty lze šablonu přejmenovat nebo po potvrzení smazat.
+Dlouhým podržením karty lze šablonu přejmenovat nebo smazat (Vrátit viz výše).
 
 ### Odhad ceny seznamu a rozpočet (D52)
 
@@ -114,7 +141,9 @@ platnosti, které zůstane zachované i po odebrání ceny.
 - Import rozdělí víceřádkový text na řádky, převede tabulátory na mezery, vyčistí řídicí znaky
   a přeskočí prázdné řádky. První holý řádek před odrážkami je název, samotný holý řádek je
   položka. Příliš dlouhé řádky se započítají mezi přeskočené. Limit je 65 536 znaků a 500 položek.
-  Bez jediné položky se náhled neotevře. Potvrzení přidá položky do zvoleného nebo nového seznamu.
+  Bez jediné položky se náhled neotevře. Náhled uvádí počet shod pro vybraný cíl včetně opakování uvnitř importu.
+  Výchozí volba je „Přeskočit shodné“. „Přidat vše“ zachová i opakované řádky. Při potvrzení
+  se shody přepočítají nad aktuálními položkami a přijaté řádky si ponechají stav košíku.
 - QR v1 má např. tvar `{"f":"nakupy-seznam","v":1,"n":"Výlet","i":[{"t":"Čaj","q":"2","u":"ks","c":1}]}`.
   Množství, jednotka a příznak nákupu jsou volitelné. Hranice pro vytvoření QR je 1 200 B UTF-8.
   Při překročení lze zvolit jen nenakoupené nebo sdílet text. Prázdný výběr nemá QR.

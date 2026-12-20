@@ -1,0 +1,12 @@
+<resources>
+    <string name="list_deleted">List deleted.</string>
+    <string name="template_deleted">Template deleted.</string>
+    <string name="watch_deleted">Watched term deleted.</string>
+    <string name="reminder_deleted">Reminder deleted.</string>
+    <string name="undo_changed">This can no longer be restored. The data has changed since.</string>
+    <string name="undo_store_gone">Cannot be restored. The store is no longer in the app.</string>
+    <string name="undo_template_limit">The template cannot be restored. You already have 50.</string>
+    <string name="undo_term_limit">The term cannot be restored. You already watch 50.</string>
+    <string name="undo_term_exists">The term cannot be restored. You already watch the same one.</string>
+    <string name="undo_without_photo">Restored. A photo file is missing.</string>
+</resources>

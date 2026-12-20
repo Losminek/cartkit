@@ -1,5 +1,8 @@
 package cz.cartkit.shared.watch
 
+import cz.cartkit.shared.DeletionUndo
+import cz.cartkit.shared.FieldLimits
+import cz.cartkit.shared.backup.canAdvanceVersion
 import cz.cartkit.shared.backup.successorTime
 import cz.cartkit.shared.db.NakupyDatabase
 import cz.cartkit.shared.flyer.FlyerCache
@@ -12,6 +15,13 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+
+data class WatchRead(val read: List<WatchHit>, val remaining: Int)
+
+fun WatchHit.visibleIn(branches: Map<String, String>, today: String) =
+    validTo >= today && branches[chainId] == branchId
+
+class WatchTermDeletion internal constructor(val term: WatchTerm, internal val tombstone: WatchTerm)
 
 class PendingWatchNotice internal constructor(val notice: WatchNotice, internal val fresh: List<WatchHit>)
 
@@ -43,6 +53,7 @@ class WatchRepository internal constructor(private val db: NakupyDatabase, priva
             check(draft.rev == current.rev && draft.id == current.id)
             val filter = if (draft.chains.isEmpty()) emptyList() else draft.chains.split(',')
             val row = current.copy(text = draft.text.trim(), chains = encodeChains(filter), enabled = draft.enabled)
+            if (row == current) return@transactionWithResult current
             require(validTerms(terms().filter { it.id != id } + row))
             writeSuccessor(row)
             q.readTerm(id).executeAsOne()
@@ -63,6 +74,26 @@ class WatchRepository internal constructor(private val db: NakupyDatabase, priva
         if (row.deletedAt != null) return@transaction
         check(expectedRev == null || row.rev == expectedRev)
         writeSuccessor(row.copy(text = DELETED_WATCH_TEXT), deleted = true)
+    }
+
+    /** Deletes the term. Null means that it can no longer have the successor that undo needs. */
+    fun deleteTermForUndo(id: Uuid, expectedRev: Long? = null): WatchTermDeletion? = db.transactionWithResult {
+        val row = q.readTerm(id).executeAsOne()
+        check(row.deletedAt == null)
+        deleteTerm(id, expectedRev)
+        val tombstone = q.readTerm(id).executeAsOne()
+        if (canAdvanceVersion(tombstone.updatedAt, tombstone.rev, now())) WatchTermDeletion(row, tombstone) else null
+    }
+
+    /** The caller runs [matchCache] afterwards. Matches are derived and were removed with the term. */
+    fun undoTermDeletion(deletion: WatchTermDeletion): DeletionUndo = db.transactionWithResult {
+        val tombstone = deletion.tombstone
+        if (q.readTerm(tombstone.id).executeAsOneOrNull() != tombstone) return@transactionWithResult DeletionUndo.CHANGED
+        val active = terms()
+        if (active.size >= FieldLimits.WATCH_TERMS) return@transactionWithResult DeletionUndo.TERM_LIMIT
+        if (!validTerms(active + deletion.term)) return@transactionWithResult DeletionUndo.TERM_EXISTS
+        writeSuccessor(deletion.term.copy(updatedAt = tombstone.updatedAt, rev = tombstone.rev))
+        DeletionUndo.RESTORED
     }
 
     private fun forgetMatches(id: Uuid) {
@@ -142,13 +173,13 @@ class WatchRepository internal constructor(private val db: NakupyDatabase, priva
 
     /** The screen also observes publications made outside the watch engine, e.g. in the viewer. */
     fun hitChanges() = callbackFlow<Unit> {
-        val query = q.hits()
+        val queries = listOf(q.hits(), db.shoppingQueries.allBranches(), q.activeTerms())
         val listener = object : Query.Listener {
             override fun queryResultsChanged() { trySend(Unit) }
         }
-        query.addListener(listener)
+        queries.forEach { it.addListener(listener) }
         trySend(Unit)
-        awaitClose { query.removeListener(listener) }
+        awaitClose { queries.forEach { it.removeListener(listener) } }
     }.conflate()
 
     /** Resolve the displayed identity and write its list item in the same DB transaction. */
@@ -161,12 +192,16 @@ class WatchRepository internal constructor(private val db: NakupyDatabase, priva
             action(current)
         }
 
-    fun markSeen(branches: Map<String, String>, today: String): List<WatchHit> = db.transactionWithResult {
-        val unread = hits().filter { it.seenAt == null && it.validTo >= today && branches[it.chainId] == it.branchId }
+    fun markSeen(branches: Map<String, String>, today: String) = markSeen(branches, today, null).read
+
+    fun markSeen(branches: Map<String, String>, today: String, chain: String?): WatchRead = db.transactionWithResult {
+        val unread = hits().filter { it.seenAt == null && it.visibleIn(branches, today) }
+        val read = unread.filter { chain == null || it.chainId == chain }
         val stamp = now()
-        for (hit in unread) q.markSeen(stamp, hit.termId, hit.chainId, hit.branchId, hit.flyerId, hit.hitKey)
-        unread
+        for (hit in read) q.markSeen(stamp, hit.termId, hit.chainId, hit.branchId, hit.flyerId, hit.hitKey)
+        WatchRead(read, unread.size - read.size)
     }
+
     fun pendingNotice(localHour: Int, branches: Map<String, String>): PendingWatchNotice? {
         val visible = hits().filter { branches[it.chainId] == it.branchId }
         val fresh = visible.filter { !it.baseline && it.notifiedAt == null }

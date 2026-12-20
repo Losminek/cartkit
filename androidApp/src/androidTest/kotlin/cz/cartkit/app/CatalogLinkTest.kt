@@ -60,6 +60,26 @@ class CatalogLinkTest {
         ui.onNodeWithContentDescription(text(R.string.catalog_show_label)).assertDoesNotExist()
     }
 
+    @Test fun offerIsVisibleAgainAfterClosingSearchAtTheTop() {
+        val label = text(R.string.catalog_show_label)
+        fun wait(description: String, present: Boolean = true) = ui.waitUntil(10_000) {
+            ui.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() == present
+        }
+        synchronized(CardStorage) {
+            val other = storage.repo.createStore("Javor", 0xff317567)
+            repeat(30) { storage.repo.createCard(other.id, "J$it", "NONE", "J$it") }
+            CardStorage.changed()
+        }
+        val model = model()
+        ui.waitUntil(10_000) { model.state.value.rows.size == 31 }
+        wait(label)
+        ui.onNodeWithContentDescription(text(R.string.card_search)).performClick()
+        wait(label, present = false)
+        ui.onNodeWithContentDescription(text(R.string.form_back)).performClick()
+        wait(text(R.string.card_search))
+        ui.onNodeWithContentDescription(label).assertIsDisplayed()
+    }
+
     @Test fun notNowPersistsForAFreshViewModelAndOnlyHidesTheOfferedStore() {
         val first = model()
         showOffers()

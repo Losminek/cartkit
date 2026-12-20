@@ -38,6 +38,57 @@ class ListDirectoryTest : ListDb() {
         assertEquals(rows.reversed().take(2000), repo.itemHistory())
     }
 
+    @Test fun storeHistoryPrecedesGlobalEvenWhenFilteredRowsAreNewer() {
+        val shop = repo.createStore("U Lípy", 42)
+        val current = repo.createShoppingList("Dnes", ListKind.STORE, shop.id)
+        val past = repo.createShoppingList("Včera", ListKind.STORE, shop.id)
+        val bought = repo.createListItem(past.id, "Čaj") { it.copy(checked = true, category = "Nápoje") }
+        val template = repo.saveAsTemplate(past, "Šablona") { _, _ -> null }
+        // Also cover a checked item in an imported template and a live child of a tombstoned parent.
+        driver.execute(null, "UPDATE listItem SET checked = 1, text = 'Šablonový' WHERE listId = ?", 1) {
+            bindString(0, template.id.toString())
+        }
+        val removed = repo.createShoppingList("Smazaný", ListKind.STORE, shop.id)
+        repo.createListItem(removed.id, "Zrušený") { it.copy(checked = true) }
+        driver.execute(null, "UPDATE shoppingList SET deletedAt = updatedAt WHERE id = ?", 1) {
+            bindString(0, removed.id.toString())
+        }
+        repo.deleteListItem(repo.createListItem(past.id, "Smazaný") { it.copy(checked = true) }.id)
+        repo.createListItem(past.id, "Nezakoupený")
+        repo.setArchived(past, true)
+        val basket = repo.createListItem(current.id, "Košík") { it.copy(checked = true) }
+        repeat(3) { repo.createListItem(list.id, "Globální") }
+        val priority = repo.storePurchaseHistory(shop.id)
+        assertEquals(setOf(bought.id, basket.id), priority.map { it.id }.toSet())
+        val history = repo.itemHistory()
+        val chips = suggestions(history, repo.itemsForList(current.id), "", priority)
+        assertEquals(setOf("Čaj", "Košík"), chips.take(2).map { it.text }.toSet())
+        assertEquals("Globální", chips[2].text)
+        assertEquals(7, chips.map { it.text }.distinct().size)
+        assertEquals(7, chips.size)
+        assertEquals("Globální", suggestions(history, emptyList(), "").first().text)
+        assertEquals(listOf(Suggestion("Čaj", "Nápoje")), suggestions(history, emptyList(), "caj", priority))
+    }
+
+    @Test fun storePurchaseBeyondTwoThousandOtherStoreRowsIsStillSuggested() {
+        val shop = repo.createStore("První", 42)
+        val other = repo.createStore("Druhý", 43)
+        val target = repo.createShoppingList("Dnes", ListKind.STORE, shop.id)
+        val foreign = repo.createShoppingList("Jinde", ListKind.STORE, other.id)
+        val bought = repo.createListItem(target.id, "Vzácný čaj") { it.copy(checked = true) }
+        val unchecked = List(2000) { i -> bought.copy(id = Uuid.random(), text = "Rýže", checked = false,
+            updatedAt = bought.updatedAt + i + 1) }
+        val newer = List(2000) { i -> bought.copy(id = Uuid.random(), listId = foreign.id, text = "Med",
+            updatedAt = unchecked.last().updatedAt + i + 1) }
+        millis = newer.last().updatedAt
+        val snapshot = repo.snapshot().copy(items = listOf(bought) + unchecked + newer)
+        repo.restore(repo.preview(snapshot, true), "store-history", true) {}
+        val global = repo.itemHistory()
+        assertFalse(global.any { it.id == bought.id })
+        assertEquals(listOf("Vzácný čaj", "Med"), suggestions(global, listOf(bought), "",
+            repo.storePurchaseHistory(shop.id)).map { it.text })
+    }
+
     @Test fun overviewUsesLocalDayAndSeparatesArchive() {
         val today = Instant.parse("2026-12-04T23:30:00Z").atZone(ZoneId.of("Europe/Prague")).toLocalDate().toString()
         val shop = repo.createStore("U Lípy", 42)

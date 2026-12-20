@@ -1,6 +1,13 @@
 package cz.cartkit.app
 
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ViewModelProvider
+import cz.cartkit.app.ui.theme.NakupyTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,14 +34,41 @@ import androidx.compose.ui.unit.dp
 import cz.cartkit.app.backup.BackupSettings
 import cz.cartkit.app.flyers.FlyerSettings
 import cz.cartkit.app.reminders.ReminderSettings
+import cz.cartkit.app.ui.components.CartSnackbarHost
 import cz.cartkit.app.ui.theme.CartShapes
 import cz.cartkit.app.ui.theme.CartSpacing
 import cz.cartkit.app.ui.theme.fixedScheme
 import cz.cartkit.app.update.UpdateSettings
 
+internal fun ComponentActivity.setAppearanceContent(content: @Composable (Appearance, Boolean, AppearanceViewModel) -> Unit) {
+    val settings = ViewModelProvider(this)[AppearanceViewModel::class.java]
+    lifecycle.addObserver(object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) = settings.retryFailedRead()
+    })
+    setContent {
+        val appearance = settings.appearance.collectAsState().value ?: return@setContent
+        val dark = when (appearance.mode) {
+            Mode.SYSTEM -> isSystemInDarkTheme()
+            Mode.DARK -> true
+            Mode.LIGHT -> false
+        }
+        NakupyTheme(appearance, dark) { content(appearance, dark, settings) }
+    }
+}
+
 @Composable
 internal fun AppearanceSettings(appearance: Appearance, settings: AppearanceViewModel, openLicenses: () -> Unit,
                                openFlyers: (String) -> Unit, expandFlyers: Boolean, consumed: () -> Unit) {
+    val snackbar = remember { SnackbarHostState() }
+    Box(Modifier.fillMaxSize()) {
+        SettingsList(appearance, settings, snackbar, openLicenses, openFlyers, expandFlyers, consumed)
+        CartSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun SettingsList(appearance: Appearance, settings: AppearanceViewModel, snackbar: SnackbarHostState, openLicenses: () -> Unit,
+                         openFlyers: (String) -> Unit, expandFlyers: Boolean, consumed: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(CartSpacing.section)) {
         if (appearance.ioError) Text(stringResource(R.string.settings_io_error), color = MaterialTheme.colorScheme.error)
@@ -60,7 +94,8 @@ internal fun AppearanceSettings(appearance: Appearance, settings: AppearanceView
                     PaletteOptions(appearance.palette, settings::setPalette)
                 }
             }
-            SettingSwitch(R.string.pure_black, R.drawable.ic_pure_black, appearance.pureBlack, settings::setPureBlack)
+            SettingSwitch(R.string.pure_black, R.drawable.ic_pure_black, appearance.pureBlack, settings::setPureBlack,
+                enabled = appearance.mode != Mode.LIGHT, subtitle = if (appearance.mode == Mode.LIGHT) R.string.pure_black_dark_only else null)
         }
         SettingGroup(R.string.cards) {
             SettingSwitch(R.string.card_brightness, R.drawable.ic_brightness, appearance.cardBrightness, settings::setCardBrightness)
@@ -70,13 +105,15 @@ internal fun AppearanceSettings(appearance: Appearance, settings: AppearanceView
         SettingGroup(R.string.lists) {
             var confirm by rememberSaveable { mutableStateOf(false) }
             if (settings.aisleResetFailed.collectAsState().value) {
-                Text(stringResource(R.string.list_aisle_failed), color = MaterialTheme.colorScheme.error)
+                SettingRow(R.drawable.ic_lists) {
+                    Text(stringResource(R.string.list_aisle_failed), color = MaterialTheme.colorScheme.error)
+                }
             }
             SettingAction(R.string.list_aisle_reset_all, R.drawable.ic_lists, { confirm = true })
             if (confirm) cz.cartkit.app.lists.AisleResetDialog(stringResource(R.string.list_aisle_confirm_all),
                 dismiss = { confirm = false }, confirm = { confirm = false; settings.resetAllAisleOrders() })
         }
-        SettingGroup(R.string.section_reminders) { ReminderSettings() }
+        SettingGroup(R.string.section_reminders) { ReminderSettings(snackbar) }
         SettingGroup(R.string.backups) { BackupSettings() }
         SettingGroup(R.string.settings_about) {
             UpdateSettings()
@@ -96,7 +133,7 @@ private fun SettingGroup(title: Int, content: @Composable ColumnScope.() -> Unit
 }
 
 @Composable
-private fun SettingRow(icon: Int, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun SettingRow(icon: Int, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(CartShapes.innerRow).background(colors.surfaceContainer)
         .then(modifier).heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -111,9 +148,13 @@ private fun SettingRow(icon: Int, modifier: Modifier = Modifier, content: @Compo
 
 @Composable
 internal fun SettingSwitch(label: Int, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit,
-                           enabled: Boolean = true, modifier: Modifier = Modifier) {
+                           enabled: Boolean = true, modifier: Modifier = Modifier, subtitle: Int? = null) {
     SettingRow(icon, modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)) {
-        Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+            if (subtitle != null) Text(stringResource(subtitle), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

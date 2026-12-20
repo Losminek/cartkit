@@ -17,6 +17,8 @@ Výraz má po ořezu 1–60 znaků a 1–5 tokenů, alespoň jeden o délce dvou
 
 Po přidání, úpravě, opětovném zapnutí nebo obnově změněné verze výrazu proběhne tichá základna nad dostupnou cache. Verzi určuje dvojice `rev` a `updatedAt`. Existující shody se zapíšou jako oznámené. Pozdější shodu rozlišuje výraz, řetězec, prodejna, leták a klíč položky nebo stránky. Nová publikace cache dočasně skryje dotčené shody. Přepočet převezme historii přečtení a oznámení u shod, které trvají.
 
+Smazání výrazu se neptá a nabídne Vrátit (D60). Vrácený výraz má stejné řetězce i zapnutí. Shody se najdou znovu jen ve stažených datech, bez požadavku na síť. Stejně jako po úpravě výrazu mají při této návštěvě značku „Nové“, oznámení nepřijde. Když mezitím vznikl stejný výraz nebo je jich 50, aplikace nic nezmění a napíše proč.
+
 ## Provoz podle D33 a D37
 
 Po úspěšné obnově a při otevření Hlídání se doplní chybějící produkty a texty. Automatický `listCurrent` smí na stejnou prodejnu znovu po 24 h od úspěchu. Nezávislá indexace čeká 15 minut od kontaktu. Bezprostředně pokračovat může stejná dávka pro stejnou publikaci. Všechny přenosy respektují odstup po chybě 1/4/24 h a `Retry-After` nejvýše 24 h.
@@ -33,3 +35,9 @@ Bez pozadí ukazuje nové shody odznak. Se zapnutým pozadím a povolenými ozn�
 - Ověřit stránku, případné zvýraznění a původ položky `WATCHLIST` v seznamu. Prošlá či nahrazená nabídka nesmí zapsat starou cenu.
 - Doze může plánované okno odložit. Doručení závisí také na nastavení Autostartu a správy baterie na telefonu. [Fyzický checklist](../testovani.md)
 - **Backlog po 1.0** zahrnuje OCR index celých stránek, případný FTS a podmínku nabíjení pro tuto výpočetně náročnou práci.
+
+## Hlídané akce u obchodu
+
+V detailu karty a nákupního seznamu obchodu se zobrazí „Hlídané akce“ s počtem platných nabídek pro vybranou prodejnu. Nabídka nalezená přes několik výrazů se počítá jednou a je nová, dokud obsahuje alespoň jednu nepřečtenou shodu. Při nulovém počtu řádek zmizí. Řádek čte lokální stav. Během výměny cache může ukazovat poslední dokončený počet pro tutéž prodejnu.
+
+Klepnutím se otevře Hlídání s filtrem obchodu a obvyklou kontrolou podle D37. Přečtou se jen shody vybraného řetězce. Existující souhrnné oznámení se tiše aktualizuje na zbývající počet. Filtr lze zrušit přímo v Hlídání bez další kontroly letáků. Zpět vrací na původní detail, i po otočení telefonu.

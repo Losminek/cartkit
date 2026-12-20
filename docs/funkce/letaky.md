@@ -27,13 +27,27 @@ Leták lze listovat přes celou obrazovku, přejít na číslo stránky a přibl
 nebo dvojklepnutím až 5×. Při zvětšení tah posouvá obrázek. Návrat z webu i otočení zachová
 stránku. Při chybě nabídne aplikace „Otevřít leták na webu“ s adresou z aktivního katalogu.
 
-U karet Albert a Tesco tlačítko „Otevřít leták na webu“ otevře stránku řetězce,
-u dm vede „Výprodej na webu dm“ přímo na výprodej. V záložce Letáky jsou tyto obchody
+V přehledu i pod kartou mají Albert, Tesco a dm akce „Otevřít web“ a „Přidat ze snímku“.
+U dm vede webový odkaz přímo na výprodej. V záložce Letáky jsou tyto obchody
 v části „Jen na webu“, pokud k nim má uživatel kartu. Chybí-li recept v aktivní sadě,
 aplikace nabídne web řetězce a v diagnostice ukáže číslo vydání.
 U všech deseti známých řetězců může katalog nabídnout také „Otevřít na Kupi.cz“.
 Klepnutí předá stránku akcí externímu prohlížeči. Přepínač v Nastavení → Letáky
 je ve výchozím stavu zapnutý.
+
+### Nové letáky a hledání
+
+Odznak „Nový“ na obálce zmizí po otevření prohlížeče z přehledu, z Hlídání nebo z položky seznamu.
+Při prvním použití jsou uložené letáky tiše označené jako viděné. První úspěšná obnova
+po zapnutí řetězce nebo volbě jiné prodejny také založí výchozí stav. Počítá se i úspěšný prázdný
+seznam a publikace z Hlídání. Vyčištění mezipaměti výchozí stav zachová.
+
+Lupa v záložce prohledá názvy uložených položek a text stažených stránek vybraných řetězců
+a prodejen. Počítadlo zahrnuje všechny platné nabízené letáky s receptem, včetně obrázkových.
+První číslo udává počet letáků s použitelným textem i při nulové shodě. Hledání používá stejná
+pravidla pro slova a diakritiku jako Hlídání a ukáže nejvýše 60 výsledků. Klepnutí otevře
+stránku běžným prohlížečem podle D33. Otevřené hledání přebírá také nově uložený text.
+Při změně prodejny nebo dne vyřadí výsledky mimo aktuální výběr. Výraz se uloží teprve klepnutím na „Hlídat tento výraz“.
 
 ## 2. Vrstvy dat (D5)
 

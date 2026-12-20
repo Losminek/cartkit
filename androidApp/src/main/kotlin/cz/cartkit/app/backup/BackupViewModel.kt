@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cz.cartkit.app.*
@@ -35,6 +36,10 @@ internal fun exportMessage(issue: ExportIssue) = when (issue) {
 
 class BackupViewModel(private val app: Application) : AndroidViewModel(app) {
     private val repo get() = CardStorage.repository(app)
+    internal val history = combine(app.backupHistory.data, CardStorage.version) { prefs, _ ->
+        prefs[lastFullBackup] to (repo.cards().isNotEmpty() || repo.shoppingLists().isNotEmpty())
+    }.flowOn(Dispatchers.IO).catch { if (it !is IOException) throw it }
+
     private val own = NativeZipFormat(TransferPhotoCodec, Clock.System)
     private fun format(catima: Boolean): BackupFormat<File, ImportedData> =
         if (catima) CatimaFormat(TransferPhotoCodec, Clock.System, ZoneId.systemDefault()) else own
@@ -70,24 +75,36 @@ class BackupViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun export(uri: Uri, forCatima: Boolean) = launchTransfer(R.string.export_limit) {
+    fun export(uri: Uri, forCatima: Boolean) = export(forCatima, writeDocument = { zip ->
+        val descriptor = app.contentResolver.openFileDescriptor(uri, "wt") ?: throw IOException()
+        ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
+            try {
+                zip.inputStream().use { it.copyTo(out) }
+                out.flush()
+            } catch (e: Exception) {
+                runCatching { descriptor.closeWithError("Export failed") }
+                throw e
+            }
+        }
+    })
+
+    internal fun export(forCatima: Boolean, writeDocument: (File) -> Unit, now: () -> Long = System::currentTimeMillis,
+                        record: suspend (Long) -> Unit = { time -> app.backupHistory.edit { it[lastFullBackup] = time } }) =
+        launchTransfer(R.string.export_limit) {
         val dir = scratch()
         try {
             val zip = dir.resolve("export.zip")
-            val omitted = synchronized(CardStorage) {
+            val (stamp, omitted) = synchronized(CardStorage) {
+                val time = now()
                 val snapshot = repo.snapshot()
                 val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
-                format(forCatima).export(snapshot, CardStorage.mediaRoot(app), dir, zip, version)
+                time to format(forCatima).export(snapshot, CardStorage.mediaRoot(app), dir, zip, version)
             }
-            val descriptor = app.contentResolver.openFileDescriptor(uri, "wt") ?: throw IOException()
-            ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
-                try {
-                    zip.inputStream().use { it.copyTo(out) }
-                    out.flush()
-                } catch (e: Exception) {
-                    runCatching { descriptor.closeWithError("Export failed") }
-                    throw e
-                }
+            writeDocument(zip)
+            if (!forCatima) {
+                try { withContext(NonCancellable) { record(stamp) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* The output document has already closed successfully. */ }
             }
             mutable.update { it.copy(message = if (omitted == 0) R.string.export_complete else R.string.export_omitted_photos,
                 omittedPhotos = omitted) }

@@ -1,0 +1,5 @@
+<resources>
+    <string name="watch_store_offers">Watched offers: %1$d</string>
+    <string name="watch_store_unread">New: %1$d</string>
+    <string name="watch_store_filter">%1$s · Clear filter</string>
+</resources>

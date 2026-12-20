@@ -1,0 +1,11 @@
+<resources>
+    <string name="fl_new">New</string>
+    <string name="fl_search_downloaded">Search downloaded flyers</string>
+    <string name="fl_search_coverage">Searched %1$d of %2$d flyers</string>
+    <string name="fl_search_help">Opening flyers or using the watchlist adds searchable text. Some flyers contain only images.</string>
+    <string name="fl_search_limit">Showing the first %1$d results. Refine your search.</string>
+    <string name="fl_watch_query">Watch this term</string>
+    <string name="fl_watch_saved">Term added to the watchlist.</string>
+    <string name="fl_short_web">Open website</string>
+    <string name="fl_short_screenshot">Add from screenshot</string>
+</resources>

@@ -11,7 +11,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.view.KeyEvent
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import cz.cartkit.app.ui.theme.fixedScheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -127,6 +134,41 @@ class CardWidgetTest {
         }
         configure(CardWidgetConfigActivity::class.java, card, Intent.ACTION_VIEW) {
             assertEquals(Activity.RESULT_CANCELED, it.awaitResult().resultCode)
+        }
+    }
+
+    @Test fun cardAndListConfigurationRenderSavedDarkOrchidPalette() {
+        val mode = stringPreferencesKey("mode")
+        val palette = stringPreferencesKey("palette")
+        val before = runBlocking { app.appearanceStore.data.first() }
+        val list = storage.repo.createShoppingList("Výlet")
+        val expected = fixedScheme(Palette.ORCHID, true).onSurface.toArgb()
+        fun assertTitleInk(label: Int) {
+            val title = app.getString(label)
+            ready(title)
+            val pixels = ui.onNodeWithText(title).captureToImage().toPixelMap()
+            assertTrue((0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y].toArgb() == expected } })
+        }
+        try {
+            runBlocking { app.appearanceStore.edit { it[mode] = Mode.DARK.name; it[palette] = Palette.ORCHID.name } }
+            configure(ListWidgetConfigActivity::class.java, bind(ListWidgetReceiver::class.java)) { result ->
+                assertTitleInk(R.string.widget_select)
+                ready(list.name)
+                ui.onNodeWithText(list.name).performClick()
+                assertEquals(Activity.RESULT_OK, result.awaitResult().resultCode)
+            }
+            configure(CardWidgetConfigActivity::class.java, bind(CardWidgetReceiver::class.java)) { result ->
+                assertTitleInk(CardWidgetKind.SINGLE.choose)
+                ready(names.first())
+                ui.onNodeWithText(names.first()).performClick()
+                assertEquals(Activity.RESULT_OK, result.awaitResult().resultCode)
+            }
+        } finally {
+            runBlocking {
+                app.appearanceStore.edit { prefs ->
+                    for (key in listOf(mode, palette)) before[key]?.let { prefs[key] = it } ?: prefs.remove(key)
+                }
+            }
         }
     }
 

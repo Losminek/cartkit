@@ -4,9 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,12 +18,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import cz.cartkit.app.Appearance
+import cz.cartkit.app.setAppearanceContent
 import cz.cartkit.app.R
 import cz.cartkit.app.cards.CardStorage
 import cz.cartkit.app.cards.activeStoreCards
 import cz.cartkit.app.lists.widget.ownsWidget
-import cz.cartkit.app.ui.theme.NakupyTheme
 import cz.cartkit.shared.card.StoreCard
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +68,7 @@ abstract class CardSelectionActivity internal constructor(private val kind: Card
         // Loaded outside the composition's effect context; Compose UI tests did not resume it reliably.
         val loaded = mutableStateOf<Choices?>(null)
         lifecycleScope.launch { CardStorage.version.collect { loaded.value = choices(id) } }
-        setContent {
+        setAppearanceContent { _, _, _ ->
             val options = loaded.value
             var edited by rememberSaveable(id) { mutableStateOf<String?>(null) }
             var saving by remember { mutableStateOf(false) }
@@ -85,39 +82,37 @@ abstract class CardSelectionActivity internal constructor(private val kind: Card
                     finish()
                 }
             }
-            NakupyTheme(Appearance(), isSystemInDarkTheme()) {
-                Scaffold { insets ->
-                    Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
-                        Text(stringResource(kind.choose), style = MaterialTheme.typography.headlineSmall)
-                        val choices = options
-                        if (choices == null) {
-                            CircularProgressIndicator()
-                        } else {
-                            val active = choices.rows.mapTo(mutableSetOf()) { it.card.id }
-                            val selected = (edited?.let(kind::parse) ?: choices.previous).filter(active::contains)
-                            if (active.isEmpty()) Text(stringResource(R.string.m6_add_first))
-                            LazyColumn(Modifier.weight(1f)) {
-                                items(choices.rows, key = { it.card.id.toString() }) { (card, store) ->
-                                    if (kind == CardWidgetKind.SINGLE) {
-                                        TextButton(onClick = { finishSelection(listOf(card.id)) }, enabled = !saving,
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(store.name) }
-                                    } else {
-                                        val checked = card.id in selected
-                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                            .toggleable(checked, enabled = !saving && (checked || selected.size < kind.limit),
-                                                role = Role.Checkbox, onValueChange = { on ->
-                                                    edited = (if (on) selected + card.id else selected - card.id).joinToString(",")
-                                                }), verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(checked, onCheckedChange = null)
-                                            Text(store.name, Modifier.padding(start = 12.dp))
-                                        }
+            Scaffold { insets ->
+                Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
+                    Text(stringResource(kind.choose), style = MaterialTheme.typography.headlineSmall)
+                    val choices = options
+                    if (choices == null) {
+                        CircularProgressIndicator()
+                    } else {
+                        val active = choices.rows.mapTo(mutableSetOf()) { it.card.id }
+                        val selected = (edited?.let(kind::parse) ?: choices.previous).filter(active::contains)
+                        if (active.isEmpty()) Text(stringResource(R.string.m6_add_first))
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(choices.rows, key = { it.card.id.toString() }) { (card, store) ->
+                                if (kind == CardWidgetKind.SINGLE) {
+                                    TextButton(onClick = { finishSelection(listOf(card.id)) }, enabled = !saving,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(store.name) }
+                                } else {
+                                    val checked = card.id in selected
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .toggleable(checked, enabled = !saving && (checked || selected.size < kind.limit),
+                                            role = Role.Checkbox, onValueChange = { on ->
+                                                edited = (if (on) selected + card.id else selected - card.id).joinToString(",")
+                                            }), verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked, onCheckedChange = null)
+                                        Text(store.name, Modifier.padding(start = 12.dp))
                                     }
                                 }
                             }
-                            if (kind == CardWidgetKind.FAVORITES) {
-                                Button(onClick = { finishSelection(selected) }, enabled = selected.isNotEmpty() && !saving,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.card_save)) }
-                            }
+                        }
+                        if (kind == CardWidgetKind.FAVORITES) {
+                            Button(onClick = { finishSelection(selected) }, enabled = selected.isNotEmpty() && !saving,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.card_save)) }
                         }
                     }
                 }

@@ -679,6 +679,42 @@ class TransferTest {
         assertFalse(target.exists())
     }
 
+    @Test fun useOnlyMergeKeepsCompleteLocalCardPhotoBytes() {
+        val data = fixture()
+        val card = data.cards.first { it.frontPhotoPath != null }
+        val path = requireNotNull(card.frontPhotoPath)
+        val main = root.resolve(path)
+        val thumb = PhotoFiles(root).thumbnail(main)
+        val used = card.copy(lastUsedAt = clock.now().toEpochMilliseconds())
+        val remote = data.copy(cards = data.cards.map { if (it.id == card.id) used else it })
+        val zip = dir.resolve("photos.zip")
+        backup.export(remote, root, scratch(), zip, "test")
+        val incoming = backup.read(zip, scratch())
+        for ((file, size) in listOf(main to 7, thumb to 3)) {
+            check(ImageIO.write(BufferedImage(size, size, BufferedImage.TYPE_INT_RGB), "jpg", file))
+        }
+        val expected = listOf(main.readBytes(), thumb.readBytes())
+        val files = RestoreFiles(root, repo)
+        files.apply(repo.preview(incoming.snapshot, false), incoming, false)
+        assertContentEquals(expected[0], main.readBytes())
+        assertContentEquals(expected[1], thumb.readBytes())
+    }
+
+    @Test fun mergeRepairsIncompleteCardPairFromVerifiedZip() {
+        val data = fixture()
+        val path = requireNotNull(data.cards.first { it.frontPhotoPath != null }.frontPhotoPath)
+        val main = root.resolve(path)
+        val thumb = PhotoFiles(root).thumbnail(main)
+        val zip = dir.resolve("photos.zip")
+        backup.export(data, root, scratch(), zip, "test")
+        val incoming = backup.read(zip, scratch())
+        Files.delete(main.toPath())
+        thumb.writeText("remaining local thumbnail")
+        RestoreFiles(root, repo).apply(repo.preview(incoming.snapshot, false), incoming, false)
+        assertContentEquals(incoming.files.getValue(path).readBytes(), main.readBytes())
+        assertContentEquals(incoming.files.getValue(thumb.relativeTo(root).invariantSeparatorsPath).readBytes(), thumb.readBytes())
+    }
+
     @Test fun mergePersistsVersionsAndPreservesDependentMedia() {
         val before = fixture()
         val originalFiles = hashes(root)

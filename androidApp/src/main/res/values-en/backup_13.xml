@@ -1,0 +1,12 @@
+<resources>
+    <string name="backup_last">Last backup</string>
+    <string name="backup_never_here">No backup on this phone yet</string>
+    <string name="backup_today">Today</string>
+    <string name="backup_yesterday">Yesterday</string>
+    <plurals name="backup_days_ago">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
+    <string name="backup_recommend">We recommend making a new backup.</string>
+    <string name="backup_file_prefix">cartkit-backup</string>
+</resources>

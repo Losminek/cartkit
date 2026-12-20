@@ -84,7 +84,7 @@ class AisleDisplayTest {
     }
 
     private fun orderSwitch(): SemanticsNodeInteraction {
-        node(hasText(ui.activity.getString(R.string.item_input)) and hasSetTextAction())
+        node(hasContentDescription(ui.activity.getString(R.string.item_input)) and hasSetTextAction())
         node(hasScrollToIndexAction()).performScrollToNode(switch)
         return node(switch)
     }

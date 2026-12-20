@@ -35,14 +35,14 @@ class RestoreFiles(private val root: File, private val repo: ShoppingRepository)
               afterSwitch: () -> Unit = {}): Boolean {
         recover()
         val token = Uuid.random().toString()
-        val localKeys = photoKeys(plan.before, root)
-        val remoteKeys = photoKeys(imported.snapshot, root)
-        val useRemote = if (replace) remoteKeys else {
-            // Immutable filenames can occur on both sides. A full record tie retains local bytes.
+        val localPhotos = photoPairs(plan.before, root)
+        val remotePhotos = photoPairs(imported.snapshot, root)
+        val useRemote = if (replace) remotePhotos else {
+            // A newer use time alone does not select incoming card photos.
             val beforeCards = plan.before.cards.associateBy { it.id }
             val beforeItems = plan.before.items.associateBy { it.id }
-            photoKeys(plan.after.copy(cards = plan.after.cards.filter { beforeCards[it.id] != it },
-                items = plan.after.items.filter { beforeItems[it.id] != it }), root).intersect(remoteKeys)
+            photoPairs(plan.after.copy(cards = plan.after.cards.filter { beforeCards[it.id]?.sameContentAs(it) != true },
+                items = plan.after.items.filter { beforeItems[it.id] != it }), root).intersect(remotePhotos)
         }
         val next = journal.resolve("next")
         check(journal.mkdirs())
@@ -55,9 +55,19 @@ class RestoreFiles(private val root: File, private val repo: ShoppingRepository)
                 Files.createDirectories(target.toPath().parent)
                 Files.copy(source.toPath(), target.toPath())
             }
-            for (key in photoKeys(plan.after, root)) {
-                val source = if (key in useRemote || key !in localKeys) imported.files.getValue(key) else root.resolve(key)
-                stage(key, source)
+            for (photo in photoPairs(plan.after, root)) {
+                val main = root.resolve(photo.path)
+                val thumb = root.resolve(photo.thumb)
+                // Membership also checks the winning item's hash against the verified input.
+                val fromBackup = photo in useRemote || photo !in localPhotos ||
+                    (photo in remotePhotos && (!main.isFile || !thumb.isFile))
+                if (fromBackup) {
+                    stage(photo.path, imported.files.getValue(photo.path))
+                    stage(photo.thumb, imported.files.getValue(photo.thumb))
+                } else {
+                    stage(photo.path, main)
+                    stage(photo.thumb, thumb)
+                }
             }
             journal.resolve("token").writeText(token)
             move(journal.resolve("token"), journal.resolve("ready"))

@@ -95,4 +95,9 @@ data class PreparedPhoto(private val folder: File) {
     val image get() = File(folder, "image.jpg")
     val thumb get() = File(folder, "thumb.jpg")
     fun discard() = folder.deleteRecursively()
+    internal fun movedTo(directory: File) = PreparedPhoto(directory.resolve(folder.name))
+    internal fun move(target: PreparedPhoto) {
+        java.nio.file.Files.move(folder.toPath(), target.folder.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+    internal fun nameIn(directory: File) = folder.name.takeIf { folder.parentFile == directory }
 }

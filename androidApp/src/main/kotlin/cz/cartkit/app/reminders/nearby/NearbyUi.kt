@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -45,7 +47,7 @@ internal fun NearbyBanner(visible: Boolean, openList: (Uuid?) -> Unit, openCard:
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(stringResource(R.string.nearby_banner, banner.store.name),
-                modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
             FlowRow {
                 if (banner.hasList) TextButton(onClick = { openList(banner.listId) }) {
                     Text(stringResource(R.string.reminder_open_list))

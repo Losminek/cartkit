@@ -14,7 +14,7 @@ class FlyerToListTest : ListDb() {
 
     @Test fun uncachedProductKeepsItsPageAndAreaWithoutAPhoto() {
         val product = draft.copy(page = 2, area = NormRect(.25, .25, .5, .5), productPageMissing = true)
-        val row = useCase.add(list.id, product, "Lípa", "Zboží")
+        val row = useCase.add(list.id, product, "Lípa", "Zboží").item
         assertNull(row.photoPath)
         assertEquals(FlyerRef("f", 2, .25, .25, .75, .75, "lidl", "01"), row.flyerRef())
         assertFailsWith<IllegalArgumentException> {
@@ -25,14 +25,14 @@ class FlyerToListTest : ListDb() {
 
     @Test fun defaultsAndNewLists() {
         assertNull(useCase.defaultList("lidl"))
-        val free = useCase.add(null, draft, "Lípa", "Zboží")
+        val free = useCase.add(null, draft, "Lípa", "Zboží").item
         assertEquals("Lípa", repo.shoppingList(free.listId)?.name)
         assertEquals(ListKind.FREE, repo.shoppingList(free.listId)?.kind)
         val store = repo.createStore("U Lípy", 42).let { repo.editStore(it.id) { row -> row.copy(chainId = "lidl") } }
         millis++
         val older = repo.createShoppingList("Menší", ListKind.STORE, storeId = store.id)
         millis++
-        val fresh = repo.shoppingList(useCase.add(null, draft, "Lípa", "Zboží").listId)!!
+        val fresh = repo.shoppingList(useCase.add(null, draft, "Lípa", "Zboží").item.listId)!!
         assertEquals(store.id, fresh.storeId)
         millis++
         repo.createShoppingList("Poslední")
@@ -63,7 +63,7 @@ class FlyerToListTest : ListDb() {
     }
 
     @Test fun fieldsSurviveEditsUndoAndBackup() {
-        val added = useCase.add(list.id, draft.copy(name = "?!", quantity = "2.5"), "Lípa", "Položka z letáku Lípa")
+        val added = useCase.add(list.id, draft.copy(name = "?!", quantity = "2.5"), "Lípa", "Položka z letáku Lípa").item
         assertEquals("Položka z letáku Lípa", added.text)
         val other = repo.createShoppingList("Další")
         val edited = repo.editListItem(added.id) { it.copy(text = "Upraveno") }
@@ -107,7 +107,7 @@ class FlyerToListTest : ListDb() {
         assertFailsWith<IllegalArgumentException> {
             useCase.add(list.id, draft.copy(area = NormRect(.1, .2, .3, .4), page = 2), "Test", "Zboží")
         }
-        val row = useCase.add(list.id, draft, "Test", "Zboží")
+        val row = useCase.add(list.id, draft, "Test", "Zboží").item
         val snapshot = repo.snapshot()
         for (invalid in listOf(row.copy(flyerChainId = "X"), row.copy(flyerChainId = "x".repeat(65)),
             row.copy(flyerBranchId = "a".repeat(65)), row.copy(offerValidTo = "2026-02-29"),

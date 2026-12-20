@@ -33,6 +33,7 @@ import cz.cartkit.app.SettingAction
 import androidx.compose.ui.semantics.stateDescription
 import cz.cartkit.app.R
 import cz.cartkit.app.notify.Notifications
+import cz.cartkit.app.ui.components.UndoEffect
 import cz.cartkit.shared.model.Store
 import cz.cartkit.shared.reminder.ReminderRules
 import java.time.DayOfWeek
@@ -43,7 +44,7 @@ import java.util.Locale
 import kotlin.uuid.Uuid
 
 @Composable
-internal fun ReminderSettings() {
+internal fun ReminderSettings(snackbar: SnackbarHostState) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val status = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
     SettingAction(R.string.reminder_manage, R.drawable.ic_reminder, click = { expanded = !expanded },
@@ -53,6 +54,9 @@ internal fun ReminderSettings() {
     val activity = LocalActivity.current as ComponentActivity
     val model = remember(activity) { ViewModelProvider(activity)[ReminderViewModel::class.java] }
     val screen by model.state.collectAsState()
+    // The reason belongs to the older deletion, so it comes first.
+    UndoEffect(snackbar, screen.refusal, model.undoVisits, model::finishUndo)
+    UndoEffect(snackbar, screen.undo, model.undoVisits, model::finishUndo)
     val locale = LocalConfiguration.current.locales[0]
     val is24 = DateFormat.is24HourFormat(activity)
     val time = remember(locale, is24) {
@@ -80,12 +84,10 @@ internal fun ReminderSettings() {
     var storeId by rememberSaveable { mutableStateOf<String?>(null) }
     var days by rememberSaveable { mutableLongStateOf(0) }
     var minute by rememberSaveable { mutableLongStateOf(540) }
-    var deleting by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(screen.saved) {
         if (screen.saved) {
             editing = false
-            deleting = false
             val ask = screen.askPermission
             model.consumed()
             if (ask && Build.VERSION.SDK_INT >= 33 &&
@@ -141,11 +143,7 @@ internal fun ReminderSettings() {
                     minute = rule.minuteOfDay
                     editing = true
                 }) { Text(stringResource(R.string.card_edit)) }
-                TextButton(modifier = Modifier.semantics { contentDescription = deleteLabel }, enabled = !screen.busy, onClick = {
-                    ruleId = rule.id.toString()
-                    revision = rule.rev
-                    deleting = true
-                }) { Text(stringResource(R.string.card_delete)) }
+                TextButton(modifier = Modifier.semantics { contentDescription = deleteLabel }, onClick = { model.delete(rule) }) { Text(stringResource(R.string.card_delete)) }
             }
         }
     }
@@ -154,15 +152,6 @@ internal fun ReminderSettings() {
         { storeId = it }, { days = days xor ReminderRules.dayBit(it) }, { minute = it },
         onSave = { storeId?.let { store -> model.save(ruleId?.let { Uuid.parse(it) }, revision, Uuid.parse(store), days, minute) } },
         onClose = { if (!screen.busy) editing = false })
-    if (deleting) AlertDialog(onDismissRequest = { if (!screen.busy) deleting = false },
-        title = { Text(stringResource(R.string.reminder_delete_question)) },
-        text = { if (screen.failed) Text(stringResource(R.string.reminder_error)) },
-        confirmButton = { TextButton(enabled = !screen.busy, onClick = {
-            ruleId?.let { model.delete(Uuid.parse(it), revision) }
-        }) { Text(stringResource(R.string.card_delete)) } },
-        dismissButton = { TextButton(enabled = !screen.busy, onClick = { deleting = false }) {
-            Text(stringResource(R.string.card_cancel))
-        } })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -2,15 +2,9 @@ package cz.cartkit.app.flyers
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.Role
 import cz.cartkit.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -134,13 +128,13 @@ internal fun formatFlyerTime(time: Long, relativeTo: Long?, zone: ZoneId, locale
 }
 
 @Composable
-private fun localDate(date: String): String = cz.cartkit.app.displayDate(date, LocalConfiguration.current.locales[0])
-
-@Composable
-internal fun flyerValidity(flyer: FlyerMeta): FlyerValidity = when {
-    LocalDate.parse(flyer.from) > LocalFlyerDay.current -> FlyerValidity.Upcoming(localDate(flyer.from))
-    LocalDate.parse(flyer.to) == LocalFlyerDay.current -> FlyerValidity.EndsToday
-    else -> FlyerValidity.Current(localDate(flyer.to))
+internal fun flyerValidity(flyer: FlyerMeta, today: LocalDate = LocalFlyerDay.current): FlyerValidity {
+    val from = LocalDate.parse(flyer.from)
+    val upcoming = from > today
+    val date = if (upcoming) from else LocalDate.parse(flyer.to)
+    if (!upcoming && date == today) return FlyerValidity.EndsToday
+    val (label, full) = flyerDateLabels(date, today, LocalConfiguration.current.locales[0])
+    return if (upcoming) FlyerValidity.Upcoming(label, full) else FlyerValidity.Current(label, full)
 }
 
 @Composable
@@ -185,9 +179,10 @@ internal fun WebChain(model: FlyersViewModel, row: ChainView, sequence: Long?, h
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit)? = null,
-                          screenshot: (() -> Unit)? = null,
+                          screenshot: (() -> Unit)? = null, searchable: Boolean = false,
                           imports: cz.cartkit.app.lists.ListImportViewModel? = null,
-                          openCard: ((String) -> Unit)? = null, initialList: kotlin.uuid.Uuid? = null, manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
+                          openCard: ((String) -> Unit)? = null, cancelPendingCardOpen: () -> Unit = {},
+                          initialList: kotlin.uuid.Uuid? = null, manualOnOpen: Boolean = false, consumed: () -> Unit = {}, clearFilter: (() -> Unit)? = null, openSettings: (() -> Unit)? = null) {
     if (all != null && chain == null) return
     if (chain != null && ChainCatalog.entries.none { it.id == chain }) return
     var source by rememberSaveable(chain) { mutableStateOf<String?>(null) }
@@ -237,6 +232,7 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
             if (all != null && state.recipes != null && !state.unavailable && rows.isEmpty() && web.isEmpty() && kupi == null)
                 return@sections
             if (all != null) cz.cartkit.app.ui.components.SectionHeader(stringResource(if (web.isEmpty()) R.string.flyers else R.string.fl_card_web_section))
+            if (searchable) FlyerSearchAction(model, state, today.toString(), cancelPendingCardOpen)
             if (chain != null && clearFilter != null) TextButton(onClick = clearFilter) { Text(stringResource(R.string.fl_all_chains)) }
             when {
                 state.unavailable -> Text(stringResource(R.string.fl_storage_error))
@@ -253,7 +249,10 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
             for (row in rows) key(row.id) {
                 val enabled = row.id in state.selected
                 if (all == null) ChainHeader(row, logos, openCard)
-                if (row.stores != null) BranchControl(row) { picker = row.id }
+                if (row.stores != null) BranchControl(row) {
+                    cancelPendingCardOpen()
+                    picker = row.id
+                }
                 if (!enabled) Text(stringResource(R.string.fl_disabled))
                 else if (row.automatic.reason !in setOf(RefreshReason.CHOOSE_BRANCH, RefreshReason.MISSING_BRANCH)) {
                     if (row.id in busy || (opening && row.rows.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -274,6 +273,7 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                         Text(stringResource(message))
                     }
                     fun openFlyer(flyer: FlyerMeta) {
+                        cancelPendingCardOpen()
                         viewerChain = row.id
                         viewerBranch = row.branch?.branchId.orEmpty()
                         viewerPage = 0
@@ -292,7 +292,7 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                                     }
                                 }
                                 FlyerCover(flyer.name, row.name, Color(opaqueStoreColor(row.color)), preview, flyerValidity(flyer),
-                                    { openFlyer(flyer) }, Modifier.weight(1f))
+                                    { openFlyer(flyer) }, Modifier.weight(1f), isNew = flyer.id in row.newIssues)
                             }
                             repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -307,16 +307,15 @@ internal fun FlyerListing(chain: String?, logos: Boolean, all: ((String) -> Unit
                     if (row.id in IN_APP_FLYER_CHAINS) {
                         WebChain(model, row, state.recipes?.release?.sequence, header = all == null, logos = logos)
                     } else {
-                        if (all == null) ChainHeader(row, logos, openCard)
                         val pick = screenshot ?: imports?.let { cz.cartkit.app.lists.screenshotPicker(it, row.storeId, initialList) }
-                        WebTiles(model, row, header = all == null, logos = logos, pick = pick)
+                        WebChainRow(model, row, all == null, logos, openCard, pick?.let { { cancelPendingCardOpen(); it() } })
                     }
                 }
             }
             kupi?.let { KupiButton(it) }
         }
         val listingState = Modifier.testTag(if (opening) "flyer-opening" else "flyer-list")
-        if (all != null) Column(listingState.fillMaxWidth().padding(horizontal = 16.dp),
+        if (all != null) Column(listingState.fillMaxWidth().padding(horizontal = CartSpacing.screen),
             verticalArrangement = Arrangement.spacedBy(6.dp)) { sections() }
         else PullToRefreshBox(isRefreshing = opening || manualRefresh || ids.any { it in busy }, onRefresh = ::refresh,
             modifier = listingState.fillMaxSize()) {
@@ -360,8 +359,9 @@ private fun chainLogo(chain: ChainView, enabled: Boolean): ImageBitmap? {
 }
 
 @Composable
-private fun ChainHeader(chain: ChainView, logos: Boolean, openCard: ((String) -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+private fun ChainHeader(chain: ChainView, logos: Boolean, openCard: ((String) -> Unit)? = null,
+                        modifier: Modifier = Modifier.fillMaxWidth()) {
+    Row(modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val color = opaqueStoreColor(chain.color)
         Box(Modifier.size(36.dp).clip(CircleShape).background(Color(color)), contentAlignment = Alignment.Center) {
@@ -372,7 +372,7 @@ private fun ChainHeader(chain: ChainView, logos: Boolean, openCard: ((String) ->
         }
         Column(Modifier.weight(1f)) {
             Text(chain.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                maxLines = if (chain.hasRecipe) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             if (chain.hasRecipe) Text(pluralStringResource(R.plurals.fl_issue_count, chain.rows.size, chain.rows.size),
                 style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -383,45 +383,23 @@ private fun ChainHeader(chain: ChainView, logos: Boolean, openCard: ((String) ->
 }
 
 @Composable
-private fun WebTiles(model: FlyersViewModel, row: ChainView, header: Boolean, logos: Boolean, pick: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CartSpacing.columnGap)) {
-        Column(Modifier.weight(1f)) {
-            FlyerWebButton(model, row.id, row.name.takeIf { header }) { label, description, open ->
-                Column(Modifier.fillMaxWidth().aspectRatio(1f / 1.414f).shadow(CartElevation.paper, CartShapes.paper)
-                    .background(CartPaper.background).clickable(role = Role.Button, onClick = open)
-                    .semantics { contentDescription = description }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    val band = Color(opaqueStoreColor(row.color))
-                    Box(Modifier.fillMaxWidth().fillMaxHeight(.26f).background(band), contentAlignment = Alignment.Center) {
-                        val logo = chainLogo(row, logos)
-                        if (logo != null) androidx.compose.foundation.Image(logo, null, Modifier.fillMaxSize(.8f))
-                        else Text(row.name.take(1), style = MaterialTheme.typography.titleMedium,
-                            color = if (darkInk(opaqueStoreColor(row.color))) Color.Black else Color.White)
-                    }
-                    Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Icon(painterResource(R.drawable.ic_flyer_web), null, tint = CartPaper.stickerInk)
-                        Text(label, color = CartPaper.ink, style = MaterialTheme.typography.labelMedium,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+private fun WebChainRow(model: FlyersViewModel, row: ChainView, header: Boolean, logos: Boolean,
+                        openCard: ((String) -> Unit)?, pick: (() -> Unit)?) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        if (header) ChainHeader(row, logos, openCard, Modifier.widthIn(max = 200.dp))
+        val web = stringResource(R.string.fl_short_web)
+        FlyerWebButton(model, row.id) { _, _, open ->
+            val description = stringResource(R.string.fl_web_for, web, row.name)
+            TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)
+                .semantics { contentDescription = description }) { Text(web) }
         }
         if (pick != null) {
-            val ink = LocalCartColors.current.dim
-            Column(Modifier.weight(1f).aspectRatio(1f / 1.414f).clip(CartShapes.innerRow).drawBehind {
-                val stroke = 2.dp.toPx()
-                drawRoundRect(ink, topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
-                    size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()), style = Stroke(stroke,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
-            }.clickable(role = Role.Button, onClick = pick).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                Icon(painterResource(R.drawable.ic_screenshot), null, tint = MaterialTheme.colorScheme.primary)
-                Text(stringResource(R.string.shared_screenshot), style = MaterialTheme.typography.labelMedium,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-        } else Spacer(Modifier.weight(1f))
-        Spacer(Modifier.weight(1f))
+            val label = stringResource(R.string.fl_short_screenshot)
+            val description = stringResource(R.string.fl_web_for, label, row.name)
+            TextButton(onClick = pick, modifier = Modifier.heightIn(min = 48.dp)
+                .semantics { contentDescription = description }) { Text(label) }
+        }
     }
 }
 

@@ -3,6 +3,9 @@ package cz.cartkit.app.flyers
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -89,15 +92,17 @@ internal fun OfferPanel(editor: FlyerEditor, form: OfferPreview, validity: Flyer
     AnimatedContent(choosing, label = "flyerTarget") { picking ->
         if (picking) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-                val (matching, others) = form.lists.partition { it.storeId in form.matchingStores }
-                for ((title, lists) in listOf(R.string.fl_store_lists to matching, R.string.fl_other_lists to others)) {
-                    if (lists.isNotEmpty()) Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-                    for (list in lists) TargetRow(list.name, form.storeNames[list.storeId], color(list), list.id == form.target) {
-                        editor.chooseTarget(list.id)
-                        choosing = false
+                Column(Modifier.selectableGroup()) {
+                    val (matching, others) = form.lists.partition { it.storeId in form.matchingStores }
+                    for ((title, lists) in listOf(R.string.fl_store_lists to matching, R.string.fl_other_lists to others)) {
+                        if (lists.isNotEmpty()) Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+                        for (list in lists) TargetRow(list.name, form.storeNames[list.storeId], color(list), list.id == form.target) {
+                            editor.chooseTarget(list.id)
+                            choosing = false
+                        }
                     }
+                    TargetRow(newLabel, null, color(null), form.target == null) { editor.chooseTarget(null); choosing = false }
                 }
-                TargetRow(newLabel, null, color(null), form.target == null) { editor.chooseTarget(null); choosing = false }
                 TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.card_cancel)) }
             }
         } else {
@@ -154,9 +159,10 @@ internal fun OfferPanel(editor: FlyerEditor, form: OfferPreview, validity: Flyer
 
 @Composable
 private fun TargetRow(name: String, store: String?, color: Color, selected: Boolean, choose: () -> Unit) {
-    Surface(onClick = choose, modifier = Modifier.fillMaxWidth(),
+    Surface(modifier = Modifier.fillMaxWidth(),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface) {
-        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = choose)
+            .heightIn(min = 60.dp).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             RadioButton(selected, onClick = null)
             Box(Modifier.clearAndSetSemantics {}) { PlasticCardThumb(store ?: name, color, null, Modifier.size(48.dp, 30.dp)) }

@@ -34,6 +34,20 @@ class OcrSuggestionTest {
         for ((actual, expected) in cases) assertEquals(expected, actual)
     }
 
+    @Test fun currencyOnEitherSideUsesTheWholeThousandsGroup() {
+        for (space in listOf(" ", "\u00a0", "\u202f")) {
+            for ((text, expected) in listOf(
+                "Kč 1${space}299" to 129_900L, "1${space}299 Kč" to 129_900L,
+                "Kč 1${space}29" to null, "1${space}29 Kč" to null,
+                "Kč 100${space}000" to null, "100${space}000 Kč" to null,
+                "Kč 99${space}999" to 9_999_900L, "1299 Kč" to null, "Kč 199" to 19_900L,
+            )) {
+                assertEquals(expected, PriceText.parse(text), text)
+                assertEquals(expected, suggest(text to .1).priceMinor, text)
+            }
+        }
+    }
+
     @Test fun separateBlocksAreNotJoined() {
         val first = OcrLine("Jeden", NormRect(.05, .05, .3, .05), 90, .05)
         for (box in listOf(NormRect(.7, .05, .2, .05), NormRect(.1, .75, .2, .05))) {

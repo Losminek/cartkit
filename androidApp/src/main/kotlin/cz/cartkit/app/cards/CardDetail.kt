@@ -26,12 +26,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.rememberSaveable
 import cz.cartkit.app.ui.components.StoreCardFace
@@ -62,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.google.zxing.common.BitMatrix
 import cz.cartkit.app.media.ZoomablePhoto
+import cz.cartkit.app.ui.theme.CartSpacing
 import cz.cartkit.app.R
 import cz.cartkit.app.ui.theme.CartPaper
 import cz.cartkit.app.ui.theme.NakupyType
@@ -128,6 +125,7 @@ private class CardShareConfirmation(val omittedPhotos: Int) {
 @Composable
 internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?, boost: Boolean, logos: Boolean,
                         face: Modifier, receiptMotion: Modifier, contentMotion: Modifier,
+                        day: CardDay, state: CardsState, onBack: () -> Unit,
                         storeSections: @Composable (Store) -> Unit) {
     val (card, store) = row
     val header = remember(store.colorArgb) { storeHeader(store.colorArgb) }
@@ -137,8 +135,10 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
     val copiedMessage = stringResource(R.string.number_copied)
     val failed = stringResource(R.string.card_failed)
     val context = LocalContext.current
-    var deleting by rememberSaveable { mutableStateOf(false) }
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    val active = state.page == Page.DETAIL && state.selected == card.id
+    val checkoutKey = "${card.id}:${state.restoreGeneration}"
+    var fullscreen by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(active, checkoutKey) { if (!active || fullscreen != checkoutKey) fullscreen = null }
     var shareJob by remember { mutableStateOf<Job?>(null) }
     val activity = LocalActivity.current as ComponentActivity
     DisposableEffect(activity) {
@@ -171,7 +171,8 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                 if (image != null) {
                     val size = if (image.width == image.height) Modifier.widthIn(max = squareSize).aspectRatio(1f)
                         else Modifier.fillMaxWidth().height(92.dp)
-                    Image(image.asImageBitmap(), stringResource(R.string.card_barcode), size,
+                    Image(image.asImageBitmap(), stringResource(R.string.card_barcode),
+                        size.clickable(onClickLabel = stringResource(R.string.card_full_code), role = Role.Button) { fullscreen = checkoutKey },
                         filterQuality = FilterQuality.None)
                     Spacer(Modifier.height(20.dp))
                 } else if (barcode != null) {
@@ -204,12 +205,12 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
             CompositionLocalProvider(LocalContentColor provides Color(header.ink)) {
                 Row(Modifier.fillMaxWidth().onSizeChanged { toolbarHeightPx = it.height }.background(background).heightIn(min = if (landscape) 48.dp else 64.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    CardIcon(R.drawable.ic_card_back, R.string.form_back, model::back)
+                    CardIcon(R.drawable.ic_card_back, R.string.form_back, onBack)
                     Column(Modifier.weight(1f)) {
                         Text(store.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        card.lastUsedAt?.let { time ->
-                            Text(stringResource(R.string.card_last_used, android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(time))),
+                        previousUse(state.previousUse.takeIf { state.selected == card.id }, day)?.let { used ->
+                            Text(used.label(),
                                 style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -225,7 +226,7 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                         DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.small, containerColor = LocalCartColors.current.menu) {
                             PinCardMenuItem(row) { menu = false }
                             DropdownMenuItem(text = { MenuLabel(R.string.card_full_code) }, enabled = bitmap != null,
-                                onClick = { menu = false; fullscreen = true })
+                                onClick = { menu = false; fullscreen = checkoutKey })
                             DropdownMenuItem(text = { MenuLabel(R.string.card_share) }, enabled = shareJob == null, onClick = {
                                 if (shareJob != null) return@DropdownMenuItem
                                 menu = false
@@ -245,7 +246,7 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                             })
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text(stringResource(R.string.card_delete), color = LocalCartColors.current.danger,
-                                style = MaterialTheme.typography.bodyMedium) }, onClick = { menu = false; deleting = true })
+                                style = MaterialTheme.typography.bodyMedium) }, onClick = { menu = false; model.delete(card.id) })
                         }
                     }
                 }
@@ -264,11 +265,15 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                 Box(Modifier.padding(horizontal = 26.dp).widthIn(max = 360.dp).fillMaxWidth()) { receipt(Modifier.fillMaxWidth(), 148.dp) }
             }
             Column(Modifier.fillMaxWidth().then(contentMotion).padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                card.note?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
-                card.validUntil?.let { Text(stringResource(R.string.valid_until, cz.cartkit.app.displayDate(it, LocalConfiguration.current.locales[0])),
-                    Modifier.padding(horizontal = 16.dp)) }
-                SectionHeader(stringResource(R.string.card_photos_title), Modifier.padding(horizontal = 16.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                card.note?.let { Text(it, Modifier.padding(horizontal = CartSpacing.screen)) }
+                card.validUntil?.let { date ->
+                    val warning = validityWarning(daysUntil(date, day.today))
+                    val margin = Modifier.padding(horizontal = CartSpacing.screen)
+                    if (warning != null) cz.cartkit.app.ui.components.WarningValidityChip(warning, margin)
+                    else Text(stringResource(R.string.valid_until, cz.cartkit.app.displayDate(date, LocalConfiguration.current.locales[0])), margin)
+                }
+                SectionHeader(stringResource(R.string.card_photos_title), Modifier.padding(horizontal = CartSpacing.screen))
+                LazyRow(contentPadding = PaddingValues(horizontal = CartSpacing.screen), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     for ((slot, path) in listOf(PhotoSlot.FRONT to card.frontPhotoPath, PhotoSlot.BACK to card.backPhotoPath)) {
                         if (path != null && media != null) item(key = slot.name) {
                             val file = remember(media.files, card.id, path) {
@@ -288,10 +293,7 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                             drawRoundRect(outline, cornerRadius = CornerRadius(12.dp.toPx()), style = Stroke(
                                 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
                         }.clickable(role = Role.Button) {
-                            if (!model.state.value.busy) {
-                                model.edit(row)
-                                model.camera(if (card.frontPhotoPath == null) PhotoSlot.FRONT else PhotoSlot.BACK)
-                            }
+                            model.edit(row, if (card.frontPhotoPath == null) PhotoSlot.FRONT else PhotoSlot.BACK)
                         }, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(painterResource(R.drawable.ic_card_plus), null, tint = MaterialTheme.colorScheme.primary)
                             Text(stringResource(R.string.card_add_photo), style = MaterialTheme.typography.labelMedium)
@@ -301,7 +303,7 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
                 storeSections(store)
             }
         }
-        CardSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        cz.cartkit.app.ui.components.CartSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
     shareConfirmation?.let { share ->
         AlertDialog(onDismissRequest = { share.decision.complete(false) }, title = { Text(stringResource(R.string.card_share)) },
@@ -312,25 +314,8 @@ internal fun CardDetail(row: StoreCard, model: CardsViewModel, media: CardMedia?
             confirmButton = { TextButton(onClick = { share.decision.complete(true) }) { Text(stringResource(R.string.card_share)) } },
             dismissButton = { TextButton(onClick = { share.decision.complete(false) }) { Text(stringResource(R.string.card_cancel)) } })
     }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(stringResource(R.string.card_confirm_delete)) },
-        confirmButton = { TextButton(onClick = { deleting = false; model.delete(card.id) }) { Text(stringResource(R.string.card_delete)) } },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.card_cancel)) } })
-    if (fullscreen && bitmap != null) Dialog(onDismissRequest = { fullscreen = false },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window, boost) {
-            val before = window?.attributes?.screenBrightness
-            if (boost && window != null) window.attributes = window.attributes.apply { screenBrightness = 1f }
-            onDispose { if (before != null) window.attributes = window.attributes.apply { screenBrightness = before } }
-        }
-        Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            TextButton(onClick = { fullscreen = false }, modifier = Modifier.align(Alignment.End),
-                colors = ButtonDefaults.textButtonColors(contentColor = CartPaper.copyInk)) { Text(stringResource(R.string.item_photo_close)) }
-            Image(bitmap.asImageBitmap(), stringResource(R.string.card_barcode), Modifier.fillMaxWidth().weight(1f).padding(vertical = 20.dp),
-                filterQuality = FilterQuality.None)
-            Text(displayNumber, style = NakupyType.receiptNumber, color = Color.Black)
-        }
+    if (active && fullscreen == checkoutKey && bitmap != null) {
+        CheckoutBarcode(BarcodeInput(card), boost) { fullscreen = null }
     }
 }
 

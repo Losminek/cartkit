@@ -1,0 +1,19 @@
+<resources>
+    <string name="card_manual_checkout">Kód se na displej nevejde. U pokladny zadejte celou hodnotu ručně.</string>
+    <string name="list_open_store_card">Otevřít kartu · %1$s</string>
+    <string name="card_expired">Platnost skončila</string>
+    <string name="card_used_today">Naposledy dnes</string>
+    <string name="card_used_yesterday">Naposledy včera</string>
+    <plurals name="card_expires_in">
+        <item quantity="one">Končí za %1$d den</item>
+        <item quantity="few">Končí za %1$d dny</item>
+        <item quantity="many">Končí za %1$d dne</item>
+        <item quantity="other">Končí za %1$d dní</item>
+    </plurals>
+    <plurals name="card_used_days">
+        <item quantity="one">Naposledy před %1$d dnem</item>
+        <item quantity="few">Naposledy před %1$d dny</item>
+        <item quantity="many">Naposledy před %1$d dne</item>
+        <item quantity="other">Naposledy před %1$d dny</item>
+    </plurals>
+</resources>
